@@ -76,6 +76,25 @@
       refusal leaves the identity available. Conflicting retained decisions refuse 235 and rollback
       quarantine refuses 233 even for previously successful submissions. The register engine preserves
       occurrence order within each cell and uses canonical cross-cell order for preview and persistence.
+      Before a new decision the sequencer checks the publication order against committed
+      prefixes and earlier occurrences in the same batch. A missing or forward dependency
+      refuses 232 before any body is staged. A stale target epoch or an epoch without
+      its required handover refuses 231 before verification can quarantine a healthy cell.
+      Preflight verifies the committed bodies and transitive dependencies of declared reads,
+      existing targets and referenced evidence, including targets written outside the journal.
+      A damaged source is quarantined before a new journal entry or any missing publication.
+      Direct writes and sequenced writes share
+      forecast registration, resolution and amendment checks. Recovery checks all remaining
+      bodies and dependencies before publishing the first missing occurrence. Receipts close
+      over the transitive dependencies of each visible prefix at the required sequences.
+      Retry and recovery also authenticate each committed decision's original read
+      versions and their dependencies, even for cells that were never written. A read
+      of a newer sequence than a published dependency does not enlarge that publication's
+      anchor. Later writes to an evidence cell leave the original receipt unchanged.
+      A journal read must identify the immediately preceding head, including a refused
+      decision. A committed read cannot precede a head already read or published by
+      an earlier commitment. Each publication must advance its cell beyond the observed
+      sequence. A genuine digest from the wrong point in that order refuses 235.
     - High-water witness & recovery quarantine (`ADR-LEDGER-08`, `INV-LEDGER-8`): `WitnessedState`
       (`SpentAuthority | CampaignAlpha | HumanActNonce | EffectDedup | ErasureTombstone`), `HighWaterWitness`,
       `RestoreReconciliation` (bound strictly to Appendix J row 41 `RestoreReconciled` + enrolled `HumanRoleKey`),
@@ -100,6 +119,8 @@
       committed through lower-level storage APIs. It matches every planned register publication against the
       committed journal's exact bodies, record kinds, clocks, dependencies and within-cell order; partial
       publication, including a crash before the first write, cannot appear as a complete operation.
+      Replay checks the journal frame, decision order and every register read digest
+      available in the cut. An unreadable plan refuses 235 at its journal sequence.
     - Paired interment also requires a right effective at the physical instant and
       its exact unit and stage-2 tag in the occupied slot. A late registration
       cannot supply missing legal time. Cold replay reports the source cell,

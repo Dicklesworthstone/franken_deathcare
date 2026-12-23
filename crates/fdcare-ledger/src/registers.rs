@@ -30,10 +30,11 @@ use crate::cas::{
     MetadataContract, MetadataLabelFailure, RetentionClass, scan_for_direct_identifiers,
 };
 use crate::ledger::{
-    Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader,
-    LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport, PlannedCellWrite,
-    PlannedOpEnvelope, RecordKind, RecordTime, SequencedCommitReceipt, SequencedOperationRequest,
-    Store, TraceSink, guard_action_authority, verify_cell,
+    Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, DecisionOrder,
+    InvariantScopeId, LedgerReader, LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport,
+    PlannedCellWrite, PlannedOpEnvelope, RecordKind, RecordTime, SequencedCommitReceipt,
+    SequencedOperationRequest, Store, TraceSink, guard_action_authority, inconsistent_decision,
+    verify_cell,
 };
 use crate::replay::{
     ProjectionView, ReplayKernel, ReplayResult, replay_at_anchor, verify_replay_match,
@@ -666,7 +667,7 @@ pub struct FiveRegisterReplayKernel {
     id: KernelId,
     world: Option<WorldKind>,
     staged: Vec<StagedReplayEntry>,
-    journals: BTreeMap<u64, (RecordKind, Option<PlannedOpEnvelope>)>,
+    journals: BTreeMap<u64, PlannedOpEnvelope>,
 }
 
 impl Default for FiveRegisterReplayKernel {
@@ -721,8 +722,8 @@ impl FiveRegisterReplayKernel {
             // Its owning operation is established by the actual planned write,
             // rather than by whichever journal dependency happens to come first.
             let mut owner = None;
-            for seq in dependencies {
-                if let Some((_, Some(envelope))) = self.journals.get(&seq)
+            for &seq in &dependencies {
+                if let Some(envelope) = self.journals.get(&seq)
                     && envelope
                         .write_specs
                         .iter()
@@ -745,6 +746,14 @@ impl FiveRegisterReplayKernel {
                     detail: "maturity evidence or transition lacks its own committed operation"
                         .into(),
                 });
+            } else if !dependencies.is_empty() {
+                return Err(RegisterRefusal::IdentityChainBroken {
+                    detail: format!(
+                        "{}#{} cites a journal without a matching publication",
+                        entry.cell.canonical_id(),
+                        entry.cell_seq
+                    ),
+                });
             }
         }
         ordered.sort_by_key(|entry| {
@@ -766,24 +775,40 @@ impl FiveRegisterReplayKernel {
         ordered: &[StagedReplayEntry],
     ) -> Result<(), RegisterLedgerError> {
         let mut published: BTreeMap<u64, Vec<&StagedReplayEntry>> = BTreeMap::new();
+        let mut versions = BTreeMap::new();
         for entry in ordered {
             published.entry(entry.opj_seq).or_default().push(entry);
+            versions.insert((entry.record.cell, entry.cell_seq), entry.record_digest);
         }
         let mut committed = BTreeSet::new();
-        for (&seq, (kind, envelope)) in &self.journals {
-            let Some(envelope) = envelope else { continue };
+        let mut order = DecisionOrder::default();
+        for (&seq, envelope) in &self.journals {
             if committed.contains(&envelope.entry.op) {
-                return Err(LedgerRefusal::DigestMismatch {
-                    cell: CellId::OperationJournal,
-                    detail: format!(
-                        "repeated decision for a committed operation at CELL-OPJ#{seq}"
-                    ),
-                    quarantined: false,
-                }
+                return Err(inconsistent_decision(
+                    seq,
+                    "repeated decision for a committed operation",
+                )
                 .into());
             }
             if envelope.entry.decision == CommitDecision::Committed {
                 committed.insert(envelope.entry.op);
+                order.observe(&envelope.entry)?;
+                // A receipt need not include a read-only source. Check every version
+                // in this cut. Retry and recovery check the complete read vector.
+                for &(cell, pos, digest) in &envelope.entry.reads {
+                    if versions
+                        .get(&(cell, pos))
+                        .is_some_and(|actual| *actual != digest)
+                    {
+                        return Err(
+                            inconsistent_decision(seq, "recorded read digest changed").into()
+                        );
+                    }
+                }
+            } else {
+                // A refusal has no publications. A record citing it as its
+                // owner was already rejected in ordered_entries.
+                continue;
             }
             let mut specs: Vec<_> = envelope
                 .write_specs
@@ -791,35 +816,12 @@ impl FiveRegisterReplayKernel {
                 .filter(|spec| register_kind_for_cell(spec.cell).is_some())
                 .collect();
             let mut records = published.get(&seq).cloned().unwrap_or_default();
-            if specs.is_empty()
-                && records.is_empty()
-                && !envelope
-                    .entry
-                    .writes
-                    .iter()
-                    .any(|(cell, _)| register_kind_for_cell(*cell).is_some())
-            {
-                continue;
-            }
-            if envelope.entry.decision != CommitDecision::Committed && records.is_empty() {
-                continue;
-            }
             let refusal = || RegisterRefusal::IdentityChainBroken {
                 detail: format!(
                     "register publications do not match the committed CELL-OPJ#{seq} write plan"
                 ),
             };
-            if *kind != RecordKind::ClaimCommit
-                || envelope.entry.seq != seq
-                || envelope.entry.decision != CommitDecision::Committed
-                || envelope.entry.writes
-                    != envelope
-                        .write_specs
-                        .iter()
-                        .map(|spec| (spec.cell, spec.body_digest))
-                        .collect::<Vec<_>>()
-                || specs.len() != records.len()
-            {
+            if specs.len() != records.len() {
                 return Err(refusal().into());
             }
             specs.sort_by_key(|spec| {
@@ -830,20 +832,10 @@ impl FiveRegisterReplayKernel {
                 if !spec.matches_publication(&entry.record, seq) {
                     return Err(refusal().into());
                 }
+                order.publish(seq, &entry.record)?;
                 if spec.cell == CellId::Contract {
                     validate_contract_metadata(&entry.payload, &spec.metadata)?;
                 }
-            }
-        }
-        for entry in ordered {
-            if is_interment(&entry.payload)
-                && !matches!(self.journals.get(&entry.opj_seq), Some((_, Some(_))))
-            {
-                return Err(RegisterRefusal::IdentityChainBroken {
-                    detail: "interment records require an authenticated atomic write plan"
-                        .to_owned(),
-                }
-                .into());
             }
         }
         Ok(())
@@ -899,13 +891,8 @@ impl ReplayKernel for FiveRegisterReplayKernel {
         body_bytes: &[u8],
     ) -> Result<(), LedgerRefusal> {
         if record.cell == CellId::OperationJournal {
-            self.journals.insert(
-                record.seq,
-                (
-                    record.kind,
-                    PlannedOpEnvelope::decode_canonical(body_bytes).ok(),
-                ),
-            );
+            let plan = PlannedOpEnvelope::from_journal_record(record, body_bytes)?;
+            self.journals.insert(record.seq, plan);
             return Ok(());
         }
         let Some(kind) = register_kind_for_cell(record.cell) else {
@@ -913,14 +900,10 @@ impl ReplayKernel for FiveRegisterReplayKernel {
         };
         let payload =
             decode_register_body(record.cell, Some((record.cell, record.seq)), body_bytes)?;
-        let opj_seq = record
-            .deps
-            .iter()
-            .find(|&&(c, _)| c == CellId::OperationJournal)
-            .map_or(u64::MAX, |&(_, seq)| seq);
         let record_digest = record.digest()?;
         self.staged.push(StagedReplayEntry {
-            opj_seq,
+            // Resolve ownership only after seeing all journal plans.
+            opj_seq: u64::MAX,
             cell: kind,
             cell_seq: record.seq,
             record_digest,

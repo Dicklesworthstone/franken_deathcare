@@ -860,6 +860,13 @@ pub enum RecordKind {
 }
 
 impl RecordKind {
+    const fn needs_forecast_check(self) -> bool {
+        matches!(
+            self,
+            Self::Registration | Self::Resolution | Self::Supersede
+        )
+    }
+
     /// Canonical 1-byte wire tag.
     #[must_use]
     pub const fn tag(self) -> u8 {
@@ -2614,6 +2621,67 @@ impl PlannedOpEnvelope {
             });
         }
         Ok(Self { entry, write_specs })
+    }
+
+    // An authenticated journal frame must still describe a possible decision.
+    // Use the same interpretation on the read path and under the writer lease.
+    pub(crate) fn from_journal_record(
+        record: &LedgerRecord,
+        bytes: &[u8],
+    ) -> Result<Self, LedgerRefusal> {
+        let seq = record.seq;
+        let plan = Self::decode_canonical(bytes).map_err(|_| {
+            inconsistent_decision(seq, &format!("invalid write plan body={}", record.body))
+        })?;
+        if record.kind != RecordKind::ClaimCommit || plan.entry.seq != seq {
+            return Err(inconsistent_decision(
+                seq,
+                "journal record and decision disagree",
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for &(cell, position, digest) in &plan.entry.reads {
+            if !seen.insert(cell) {
+                return Err(inconsistent_decision(seq, "duplicate read cell"));
+            }
+            if position == SEQ_EMPTY_CELL && digest != GENESIS_PREV {
+                return Err(inconsistent_decision(seq, "invalid empty read"));
+            }
+            // No other journal writer can interleave between checking this
+            // head and appending the decision, even across a refused attempt.
+            if cell == CellId::OperationJournal
+                && (position != seq.checked_sub(1).unwrap_or(SEQ_EMPTY_CELL)
+                    || digest != record.prev)
+            {
+                return Err(inconsistent_decision(
+                    seq,
+                    "journal read is not the prior head",
+                ));
+            }
+        }
+        if plan.entry.decision == CommitDecision::Committed {
+            if plan.write_specs.is_empty()
+                || !plan.entry.writes.iter().copied().eq(plan
+                    .write_specs
+                    .iter()
+                    .map(|spec| (spec.cell, spec.body_digest)))
+                || plan
+                    .write_specs
+                    .iter()
+                    .any(|spec| spec.cell == CellId::OperationJournal)
+            {
+                return Err(inconsistent_decision(
+                    seq,
+                    "committed writes disagree with the plan",
+                ));
+            }
+        } else if !plan.write_specs.is_empty() {
+            return Err(inconsistent_decision(
+                seq,
+                "a refusal carries pending publications",
+            ));
+        }
+        Ok(plan)
     }
 }
 
@@ -4596,15 +4664,14 @@ impl LedgerWriter {
         )
     }
 
-    /// Open an exclusive writer with an explicit segment rotation threshold in bytes.
-    pub fn open_with_rotation_bytes<S: Store>(
-        store: &mut S,
+    // A sequenced batch must be eligible for each target writer before making
+    // its journal decision durable. Opening a writer rechecks the same fences.
+    fn check_open<S: Store>(
+        store: &S,
         world: WorldKind,
         cell: CellId,
         epoch: u64,
-        rotation_threshold_bytes: usize,
-        sink: &mut dyn TraceSink,
-    ) -> Result<Self, LedgerRefusal> {
+    ) -> Result<(), LedgerRefusal> {
         if let Some(q) = store.quarantine_info(world, cell) {
             return Err(LedgerRefusal::DigestMismatch {
                 cell,
@@ -4664,7 +4731,19 @@ impl LedgerWriter {
                 }
             }
         }
+        Ok(())
+    }
 
+    /// Open an exclusive writer with an explicit segment rotation threshold in bytes.
+    pub fn open_with_rotation_bytes<S: Store>(
+        store: &mut S,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        rotation_threshold_bytes: usize,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Self, LedgerRefusal> {
+        Self::check_open(store, world, cell, epoch)?;
         let lease = store.acquire_writer_lease(world, cell, epoch)?;
         let recovery = match recover_cell(store, world, cell, epoch, sink) {
             Ok(rec) => rec,
@@ -4954,10 +5033,8 @@ impl LedgerWriter {
         }
 
         // 8. Register-before-resolve and forecast immutability enforcement (INV-P4: 220, 221, 230).
-        if matches!(
-            req.kind,
-            RecordKind::Registration | RecordKind::Resolution | RecordKind::Supersede
-        ) && let Err(err) = self.validate_forecast_rules(store, &req, prestored_body_digest)
+        if req.kind.needs_forecast_check()
+            && let Err(err) = self.validate_forecast_rules(store, &req, prestored_body_digest)
         {
             self.emit_refusal(sink, Some(self.next_seq), &err);
             return Err(err);
@@ -5103,24 +5180,41 @@ impl LedgerWriter {
             &req.body_bytes
         };
 
-        match req.kind {
+        Self::check_forecast_prefix(
+            self.cell,
+            req.kind,
+            &req.deps,
+            payload_slice,
+            &existing,
+            |record| {
+                let bytes =
+                    crate::cas::read_cas_verified(store, self.world, self.cell, record.body)?;
+                Ok(RegistrationPayload::decode_canonical(&bytes).ok())
+            },
+        )
+    }
+
+    // The sequencer and a direct writer enforce the same forecast rules.
+    // During planning, the prefix also includes earlier writes in this batch.
+    fn check_forecast_prefix(
+        cell: CellId,
+        kind: RecordKind,
+        deps: &[(CellId, u64)],
+        payload_slice: &[u8],
+        existing: &[(LedgerRecord, Digest32)],
+        read_registration: impl Fn(&LedgerRecord) -> Result<Option<RegistrationPayload>, LedgerRefusal>,
+    ) -> Result<(), LedgerRefusal> {
+        match kind {
             RecordKind::Supersede => {
                 // Registered forecasts may NEVER be edited or superseded (`230`).
-                for &(dep_cell, dep_seq) in &req.deps {
-                    if dep_cell == self.cell
+                for &(dep_cell, dep_seq) in deps {
+                    if dep_cell == cell
                         && let Some((target_rec, _)) = existing.get(dep_seq as usize)
                         && target_rec.kind == RecordKind::Registration
                     {
-                        let (q_id, f_id) = match crate::cas::read_cas_verified(
-                            store,
-                            self.world,
-                            self.cell,
-                            target_rec.body,
-                        )
-                        .and_then(|b| RegistrationPayload::decode_canonical(&b))
-                        {
-                            Ok(reg) => (reg.question_id, reg.forecast_id),
-                            Err(_) => (format!("seq:{dep_seq}"), format!("seq:{dep_seq}")),
+                        let (q_id, f_id) = match read_registration(target_rec) {
+                            Ok(Some(reg)) => (reg.question_id, reg.forecast_id),
+                            _ => (format!("seq:{dep_seq}"), format!("seq:{dep_seq}")),
                         };
                         return Err(LedgerRefusal::ForecastAmendmentForbidden {
                             question_id: q_id,
@@ -5139,18 +5233,15 @@ impl LedgerWriter {
                     });
                 }
                 // Reject duplicate forecast_id (editing/replacing an existing registered forecast -> 230).
-                for (rec, _) in &existing {
-                    if rec.kind == RecordKind::Registration {
-                        let body =
-                            crate::cas::read_cas_verified(store, self.world, self.cell, rec.body)?;
-                        if let Ok(prior) = RegistrationPayload::decode_canonical(&body)
-                            && prior.forecast_id == reg.forecast_id
-                        {
-                            return Err(LedgerRefusal::ForecastAmendmentForbidden {
-                                question_id: reg.question_id,
-                                forecast_id: reg.forecast_id,
-                            });
-                        }
+                for (rec, _) in existing {
+                    if rec.kind == RecordKind::Registration
+                        && let Some(prior) = read_registration(rec)?
+                        && prior.forecast_id == reg.forecast_id
+                    {
+                        return Err(LedgerRefusal::ForecastAmendmentForbidden {
+                            question_id: reg.question_id,
+                            forecast_id: reg.forecast_id,
+                        });
                     }
                 }
                 Ok(())
@@ -5161,13 +5252,11 @@ impl LedgerWriter {
                 let mut earliest_registered_upper: Option<i64> = None;
                 let mut found_pre_cutoff_reg: Option<(u64, Digest32)> = None;
 
-                for (rec, rec_digest) in &existing {
+                for (rec, rec_digest) in existing {
                     if rec.kind != RecordKind::Registration {
                         continue;
                     }
-                    let body =
-                        crate::cas::read_cas_verified(store, self.world, self.cell, rec.body)?;
-                    let Ok(reg) = RegistrationPayload::decode_canonical(&body) else {
+                    let Some(reg) = read_registration(rec)? else {
                         continue;
                     };
                     if reg.question_id != res.question_id {
@@ -5210,11 +5299,11 @@ impl LedgerWriter {
                 };
 
                 // Check resolution_anchor cites a committed head covering `reg_seq`.
-                let Some((anchor_seq, anchor_digest)) = res.resolution_anchor.hwm(self.cell) else {
+                let Some((anchor_seq, anchor_digest)) = res.resolution_anchor.hwm(cell) else {
                     return Err(LedgerRefusal::StaleAnchor {
                         detail: format!(
                             "resolution_anchor omits {} needed for pre-cutoff registration seq {reg_seq}",
-                            self.cell.canonical_id()
+                            cell.canonical_id()
                         ),
                     });
                 };
@@ -5227,7 +5316,7 @@ impl LedgerWriter {
                 }
                 let Some((_, chain_digest)) = existing.get(anchor_seq as usize) else {
                     return Err(LedgerRefusal::DanglingReference {
-                        cell: self.cell,
+                        cell,
                         seq: anchor_seq,
                         anchor_ref: res
                             .resolution_anchor
@@ -5469,7 +5558,7 @@ fn operation_conflict(detail: impl Into<String>) -> LedgerRefusal {
     }
 }
 
-fn inconsistent_decision(seq: u64, reason: &str) -> LedgerRefusal {
+pub(crate) fn inconsistent_decision(seq: u64, reason: &str) -> LedgerRefusal {
     LedgerRefusal::DigestMismatch {
         cell: CellId::OperationJournal,
         detail: format!("inconsistent CELL-OPJ#{seq}: {reason}"),
@@ -5504,6 +5593,58 @@ impl PlannedWriteMeta {
     }
 }
 
+// Epoch and contiguous verified records, scoped to one preflight or receipt.
+type PublicationPrefixes = BTreeMap<CellId, (u64, Vec<(LedgerRecord, Digest32)>)>;
+
+/// Lower bounds established by earlier observations and publications, in
+/// decision order. Direct writers can advance a head between decisions, so
+/// equality to the last journal publication would be too strong.
+#[derive(Default)]
+pub(crate) struct DecisionOrder(BTreeMap<CellId, u64>);
+
+impl DecisionOrder {
+    pub(crate) fn observe(&mut self, entry: &OperationJournalEntry) -> Result<(), LedgerRefusal> {
+        for &(cell, pos, _) in &entry.reads {
+            if self
+                .0
+                .get(&cell)
+                .is_some_and(|&prior| pos == SEQ_EMPTY_CELL || pos < prior)
+            {
+                return Err(inconsistent_decision(
+                    entry.seq,
+                    &format!("read of {cell} precedes an established head"),
+                ));
+            }
+            if pos != SEQ_EMPTY_CELL {
+                self.0.insert(cell, pos);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        decision: u64,
+        record: &LedgerRecord,
+    ) -> Result<(), LedgerRefusal> {
+        if self
+            .0
+            .get(&record.cell)
+            .is_some_and(|&prior| record.seq <= prior)
+        {
+            return Err(inconsistent_decision(
+                decision,
+                &format!(
+                    "{}#{} already visible before publication",
+                    record.cell, record.seq
+                ),
+            ));
+        }
+        self.0.insert(record.cell, record.seq);
+        Ok(())
+    }
+}
+
 // Built from authenticated prefixes under the journal writer lease. Never cached
 // across calls. The occurrence index is local to a (decision, target cell) pair.
 struct VerifiedOperations {
@@ -5518,11 +5659,13 @@ struct VerifiedOperations {
 impl VerifiedOperations {
     fn original_receipt<S: Store>(
         &self,
-        store: &S,
-        world: WorldKind,
+        store: &mut S,
+        sequencer: &CommitSequencer,
         req: &SequencedOperationRequest,
         stale: Option<CellId>,
+        sink: &mut dyn TraceSink,
     ) -> Result<Option<SequencedCommitReceipt>, LedgerRefusal> {
+        let world = sequencer.world;
         if let Some(seq) = self.incomplete {
             return Err(operation_conflict(format!(
                 "finish recovery of CELL-OPJ#{seq} before submitting an operation"
@@ -5560,8 +5703,7 @@ impl VerifiedOperations {
 
         // Reconstruct the receipt at the decision's own cut, even if an unrelated
         // later decision advanced one of these cells. No head is written to storage.
-        let mut heads = BTreeMap::new();
-        let mut receipt = |record: &LedgerRecord| -> Result<CommittedRecord, LedgerRefusal> {
+        let receipt = |record: &LedgerRecord| -> Result<CommittedRecord, LedgerRefusal> {
             let key = store
                 .cell_mac_key(world, record.cell)
                 .ok_or_else(|| inconsistent_decision(seq, "missing cell key"))?;
@@ -5574,7 +5716,6 @@ impl VerifiedOperations {
                 record.seq,
                 digest,
             );
-            heads.insert(record.cell, (record.seq, digest));
             Ok(CommittedRecord {
                 record: record.clone(),
                 digest,
@@ -5594,18 +5735,9 @@ impl VerifiedOperations {
             published_records.push(receipt(record)?);
             *index += 1;
         }
-        let closed_anchor = Anchor(
-            heads
-                .into_iter()
-                .map(|(cell, (seq, digest))| (cell, seq, digest))
-                .collect(),
-        );
-        Ok(Some(SequencedCommitReceipt {
-            journal_entry: entry.clone(),
-            opj_record,
-            published_records,
-            closed_anchor,
-        }))
+        sequencer
+            .receipt(store, entry.clone(), opj_record, published_records, sink)
+            .map(Some)
     }
 }
 
@@ -5674,10 +5806,14 @@ impl CommitSequencer {
     }
 
     fn resolve_cell_epoch<S: Store>(&self, store: &S, cell: CellId) -> Result<u64, LedgerRefusal> {
-        if let Some(&ep) = self.cell_epochs.get(&cell) {
-            return Ok(ep);
-        }
-        Ok(store.active_epoch(self.world, cell)?.unwrap_or(1))
+        let epoch = match self.cell_epochs.get(&cell) {
+            Some(&epoch) => epoch,
+            None => store.active_epoch(self.world, cell)?.unwrap_or(1),
+        };
+        // A stale writer pin is a fence conflict. Reject it before a prefix
+        // verifier could mistake the caller's epoch for corruption of a healthy cell.
+        LedgerWriter::check_open(store, self.world, cell, epoch)?;
+        Ok(epoch)
     }
 
     /// Snapshot the current verified read-version vector for `cells` (using `SEQ_EMPTY_CELL`
@@ -5789,7 +5925,7 @@ impl CommitSequencer {
                 writer.check_write_authority(store, sink)?;
                 let history = self.verified_operations(store, &owner, false, sink)?;
                 let stale = self.stale_read(store, &req)?;
-                if let Some(original) = history.original_receipt(store, self.world, &req, stale)? {
+                if let Some(original) = history.original_receipt(store, self, &req, stale, sink)? {
                     return Ok(original);
                 }
                 if let Some(cell) = stale {
@@ -5888,25 +6024,33 @@ impl CommitSequencer {
                     quarantined: true,
                 });
             }
-            if let Some(detector) = scan_for_direct_identifiers(&w.body_bytes) {
-                return Err(LedgerRefusal::PiiInRegister {
-                    cell: w.cell,
-                    detector,
-                });
-            }
-            crate::registers::validate_contract_write(w.cell, None, &w.body_bytes, &w.metadata)?;
-            if let Err(reason) = validate_metadata_contract(&w.metadata, &w.body_bytes) {
-                return Err(LedgerRefusal::MetadataUnlabelled {
-                    cell: w.cell,
-                    reason,
-                });
-            }
+            Self::check_body(w.cell, &w.body_bytes, &w.metadata)?;
             validate_time_source(&w.recorded.evidence.source)?;
             if w.metadata.purpose.len() > 256 || w.extra_deps.len() > MAX_DEPS_PER_RECORD {
                 return Err(LedgerRefusal::InvalidInput {
                     detail: "publication metadata outside FMT-OPJ-1 bounds".to_owned(),
                 });
             }
+        }
+        Ok(())
+    }
+
+    fn check_body(
+        cell: CellId,
+        bytes: &[u8],
+        metadata: &MetadataContract,
+    ) -> Result<(), LedgerRefusal> {
+        if let Some(detector) = scan_for_direct_identifiers(bytes) {
+            return Err(LedgerRefusal::PiiInRegister { cell, detector });
+        }
+        crate::registers::validate_contract_write(cell, None, bytes, metadata)?;
+        validate_metadata_contract(metadata, bytes)
+            .map_err(|reason| LedgerRefusal::MetadataUnlabelled { cell, reason })?;
+        if bytes.len() > MAX_CAS_OBJECT_BYTES {
+            return Err(LedgerRefusal::OversizeFrame {
+                len: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+                max: MAX_FRAME_RECORD_LEN,
+            });
         }
         Ok(())
     }
@@ -5934,6 +6078,146 @@ impl CommitSequencer {
             }
         }
         Ok(None)
+    }
+
+    /// Check the publication order against committed evidence plus exactly
+    /// the earlier planned occurrences. No speculative record goes to storage.
+    /// The real target writers repeat their checks under their own leases.
+    fn check_publications<S: Store>(
+        &self,
+        store: &mut S,
+        journal_seq: u64,
+        specs: &[PlannedWriteMeta],
+        submitted: Option<&[PlannedCellWrite]>,
+        cover: impl IntoIterator<Item = CellId>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(), LedgerRefusal> {
+        let mut targets = BTreeMap::new();
+        for spec in specs {
+            if spec.extra_deps.len() == MAX_DEPS_PER_RECORD
+                && !spec
+                    .extra_deps
+                    .contains(&(CellId::OperationJournal, journal_seq))
+            {
+                return Err(LedgerRefusal::InvalidInput {
+                    detail: "no room for the journal dependency in the publication".to_owned(),
+                });
+            }
+            if let std::collections::btree_map::Entry::Vacant(entry) = targets.entry(spec.cell) {
+                entry.insert(self.resolve_cell_epoch(store, spec.cell)?);
+                guard_action_authority(store, self.world, spec.cell, sink)?;
+                if store.cell_mac_key(self.world, spec.cell).is_none() {
+                    return Err(LedgerRefusal::StoreIo {
+                        op: "cell_mac_key",
+                        detail: "missing per-cell MAC key for publication".to_owned(),
+                    });
+                }
+            }
+        }
+
+        // A MAC on the head alone does not establish that its bodies and
+        // dependencies are still readable. Verify the prior cut before CAS
+        // staging, or before extending any interrupted publication. Include
+        // direct writers on targets that have never appeared in the journal.
+        let mut prior = BTreeMap::new();
+        for cell in cover
+            .into_iter()
+            .chain(targets.keys().copied())
+            .chain([CellId::OperationJournal])
+        {
+            if let std::collections::btree_map::Entry::Vacant(entry) = prior.entry(cell)
+                && let Some(head) = store.read_committed_head(self.world, cell)?
+            {
+                entry.insert((head.seq, head.digest));
+            }
+        }
+        // External references are lower bounds. Another record in the cut
+        // can require a later sequence of the same cell. Targets may also
+        // cite earlier occurrences of this batch, checked in order below.
+        let external = specs
+            .iter()
+            .flat_map(|spec| spec.extra_deps.iter().copied())
+            .filter(|(cell, _)| *cell != CellId::OperationJournal && !targets.contains_key(cell));
+        let (_, mut prefixes) = self.verify_publication_cut(store, &prior, external, sink)?;
+        for (cell, epoch) in targets {
+            prefixes.entry(cell).or_insert_with(|| (epoch, Vec::new()));
+        }
+        let mut planned = BTreeMap::<Digest32, RegistrationPayload>::new();
+        for (index, spec) in specs.iter().enumerate() {
+            let retained;
+            let body = if let Some(writes) = submitted {
+                writes[index].body_bytes.as_slice()
+            } else {
+                // Recovery checks the entire missing suffix before appending
+                // its first occurrence. Keep at most one raw body in memory.
+                retained =
+                    crate::cas::read_cas_verified(store, self.world, spec.cell, spec.body_digest)?;
+                Self::check_body(spec.cell, &retained, &spec.metadata)?;
+                retained.as_slice()
+            };
+            for &(cell, seq) in &spec.extra_deps {
+                let available = if cell == CellId::OperationJournal {
+                    seq <= journal_seq
+                } else {
+                    prefixes[&cell]
+                        .1
+                        .last()
+                        .is_some_and(|(record, _)| seq <= record.seq)
+                };
+                if !available {
+                    return Err(LedgerRefusal::DanglingReference {
+                        cell,
+                        seq,
+                        anchor_ref: format!("CELL-OPJ#{journal_seq}"),
+                        detail: "dependency would be absent at publication".to_owned(),
+                    });
+                }
+            }
+            let (epoch, records) = prefixes
+                .get_mut(&spec.cell)
+                .ok_or_else(|| inconsistent_decision(journal_seq, "missing target prefix"))?;
+            let deps = spec.publication_deps(journal_seq);
+            if spec.kind.needs_forecast_check() {
+                LedgerWriter::check_forecast_prefix(
+                    spec.cell,
+                    spec.kind,
+                    &deps,
+                    body,
+                    records,
+                    |record| {
+                        if let Some(registration) = planned.get(&record.body) {
+                            return Ok(Some(registration.clone()));
+                        }
+                        let bytes = crate::cas::read_cas_verified(
+                            store,
+                            self.world,
+                            spec.cell,
+                            record.body,
+                        )?;
+                        Ok(RegistrationPayload::decode_canonical(&bytes).ok())
+                    },
+                )?;
+            }
+            let record = LedgerRecord {
+                cell: spec.cell,
+                epoch: *epoch,
+                seq: records.len() as u64,
+                prev: records.last().map_or(GENESIS_PREV, |(_, digest)| *digest),
+                body: spec.body_digest,
+                kind: spec.kind,
+                deps,
+                recorded: spec.recorded.clone(),
+            };
+            let digest = record.digest()?;
+            records.push((record, digest));
+            if spec.kind == RecordKind::Registration {
+                planned.insert(
+                    spec.body_digest,
+                    RegistrationPayload::decode_canonical(body)?,
+                );
+            }
+        }
+        Ok(())
     }
 
     fn publish_new<S: Store>(
@@ -5989,20 +6273,10 @@ impl CommitSequencer {
             });
         }
 
-        if req.writes.iter().any(|w| {
-            w.extra_deps.len() == MAX_DEPS_PER_RECORD
-                && !w.extra_deps.contains(&(CellId::OperationJournal, opj_seq))
-        }) {
-            return Err(LedgerRefusal::InvalidInput {
-                detail: "no room for the journal dependency in the publication".to_owned(),
-            });
-        }
-
-        // Stage every planned write's CAS payload durably BEFORE committing CELL-OPJ.
+        // A committed decision is irrevocable. No target may depend on a later
+        // occurrence, or require publication that its own writer would refuse.
         let mut write_specs = Vec::with_capacity(req.writes.len());
         for (w, &(_, body_digest)) in req.writes.iter().zip(planned_write_digests.iter()) {
-            store.put_cas_object(self.world, body_digest, &w.body_bytes)?;
-            store.fsync_cas(self.world, body_digest)?;
             write_specs.push(PlannedWriteMeta {
                 cell: w.cell,
                 kind: w.kind,
@@ -6011,6 +6285,20 @@ impl CommitSequencer {
                 recorded: w.recorded.clone(),
                 metadata: w.metadata.clone(),
             });
+        }
+
+        self.check_publications(
+            store,
+            opj_seq,
+            &write_specs,
+            Some(&req.writes),
+            req.reads.iter().map(|read| read.0),
+            sink,
+        )?;
+        // Stage every planned write's CAS payload durably BEFORE committing CELL-OPJ.
+        for (w, spec) in req.writes.iter().zip(&write_specs) {
+            store.put_cas_object(self.world, spec.body_digest, &w.body_bytes)?;
+            store.fsync_cas(self.world, spec.body_digest)?;
         }
 
         // Linearize by committing `OperationJournalEntry { decision: Committed }` to `CELL-OPJ`.
@@ -6044,8 +6332,6 @@ impl CommitSequencer {
 
         // Publish journal-committed writes to every target cell (citing CELL-OPJ seq).
         let mut published_records = Vec::with_capacity(write_specs.len());
-        let mut touched_cells = BTreeSet::new();
-        touched_cells.insert(CellId::OperationJournal);
 
         for (idx, (w, spec)) in req.writes.iter().zip(write_specs.iter()).enumerate() {
             if let Some(limit) = max_cell_publishes_before_crash
@@ -6061,25 +6347,124 @@ impl CommitSequencer {
             }
             let committed =
                 self.publish_occurrence(store, opj_seq, spec, w.body_bytes.clone(), sink)?;
-            touched_cells.insert(w.cell);
             published_records.push(committed);
         }
 
-        // Build dependency-closed anchor over CELL-OPJ and all touched cells.
-        let mut reader =
-            LedgerReader::new(self.world).with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
-        for (&c, &ep) in &self.cell_epochs {
-            reader = reader.with_cell_epoch(c, ep);
-        }
-        let cell_list: Vec<CellId> = touched_cells.into_iter().collect();
-        let closed_anchor = reader.snapshot_anchor(store, &cell_list, sink)?;
+        self.receipt(store, journal_entry, opj_record, published_records, sink)
+    }
 
+    fn receipt<S: Store>(
+        &self,
+        store: &mut S,
+        journal_entry: OperationJournalEntry,
+        opj_record: CommittedRecord,
+        published_records: Vec<CommittedRecord>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<SequencedCommitReceipt, LedgerRefusal> {
+        // End each target at this decision's last occurrence, even if another
+        // writer has advanced a cell by the time the receipt is reconstructed.
+        let mut heads = BTreeMap::new();
+        for committed in std::iter::once(&opj_record).chain(&published_records) {
+            heads.insert(
+                committed.record.cell,
+                (committed.record.seq, committed.digest),
+            );
+        }
+        let closed_anchor = self.close_publication_cut(store, &heads, sink)?;
         Ok(SequencedCommitReceipt {
             journal_entry,
             opj_record,
             published_records,
             closed_anchor,
         })
+    }
+
+    /// Cover dependencies of every visible prefix, including third cells
+    /// absent from the operation's write set. Only the required sequence of
+    /// such a cell can enter the receipt, never its potentially newer head.
+    fn close_publication_cut<S: Store>(
+        &self,
+        store: &mut S,
+        heads: &BTreeMap<CellId, (u64, Digest32)>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<Anchor, LedgerRefusal> {
+        self.verify_publication_cut(store, heads, [], sink)
+            .map(|(cut, _)| cut)
+    }
+
+    fn verify_publication_cut<S: Store>(
+        &self,
+        store: &mut S,
+        heads: &BTreeMap<CellId, (u64, Digest32)>,
+        external: impl IntoIterator<Item = (CellId, u64)>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(Anchor, PublicationPrefixes), LedgerRefusal> {
+        // Repeated references to a cell only require its highest sequence.
+        // Keep the work list bounded by the number of cells.
+        let mut pending: BTreeMap<_, _> = heads.iter().map(|(&c, &(seq, _))| (c, seq)).collect();
+        for (cell, seq) in external {
+            pending
+                .entry(cell)
+                .and_modify(|n| *n = (*n).max(seq))
+                .or_insert(seq);
+        }
+        let mut resolved = BTreeMap::<CellId, (u64, Digest32)>::new();
+        let mut prefixes = BTreeMap::new();
+        while let Some((cell, seq)) = pending.pop_last() {
+            if resolved.get(&cell).is_some_and(|&(done, _)| done >= seq) {
+                continue;
+            }
+            let dangling = || LedgerRefusal::DanglingReference {
+                cell,
+                seq,
+                anchor_ref: "operation receipt".to_owned(),
+                detail: "publication dependency exceeds the verified cut".to_owned(),
+            };
+            if heads.get(&cell).is_some_and(|&(end, _)| end < seq) {
+                return Err(dangling());
+            }
+            if let std::collections::btree_map::Entry::Vacant(entry) = prefixes.entry(cell) {
+                let epoch = if cell == CellId::OperationJournal {
+                    self.opj_epoch
+                } else {
+                    self.resolve_cell_epoch(store, cell)?
+                };
+                let (_, records) =
+                    verify_committed_prefix_internal(store, self.world, cell, epoch, sink)?;
+                entry.insert((epoch, records));
+            }
+            let records = &prefixes[&cell].1;
+            let end = usize::try_from(seq).map_err(|_| dangling())?;
+            let (_, digest) = records.get(end).ok_or_else(dangling)?;
+            if heads
+                .get(&cell)
+                .is_some_and(|&(last, expected)| seq == last && expected != *digest)
+            {
+                return Err(LedgerRefusal::DigestMismatch {
+                    cell,
+                    detail: format!("receipt differs from the committed record at {cell}#{seq}"),
+                    quarantined: false,
+                });
+            }
+            let start = resolved
+                .insert(cell, (seq, *digest))
+                .map_or(0, |(n, _)| n as usize + 1);
+            for (record, _) in &records[start..=end] {
+                for &(dependency, required) in &record.deps {
+                    pending
+                        .entry(dependency)
+                        .and_modify(|n| *n = (*n).max(required))
+                        .or_insert(required);
+                }
+            }
+        }
+        let cut = Anchor(
+            resolved
+                .into_iter()
+                .map(|(cell, (seq, digest))| (cell, seq, digest))
+                .collect(),
+        );
+        Ok((cut, prefixes))
     }
 
     fn publish_occurrence<S: Store>(
@@ -6139,6 +6524,42 @@ impl CommitSequencer {
         )
     }
 
+    // Read versions are the evidence used to make a decision, not necessarily
+    // dependencies of its publications. A later head cannot replace an earlier
+    // read. Verify the needed prefixes together and keep the receipt's cut intact.
+    fn verify_decision_reads<S: Store>(
+        &self,
+        store: &mut S,
+        plans: &BTreeMap<u64, PlannedOpEnvelope>,
+        sink: &mut dyn TraceSink,
+    ) -> Result<PublicationPrefixes, LedgerRefusal> {
+        let reads = plans.values().flat_map(|plan| &plan.entry.reads);
+        let required = reads.filter_map(|&(cell, seq, _)| {
+            (cell != CellId::OperationJournal && seq != SEQ_EMPTY_CELL).then_some((cell, seq))
+        });
+        let (_, prefixes) = self.verify_publication_cut(store, &BTreeMap::new(), required, sink)?;
+        for (&decision, plan) in plans {
+            for &(cell, seq, expected) in &plan.entry.reads {
+                // These two cases were checked against the journal record itself.
+                if cell == CellId::OperationJournal || seq == SEQ_EMPTY_CELL {
+                    continue;
+                }
+                let records = &prefixes
+                    .get(&cell)
+                    .ok_or_else(|| inconsistent_decision(decision, "missing read prefix"))?
+                    .1;
+                let actual = usize::try_from(seq).ok().and_then(|n| records.get(n));
+                if actual.is_none_or(|(_, digest)| *digest != expected) {
+                    return Err(inconsistent_decision(
+                        decision,
+                        "recorded read digest changed",
+                    ));
+                }
+            }
+        }
+        Ok(prefixes)
+    }
+
     // Submission and recovery use the very same verified decision index, ordered
     // occurrence check and publication ownership rules. Recovery may additionally
     // discard uncommitted tails under the target cell's own lease.
@@ -6172,14 +6593,8 @@ impl CommitSequencer {
                 CellId::OperationJournal,
                 opj_rec.body,
             )?;
-            let envelope = PlannedOpEnvelope::decode_canonical(&env_bytes)?;
+            let envelope = PlannedOpEnvelope::from_journal_record(opj_rec, &env_bytes)?;
             let seq = opj_rec.seq;
-            if opj_rec.kind != RecordKind::ClaimCommit || envelope.entry.seq != seq {
-                return Err(inconsistent_decision(
-                    seq,
-                    "journal record and decision disagree",
-                ));
-            }
             let scopes = &envelope.entry.scopes;
             for (position, scope) in scopes.iter().enumerate() {
                 if scope.0.starts_with(PARTITION_SCOPE)
@@ -6197,41 +6612,11 @@ impl CommitSequencer {
                 ));
             }
             if envelope.entry.decision != CommitDecision::Committed {
-                if !envelope.write_specs.is_empty() {
-                    return Err(inconsistent_decision(
-                        seq,
-                        "a refusal carries pending publications",
-                    ));
-                }
                 continue;
             }
             by_operation.insert(envelope.entry.op, seq);
             decisions.insert(seq, opj_rec.clone());
-            if envelope.write_specs.is_empty()
-                || envelope.entry.writes
-                    != envelope
-                        .write_specs
-                        .iter()
-                        .map(|spec| (spec.cell, spec.body_digest))
-                        .collect::<Vec<_>>()
-            {
-                return Err(LedgerRefusal::DigestMismatch {
-                    cell: CellId::OperationJournal,
-                    detail: format!(
-                        "committed operation {} disagrees with its recovery write plan",
-                        opj_rec.seq
-                    ),
-                    quarantined: false,
-                });
-            }
             for spec in &envelope.write_specs {
-                if spec.cell == CellId::OperationJournal {
-                    return Err(LedgerRefusal::DigestMismatch {
-                        cell: CellId::OperationJournal,
-                        detail: "recovery write plan cannot publish into CELL-OPJ".to_owned(),
-                        quarantined: false,
-                    });
-                }
                 // Validate the whole historical contract plan before republishing any suffix.
                 // Keep its authenticated source intact and attribute refusal to the journal.
                 if spec.cell == CellId::Contract {
@@ -6249,6 +6634,8 @@ impl CommitSequencer {
             committed_plans.insert(opj_rec.seq, envelope);
         }
 
+        let mut verified = self.verify_decision_reads(store, &committed_plans, sink)?;
+
         // An operation may depend on earlier CELL-OPJ entries. Attribute a record
         // to its unique matching write plan, not to every journal entry it cites.
         // Decode all plans first so a later operation's publications are recognised
@@ -6259,7 +6646,7 @@ impl CommitSequencer {
                 continue;
             }
             let target_epoch = self.resolve_cell_epoch(store, cell)?;
-            let (_, existing) = if recovering {
+            let existing = if recovering {
                 LedgerWriter::with_writer(
                     store,
                     self.world,
@@ -6276,8 +6663,13 @@ impl CommitSequencer {
                         )
                     },
                 )?
+                .1
+            } else if let Some((_, records)) = verified.remove(&cell) {
+                // Normal lookup can use the already verified history. Recovery
+                // above must still take the writer and inspect its durable tail.
+                records
             } else {
-                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?
+                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?.1
             };
             let mut previous_owner = None;
             for (record, _) in existing {
@@ -6322,6 +6714,7 @@ impl CommitSequencer {
         }
 
         let mut incomplete = None;
+        let mut order = DecisionOrder::default();
         // Publication identity is a planned occurrence, not a body digest. Two
         // identical records in one cell must each be published once. Validate all
         // existing per-cell prefixes before appending any missing suffix.
@@ -6332,6 +6725,7 @@ impl CommitSequencer {
                     "another commitment follows an unfinished decision",
                 ));
             }
+            order.observe(&envelope.entry)?;
             let mut planned_by_cell: BTreeMap<CellId, Vec<&PlannedWriteMeta>> = BTreeMap::new();
             for spec in &envelope.write_specs {
                 planned_by_cell.entry(spec.cell).or_default().push(spec);
@@ -6356,6 +6750,7 @@ impl CommitSequencer {
                     if !spec.matches_publication(record, seq) {
                         return Err(refusal());
                     }
+                    order.publish(seq, record)?;
                 }
             }
         }
@@ -6386,6 +6781,7 @@ impl CommitSequencer {
         let mut already_published_writes = 0usize;
         for (&seq, envelope) in &committed_plans {
             let mut planned_occurrences = BTreeMap::<CellId, usize>::new();
+            let mut missing = Vec::new();
             for spec in &envelope.write_specs {
                 let occurrence = planned_occurrences.entry(spec.cell).or_default();
                 let already_present =
@@ -6393,9 +6789,22 @@ impl CommitSequencer {
                 *occurrence += 1;
                 if already_present {
                     already_published_writes += 1;
-                    continue;
+                } else {
+                    missing.push(spec.clone());
                 }
-
+            }
+            if missing.is_empty() {
+                continue;
+            }
+            self.check_publications(
+                store,
+                seq,
+                &missing,
+                None,
+                touched_cells.iter().copied(),
+                sink,
+            )?;
+            for spec in &missing {
                 // Republish idempotently from durable CAS body.
                 let body_bytes =
                     crate::cas::read_cas_verified(store, self.world, spec.cell, spec.body_digest)?;
@@ -6404,13 +6813,18 @@ impl CommitSequencer {
             }
         }
 
-        let mut reader =
-            LedgerReader::new(self.world).with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
-        for (&c, &ep) in &self.cell_epochs {
-            reader = reader.with_cell_epoch(c, ep);
+        let mut heads = BTreeMap::new();
+        for cell in touched_cells {
+            let head = store
+                .read_committed_head(self.world, cell)?
+                .ok_or_else(|| LedgerRefusal::DigestMismatch {
+                    cell,
+                    detail: "missing cell after operation recovery".to_owned(),
+                    quarantined: false,
+                })?;
+            heads.insert(cell, (head.seq, head.digest));
         }
-        let cell_list: Vec<CellId> = touched_cells.into_iter().collect();
-        let closed_anchor = reader.snapshot_anchor(store, &cell_list, sink)?;
+        let closed_anchor = self.close_publication_cut(store, &heads, sink)?;
 
         Ok(OpjRecoveryReport {
             committed_entries: committed_plans.len(),

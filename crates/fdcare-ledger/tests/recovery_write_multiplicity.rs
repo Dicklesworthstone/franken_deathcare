@@ -9,13 +9,15 @@ use fdcare_core::ids::{
     TenantDecedentKey, TenantId, WorldKind,
 };
 use fdcare_core::time::DcInstant;
+use fdcare_ledger::cas::{MetadataContract, read_cas_verified};
 use fdcare_ledger::ledger::{
     Anchor, AppendRequest, CellId, CommitSequencer, InMemoryFaultStore, InvariantScopeId,
-    LedgerWriter, NoopTraceSink, OperationId, PlannedCellWrite, RecordKind, RecordTime,
-    SequencedOperationRequest,
+    LedgerRefusal, LedgerWriter, NoopTraceSink, OperationId, PlannedCellWrite, PlannedOpEnvelope,
+    RecordKind, RecordTime, SequencedOperationRequest,
 };
 use fdcare_ledger::registers::{
-    FIVE_REGISTER_CELLS, RegisterLedgerEngine, cell_id_for_register, metadata_for_register_payload,
+    FIVE_REGISTER_CELLS, RegisterLedgerEngine, RegisterLedgerError, cell_id_for_register,
+    metadata_for_register_payload,
 };
 use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, CustodyEvent, CustodyLocation, LineageEventId,
@@ -388,6 +390,131 @@ fn raw_request(
         lease: None,
         recorded: recorded(2),
     }
+}
+
+#[test]
+fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
+    let mut baseline = Scenario::ready();
+    let initial = baseline.anchor();
+    let before = baseline.replay();
+    let mut valid = baseline.clone();
+    valid.commit("scan", &[observation(1)], 2);
+    let journal = CellId::OperationJournal;
+    let op = valid
+        .engine
+        .commit_batch(
+            &mut valid.store,
+            OperationId::from_label("scan"),
+            &[observation(1)],
+            recorded(2),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    let bytes = read_cas_verified(
+        &valid.store,
+        WorldKind::Sim,
+        journal,
+        op.opj_record.record.body,
+    )
+    .unwrap();
+    let mut wrong_digest = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    let case_read = wrong_digest
+        .entry
+        .reads
+        .iter_mut()
+        .find(|r| r.0 == CellId::Case)
+        .unwrap();
+    assert_eq!(case_read.1, 0);
+    case_read.2 = Digest32::blake3(b"other case version");
+    let mut stale = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    let custody = stale
+        .entry
+        .reads
+        .iter_mut()
+        .find(|r| r.0 == CellId::Custody)
+        .unwrap();
+    *custody = (
+        CellId::Custody,
+        fdcare_ledger::ledger::SEQ_EMPTY_CELL,
+        fdcare_ledger::ledger::GENESIS_PREV,
+    );
+
+    for body_bytes in [
+        bytes[..6].to_vec(),
+        wrong_digest.to_canonical_bytes().unwrap(),
+        stale.to_canonical_bytes().unwrap(),
+    ] {
+        let mut scenario = baseline.clone();
+        let mut writer = LedgerWriter::open(
+            &mut scenario.store,
+            WorldKind::Sim,
+            journal,
+            1,
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        writer
+            .append(
+                &mut scenario.store,
+                AppendRequest {
+                    world: WorldKind::Sim,
+                    kind: RecordKind::ClaimCommit,
+                    body_bytes,
+                    deps: vec![],
+                    recorded: recorded(2),
+                    metadata: MetadataContract::non_personal(),
+                    expected_seq: Some(1),
+                },
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        writer.close(&mut scenario.store).unwrap();
+        scenario.append_publication(
+            &observation(1),
+            RecordKind::ClaimCommit,
+            recorded(2),
+            vec![(journal, 1)],
+        );
+        let anchor = scenario.anchor();
+        let segments = scenario.segments();
+        scenario.store.simulate_restart();
+        scenario.store.clear_op_log();
+        let mut cold = engine();
+        for error in [
+            cold.replay_at_anchor(&mut scenario.store, &anchor, &mut NoopTraceSink)
+                .unwrap_err(),
+            cold.commit_batch(
+                &mut scenario.store,
+                OperationId::from_label("scan"),
+                &[observation(1)],
+                recorded(2),
+                &mut NoopTraceSink,
+            )
+            .unwrap_err(),
+        ] {
+            assert_eq!((error.code(), error.exit_code()), (235, 8));
+            assert!(
+                matches!(&error, RegisterLedgerError::Ledger(LedgerRefusal::DigestMismatch {
+                cell: CellId::OperationJournal, detail, quarantined: false,
+            }) if detail.contains("CELL-OPJ#1")),
+                "{error:?}"
+            );
+        }
+        assert_eq!(
+            cold.replay_at_anchor(&mut scenario.store, &initial, &mut NoopTraceSink)
+                .unwrap()
+                .1
+                .state,
+            before
+        );
+        assert!(scenario.store.op_log().is_empty());
+        assert_eq!(scenario.segments(), segments);
+        scenario.assert_recovery_conflict_preserves_bytes();
+    }
+    assert_eq!(
+        valid.replay().units[&RemainsUnitId::mint(1)].observation_count,
+        1
+    );
 }
 
 #[test]
