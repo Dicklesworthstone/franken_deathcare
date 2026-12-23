@@ -395,7 +395,12 @@
     occurrence, evidence and performed act stay bound to one contract. The act must follow both
     execution and case opening and be available at the effective match instant. An opaque reference
     alone or a generic request to enter Matured refuses 179. Only the matched contract can reach
-    Fulfilled. Cancelled, Transferred and Fulfilled are terminal for the original operator.
+    Fulfilled. A dispute on that provider case blocks the performed act, effective match and
+    fulfilment at each disputed instant, even after reopening (179). An unresolved dispute
+    also blocks a newly submitted match or settlement. Status times start at case opening,
+    never regress (120), and follow committed order at equal instants. The original case
+    events retain this history without changing the wire format or past digest versions.
+    Cancelled, Transferred and Fulfilled are terminal for the original operator.
     Invalid transitions, duplicate payments and attempts to replace a match refuse 176.
     A payment cannot predate the effective terms. A rejected write leaves its identifiers available.
     `cell_state_digest_v4` and `state_digest_v4` include the effective clocks and performed association.
@@ -525,6 +530,13 @@
   refuses with `126` (exit 3) before admission or mutation. Replay derives `given_at` from the
   existing Give timestamp. `FMT-REG-CELL-1` event bytes stay unchanged. Recompute projections
   containing open transfers from the ledger because the derived digest now binds both endpoints.
+  Each accepted Give and Receive has its own custody leg ID. The projection keeps both
+  IDs in `custody_legs`, including the Give on an expired or reconciled transfer.
+  Receive constructs a `UnitHandoff` from the open Give and the matching receipt.
+  Reuse on either side, even for another unit, refuses 126. Rejection spends no ID.
+  This pairing describes a single provider's custody history. A cross-tenant join
+  still requires its own `TransferReceipt`. Compare the full replayed projection
+  for leg identity. The frozen v1–v5 summaries predate this index.
   Custody loss retains an existing ambient holding-clock start independently of the loss timestamp. Repeated
   gaps and partial reconciliation cannot restart or discharge it, including a partial refrigerated restoration.
   A completed ambient restoration resumes that interval. Completed, capacity-accepted refrigeration ends
@@ -532,6 +544,11 @@
   The Sim intake limit is 24 hours, inclusive to the microsecond. A proposal can tighten that limit.
   Give, storage, container, lineage and terminal proposals refuse an overdue advance with 122.
   Receipt, loss and recovery preserve the first missed deadline before updating the physical state.
+  Signed release and lineage consumption both require the actual event time. A settled unit
+  with an open identity mismatch cannot take either path (129). Success records the terminal
+  instant and ends ambient occupancy. Expiring a Give records any missed holding deadline
+  separately from the transfer discrepancy. The sweep validates every clock and discrepancy
+  ID before changing any unit or emitting any transition.
   An unresolved breach blocks further advancement, even after the unit reaches a cooler.
   Version 3 appends ordered breach records only when present. Event, v1 and v2 bytes stay unchanged.
   The physical label provides no legal clearance. `evaluate_occupied_holding_clock` separates provisional

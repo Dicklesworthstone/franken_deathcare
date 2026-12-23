@@ -51,7 +51,7 @@ use fdcare_core::ids::{
     CaseId, CohortKey, ContractId, CustodyLegId, Digest32, DiscrepancyId, EditionId,
     MAX_CANONICAL_VEC_LEN, ObjectionId, OccurrenceId, OperatorId, PriceListDigest, RemainsUnitId,
     ResourceId, RightId, RoleId, SiteId, SpaceId, TagDigest, TenantDecedentKey, TenantPartyKey,
-    TransferId, TrustId,
+    TransferId, TrustId, UnitHandoff,
 };
 use fdcare_core::lift::hash::Blake3;
 use fdcare_core::money::{FaUnitRef, Money, PositiveMoney, RoundingRule};
@@ -1658,7 +1658,19 @@ pub struct ProjectedCaseEpisode {
     pub authorizing_role: RoleId,
     pub opened_at: DcInstant,
     pub status: CaseEpisodeStatus,
+    // Retain the committed order at equal instants. A later reopening must
+    // not make evidence from a disputed interval eligible for settlement.
+    status_history: Vec<(DcInstant, CaseEpisodeStatus)>,
     pub linked_transfers: Vec<(TransferId, Digest32)>,
+}
+
+impl ProjectedCaseEpisode {
+    fn disputed_at(&self, at: DcInstant) -> bool {
+        let end = self.status_history.partition_point(|(t, _)| *t <= at);
+        self.status_history[..end]
+            .last()
+            .is_some_and(|(_, status)| *status == CaseEpisodeStatus::Disputed)
+    }
 }
 
 /// First observed breach of the provisional Sim holding limit. A performed
@@ -1959,6 +1971,7 @@ impl ProjectedContract {
         &self,
         cases: &BTreeMap<ProviderCaseId, ProjectedCaseEpisode>,
         evidence: &SimMaturityEvidence,
+        effective_at: DcInstant,
     ) -> Result<(), RegisterRefusal> {
         let Some(episode) = cases.get(&evidence.provider_case) else {
             return Err(self.missing_match("performed match requires a known provider case"));
@@ -1969,6 +1982,9 @@ impl ProjectedContract {
             || episode.decedent != evidence.decedent
             || matches!(episode.channel, CaseChannel::MaturedPreneed { contract } if contract != self.contract)
             || episode.status == CaseEpisodeStatus::Disputed
+            || episode.disputed_at(evidence.performed_at)
+            || episode.disputed_at(effective_at)
+            || self.matched_at.is_some_and(|t| episode.disputed_at(t))
             || evidence.performed_at < self.executed_at
             || evidence.performed_at < episode.opened_at
             || evidence.act_ref.as_bytes() == &[0; 32]
@@ -2011,6 +2027,26 @@ impl ProjectedTrust {
     }
 }
 
+/// A leg ID identifies one piece of custody evidence throughout the register.
+/// A completed handoff links two distinct legs for the same unit within this
+/// provider case. It grants no authority to join another tenant's records.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProjectedCustodyLeg {
+    Give {
+        case: ProviderCaseId,
+        occurrence: OccurrenceId,
+        unit: RemainsUnitId,
+        tag: TagDigest,
+        at: DcInstant,
+    },
+    Receive {
+        case: ProviderCaseId,
+        occurrence: OccurrenceId,
+        handoff: UnitHandoff,
+        at: DcInstant,
+    },
+}
+
 /// Deterministic, rebuildable projection across all five register cells (`BTreeMap`/`BTreeSet` only).
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct WorldRegisterProjection {
@@ -2018,6 +2054,8 @@ pub struct WorldRegisterProjection {
     pub provider_decedent_index: BTreeMap<(OperatorId, TenantDecedentKey), ProviderCaseId>,
     pub cooler_capacity: BTreeMap<SiteId, u32>,
     pub units: BTreeMap<RemainsUnitId, ProjectedRemainsUnit>,
+    /// Retain accepted IDs even after expiry, reconciliation or terminal disposition.
+    pub custody_legs: BTreeMap<CustodyLegId, ProjectedCustodyLeg>,
     pub lineage_events_seen: BTreeSet<LineageEventId>,
     pub lineage_children: BTreeMap<RemainsUnitId, BTreeSet<RemainsUnitId>>,
     pub objections: BTreeMap<ObjectionId, ProjectedObjection>,
@@ -2472,6 +2510,7 @@ impl WorldRegisterProjection {
                         authorizing_role: authorizing_role.clone(),
                         opened_at: *opened_at,
                         status: CaseEpisodeStatus::Open,
+                        status_history: Vec::new(),
                         linked_transfers: Vec::new(),
                     },
                 );
@@ -2481,7 +2520,7 @@ impl WorldRegisterProjection {
             CaseEvent::UpdateStatus {
                 provider_case,
                 status,
-                ..
+                recorded_at,
             } => {
                 let ep = self.cases.get_mut(provider_case).ok_or_else(|| {
                     RegisterRefusal::CustodyConservation {
@@ -2489,6 +2528,14 @@ impl WorldRegisterProjection {
                         detail: format!("cannot update status of unknown case {provider_case}"),
                     }
                 })?;
+                let previous = ep.status_history.last().map_or(ep.opened_at, |(t, _)| *t);
+                if *recorded_at < previous {
+                    return Err(RegisterRefusal::CustodyConservation {
+                        cell: RegisterCellKind::Case,
+                        detail: "case status predates opening or a recorded status".into(),
+                    });
+                }
+                ep.status_history.push((*recorded_at, *status));
                 ep.status = *status;
                 Ok("case_status_updated")
             }
@@ -2508,6 +2555,22 @@ impl WorldRegisterProjection {
                 Ok("case_transfer_receipt_linked")
             }
         }
+    }
+
+    fn retain_leg(
+        &mut self,
+        id: CustodyLegId,
+        unit: RemainsUnitId,
+        evidence: ProjectedCustodyLeg,
+    ) -> Result<(), RegisterRefusal> {
+        let std::collections::btree_map::Entry::Vacant(slot) = self.custody_legs.entry(id) else {
+            return Err(RegisterRefusal::UnilateralCustodyLeg {
+                unit,
+                detail: format!("custody leg {id} already identifies an accepted leg"),
+            });
+        };
+        slot.insert(evidence);
+        Ok(())
     }
 
     fn check_cooler_capacity_for_admission(
@@ -3234,6 +3297,17 @@ impl WorldRegisterProjection {
                     });
                 }
                 u.require_timely(*at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
+                self.retain_leg(
+                    *leg_id,
+                    *unit,
+                    ProjectedCustodyLeg::Give {
+                        case: u.provider_case,
+                        occurrence: *occurrence,
+                        unit: *unit,
+                        tag: *tag,
+                        at: *at,
+                    },
+                )?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.transition(CustodyState::InTransfer {
                     from_holder: from_holder.clone(),
@@ -3248,13 +3322,13 @@ impl WorldRegisterProjection {
                 Ok("custody_give_leg_recorded")
             }
             CustodyEvent::RecordReceiveLeg {
+                leg_id,
                 occurrence,
                 unit,
                 receiver_holder,
                 tag,
                 to_location,
                 at,
-                ..
             } => {
                 let u = self.ensure_unit_actionable_custody(*unit)?.clone();
                 if u.tag != *tag {
@@ -3264,34 +3338,25 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                let (expected_to, expected_occ, prev_loc, given_at, countersign_by, prev_ambient) =
-                    match &u.custody {
-                        CustodyState::InTransfer {
-                            to_holder,
-                            occurrence,
-                            location,
-                            given_at,
-                            countersign_by,
-                            ambient_since,
-                            ..
-                        } => (
-                            to_holder,
-                            *occurrence,
-                            *location,
-                            *given_at,
-                            *countersign_by,
-                            *ambient_since,
+                let CustodyState::InTransfer {
+                    ref to_holder,
+                    give_leg,
+                    occurrence: expected_occ,
+                    location: prev_loc,
+                    given_at,
+                    countersign_by,
+                    ambient_since: prev_ambient,
+                    ..
+                } = u.custody
+                else {
+                    return Err(RegisterRefusal::UnilateralCustodyLeg {
+                        unit: *unit,
+                        detail: format!(
+                            "Receive leg for {unit} refused: no matching open Give leg"
                         ),
-                        _ => {
-                            return Err(RegisterRefusal::UnilateralCustodyLeg {
-                                unit: *unit,
-                                detail: format!(
-                                    "Receive leg for {unit} refused: no matching open Give leg"
-                                ),
-                            });
-                        }
-                    };
-                if expected_occ != *occurrence || expected_to != receiver_holder {
+                    });
+                };
+                if expected_occ != *occurrence || to_holder != receiver_holder {
                     return Err(RegisterRefusal::UnilateralCustodyLeg {
                         unit: *unit,
                         detail: format!(
@@ -3315,10 +3380,40 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
+                let expected = ProjectedCustodyLeg::Give {
+                    case: u.provider_case,
+                    occurrence: expected_occ,
+                    unit: *unit,
+                    tag: u.tag,
+                    at: given_at,
+                };
+                if self.custody_legs.get(&give_leg) != Some(&expected) {
+                    return Err(RegisterRefusal::UnilateralCustodyLeg {
+                        unit: *unit,
+                        detail: format!(
+                            "open Give leg {give_leg} lacks matching evidence on {unit}"
+                        ),
+                    });
+                }
+                let handoff = UnitHandoff::new(*unit, *unit, u.tag, *tag, give_leg, *leg_id)
+                    .map_err(|_| RegisterRefusal::UnilateralCustodyLeg {
+                        unit: *unit,
+                        detail: format!("Give and Receive cannot share custody leg {give_leg}"),
+                    })?;
                 let already_refrig_same_site =
                     prev_loc.refrigerated && prev_loc.site == to_location.site;
                 self.check_cooler_capacity_for_admission(*to_location, already_refrig_same_site)?;
                 let next_ambient = Self::next_ambient(prev_ambient, to_location.refrigerated, *at)?;
+                self.retain_leg(
+                    *leg_id,
+                    *unit,
+                    ProjectedCustodyLeg::Receive {
+                        case: u.provider_case,
+                        occurrence: *occurrence,
+                        handoff,
+                        at: *at,
+                    },
+                )?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
                 u_mut.record_evidence(CustodyState::InCustody {
                     holder: receiver_holder.clone(),
@@ -4282,7 +4377,7 @@ impl WorldRegisterProjection {
                 {
                     return Err(c.invalid_allocation("terminal or already associated contract"));
                 }
-                c.check_case(&self.cases, evidence)?;
+                c.check_case(&self.cases, evidence, evidence.performed_at)?;
                 if reused {
                     return Err(c.missing_match("the performed reference is already bound"));
                 }
@@ -4309,7 +4404,7 @@ impl WorldRegisterProjection {
                 let Some(evidence) = c.maturity_evidence else {
                     return Err(c.missing_match("missing performed MaturityMatchAttested evidence"));
                 };
-                c.check_case(&self.cases, &evidence)?;
+                c.check_case(&self.cases, &evidence, *at)?;
                 if *attested_act_ref != Some(evidence.act_ref)
                     || *provider_case != evidence.provider_case
                     || *decedent != evidence.decedent
@@ -4356,7 +4451,7 @@ impl WorldRegisterProjection {
                     let Some(evidence) = &c.maturity_evidence else {
                         return Err(c.missing_match("fulfilment requires retained evidence"));
                     };
-                    c.check_case(&self.cases, evidence)?;
+                    c.check_case(&self.cases, evidence, *at)?;
                     if c.matched_case != Some(evidence.provider_case)
                         || !c
                             .matched_at

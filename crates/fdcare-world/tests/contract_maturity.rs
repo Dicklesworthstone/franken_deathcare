@@ -70,6 +70,14 @@ fn open(p: SimMaturityEvidence) -> RegisterPayload {
     })
 }
 
+fn case_status(p: SimMaturityEvidence, status: CaseEpisodeStatus, t: i64) -> RegisterPayload {
+    RegisterPayload::Case(CaseEvent::UpdateStatus {
+        provider_case: p.provider_case,
+        status,
+        recorded_at: at(t),
+    })
+}
+
 fn observe(p: SimMaturityEvidence) -> RegisterPayload {
     RegisterPayload::Contract(ContractEvent::ObserveSimMaturity(p))
 }
@@ -273,6 +281,81 @@ fn provider_case_decedent_party_and_time_are_independent() {
         (Some(p.provider_case), Some(at(40)))
     );
     assert_eq!((c.executed_at, c.status_at), (at(10), at(50)));
+}
+
+#[test]
+fn reopening_preserves_each_dispute_interval_on_the_right_provider_case() {
+    use CaseEpisodeStatus::{Disputed, Open};
+    let p = proof();
+    let other = SimMaturityEvidence {
+        provider_case: ProviderCaseId::new(OperatorId::mint(2), p.provider_case.case_id),
+        ..p
+    };
+    let mut state = with_status(Status::Open);
+    apply(&mut state, &open(p));
+    apply(&mut state, &open(other));
+    apply(&mut state, &case_status(other, Disputed, 20));
+    refuse(&mut state, case_status(p, Disputed, 19), 120);
+    for t in [22, 29] {
+        apply(&mut state, &case_status(p, Disputed, t));
+        refuse(&mut state, case_status(p, Open, t - 1), 120);
+        apply(&mut state, &case_status(p, Open, t + 3));
+    }
+    for t in [22, 23, 24, 29, 30, 31] {
+        let e = SimMaturityEvidence {
+            performed_at: at(t),
+            ..p
+        };
+        refuse(&mut state, observe(e), 179);
+    }
+    for t in [20, 21, 25, 28, 32, 33] {
+        let mut valid = state.clone();
+        let e = SimMaturityEvidence {
+            performed_at: at(t),
+            ..p
+        };
+        apply(&mut valid, &observe(e));
+        apply(&mut valid, &mature(e, 40));
+        apply(&mut valid, &update(Status::Fulfilled, 50));
+    }
+}
+
+#[test]
+fn match_and_fulfilment_use_their_effective_instant_and_current_status() {
+    use CaseEpisodeStatus::{Disputed, Open};
+    let p = proof();
+    let mut state = with_status(Status::Open);
+    apply(&mut state, &open(p));
+    for status in [Disputed, Disputed, Open] {
+        apply(&mut state, &case_status(p, status, 30));
+    }
+    apply(&mut state, &observe(p));
+    apply(&mut state, &case_status(p, Disputed, 35));
+    refuse(&mut state, mature(p, 34), 179);
+    apply(&mut state, &case_status(p, Open, 40));
+    for t in [35, 39] {
+        refuse(&mut state, mature(p, t), 179);
+    }
+    apply(&mut state, &mature(p, 40));
+    apply(&mut state, &case_status(p, Disputed, 45));
+    refuse(&mut state, update(Status::Fulfilled, 44), 179);
+    apply(&mut state, &case_status(p, Open, 50));
+    for t in [45, 49] {
+        refuse(&mut state, update(Status::Fulfilled, t), 179);
+    }
+    apply(&mut state, &update(Status::Fulfilled, 50));
+}
+
+#[test]
+fn settlement_rechecks_disputes_recorded_since_the_original_match() {
+    use CaseEpisodeStatus::{Disputed, Open};
+    for start in [30, 40] {
+        let mut state = with_status(Status::Matured);
+        apply(&mut state, &case_status(proof(), Disputed, start));
+        apply(&mut state, &case_status(proof(), Open, start + 1));
+        refuse(&mut state, update(Status::Fulfilled, 50), 179);
+        assert_eq!(state.contracts[&proof().contract].matched_at, Some(at(40)));
+    }
 }
 
 #[test]

@@ -12,8 +12,8 @@ use fdcare_core::time::DcInstant;
 use fdcare_world::custody::{BilateralLegPair, GiveLegEvidence, ReceiveLegEvidence};
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
-    LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind, RegisterPayload,
-    RemainsForm, SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink,
+    LineageEventId, NoopRegisterTraceSink, ProjectedCustodyLeg, ProviderCaseId, RegisterCellKind,
+    RegisterPayload, RemainsForm, SplitChildSpec, TransformOutputSpec, VecRegisterTraceSink,
     WorldRegisterProjection,
 };
 
@@ -817,6 +817,101 @@ fn custody_v3_distinguishes_receipt_boundaries_while_older_reads_remain_equal() 
     later.refused(give, 126);
     earlier.replay_matches();
     later.replay_matches();
+}
+
+#[test]
+fn distinct_legs_survive_replay_and_cannot_be_spent_on_another_unit() -> Result<(), &'static str> {
+    let mut s = Scenario::new();
+    s.capacity(1, 0);
+    s.intake(1, false);
+    s.intake(2, false);
+    let give = |id, leg| CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(leg),
+        occurrence: OccurrenceId::mint(10 + id),
+        unit: RemainsUnitId::mint(id),
+        from_holder: role("director"),
+        to_holder: role("receiver"),
+        tag: tag(id),
+        from_location: location(false),
+        countersign_by: time(4),
+        at: time(2),
+    };
+    let receive = |id, leg, occurrence, receipt_tag| CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(leg),
+        occurrence: OccurrenceId::mint(occurrence),
+        unit: RemainsUnitId::mint(id),
+        receiver_holder: role("receiver"),
+        tag: receipt_tag,
+        to_location: location(id == 1),
+        at: time(4),
+    };
+    s.record(give(1, 10));
+    s.refused(give(2, 10), 126);
+    s.refused(receive(1, 10, 11, tag(1)), 126);
+    s.refused(receive(1, 11, 12, tag(1)), 126);
+    s.refused(receive(1, 11, 11, tag(2)), 121);
+    assert_eq!(s.state.custody_legs.len(), 1);
+    let mut missing_give = s.clone();
+    missing_give.state.custody_legs.clear();
+    missing_give.refused(receive(1, 11, 11, tag(1)), 126);
+    let mut alternate = s.clone();
+    alternate.record(receive(1, 99, 11, tag(1)));
+    s.record(receive(1, 11, 11, tag(1)));
+
+    let first = RemainsUnitId::mint(1);
+    let ProjectedCustodyLeg::Receive {
+        case,
+        occurrence,
+        handoff,
+        at,
+    } = s.state.custody_legs[&CustodyLegId::mint(11)]
+    else {
+        return Err("a successful Receive must retain the completed pair");
+    };
+    assert_eq!(case, s.state.units[&first].provider_case);
+    assert_eq!(occurrence, OccurrenceId::mint(11));
+    assert_eq!(at, time(4));
+    assert_eq!(handoff.give(), CustodyLegId::mint(10));
+    assert_eq!(handoff.receive(), CustodyLegId::mint(11));
+    assert_eq!((handoff.from_unit(), handoff.to_unit()), (first, first));
+    assert_eq!(
+        (handoff.tag_at_release(), handoff.tag_at_receipt()),
+        (tag(1), tag(1))
+    );
+    // Old read summaries do not attest which leg was spent. Replay compares
+    // complete states and must keep these otherwise identical histories apart.
+    assert_ne!(s.state, alternate.state);
+    assert_eq!(s.state.state_digest(), alternate.state.state_digest());
+    assert_eq!(s.state.state_digest_v2(), alternate.state.state_digest_v2());
+    assert_eq!(s.state.state_digest_v3(), alternate.state.state_digest_v3());
+    assert_eq!(s.state.state_digest_v4(), alternate.state.state_digest_v4());
+    assert_eq!(s.state.state_digest_v5(), alternate.state.state_digest_v5());
+    let later = |leg| CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(leg),
+        occurrence: OccurrenceId::mint(13),
+        unit: first,
+        from_holder: role("receiver"),
+        to_holder: role("courier"),
+        tag: tag(1),
+        from_location: location(true),
+        countersign_by: time(7),
+        at: time(5),
+    };
+    for spent in [10, 11] {
+        s.refused(give(2, spent), 126);
+        s.refused(later(spent), 126);
+    }
+    alternate.record(give(2, 11));
+    s.record(give(2, 20));
+    for spent in [10, 11, 20] {
+        s.refused(receive(2, spent, 12, tag(2)), 126);
+    }
+    s.record(receive(2, 21, 12, tag(2)));
+    s.record(later(30));
+    assert_eq!(s.state.custody_legs.len(), 5);
+    s.replay_matches();
+    alternate.replay_matches();
+    Ok(())
 }
 
 #[test]

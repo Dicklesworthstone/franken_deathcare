@@ -2192,7 +2192,7 @@ pub struct TrackedCustodyUnit {
     pub form: RemainsForm,
     pub tag: TagDigest,
     pub state: BilateralCustodyState,
-    /// Intake, Give, Receive or escalation time. Independent of the holding clock.
+    /// Intake, Give, Receive, escalation or terminal action time. Independent of the holding clock.
     pub custody_since: DcInstant,
     pub clock_started_at: DcInstant,
     pub ambient_since: Option<DcInstant>,
@@ -2230,6 +2230,56 @@ impl TrackedCustodyUnit {
             });
         }
         Ok(())
+    }
+
+    fn terminal_site(&self) -> Result<SiteId, CustodyRefusal> {
+        let unit = self.unit;
+        let site = match &self.state {
+            BilateralCustodyState::InCustody { location, .. } => location.site,
+            BilateralCustodyState::InTransfer { .. } => {
+                return Err(CustodyRefusal::UnilateralCustodyLeg {
+                    unit,
+                    detail: "cannot end custody while a Give leg is still open".to_owned(),
+                });
+            }
+            BilateralCustodyState::CustodyUnknown { .. } => {
+                return Err(CustodyRefusal::DecedentCustodyUnknown {
+                    unit,
+                    detail: "cannot end custody while CustodyUnknown".to_owned(),
+                });
+            }
+            BilateralCustodyState::Consumed { by } => {
+                return Err(CustodyRefusal::ConsumedUnitReused {
+                    unit,
+                    consumed_by: *by,
+                });
+            }
+            BilateralCustodyState::Released { .. } => {
+                return Err(CustodyRefusal::CustodyConservation {
+                    detail: format!("unit {unit} already released"),
+                });
+            }
+        };
+        if self
+            .open_discrepancies
+            .iter()
+            .any(|(_, k)| *k == DiscrepancyKind::IdentityMismatch)
+        {
+            return Err(CustodyRefusal::OpenIdentityDiscrepancy {
+                unit,
+                detail: "open IdentityMismatch blocks release and consumption".to_owned(),
+            });
+        }
+        Ok(site)
+    }
+
+    fn require_terminal_time(&self, at: DcInstant) -> Result<(), CustodyRefusal> {
+        if at < self.custody_since {
+            return Err(CustodyRefusal::CustodyConservation {
+                detail: format!("terminal action predates current custody on {}", self.unit),
+            });
+        }
+        self.require_timely(at)
     }
 
     /// Current accountable holder per `F-DC-1` (`InTransfer` keeps `from` as accountable holder!).
@@ -2279,6 +2329,13 @@ pub struct BilateralCustodyLedger {
 }
 
 impl BilateralCustodyLedger {
+    fn following_discrepancy(id: u64) -> Result<u64, CustodyRefusal> {
+        id.checked_add(1)
+            .ok_or_else(|| CustodyRefusal::CustodyConservation {
+                detail: "discrepancy identifier exhausted".to_owned(),
+            })
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -2442,7 +2499,7 @@ impl BilateralCustodyLedger {
 
         if give.tag != rec.tag {
             let disc_id = DiscrepancyId::mint(next_disc);
-            self.next_discrepancy_id += 1;
+            self.next_discrepancy_id = Self::following_discrepancy(next_disc)?;
             rec.open_discrepancies
                 .push((disc_id, DiscrepancyKind::IdentityMismatch));
             let err = CustodyRefusal::IdentityChainBroken {
@@ -2581,7 +2638,7 @@ impl BilateralCustodyLedger {
         }
         if receive.tag != give_tag || receive.tag != rec.tag {
             let disc_id = DiscrepancyId::mint(next_disc);
-            self.next_discrepancy_id += 1;
+            self.next_discrepancy_id = Self::following_discrepancy(next_disc)?;
             rec.open_discrepancies
                 .push((disc_id, DiscrepancyKind::IdentityMismatch));
             let err = CustodyRefusal::IdentityChainBroken {
@@ -2661,13 +2718,15 @@ impl BilateralCustodyLedger {
 
     /// Release an active `InCustody` unit to its final disposition destination, refusing on open
     /// `InTransfer` (`126`), `CustodyUnknown` (`127`), open `IdentityMismatch` (`129`), tag
-    /// mismatch (`121`), or already-consumed unit (`750`).
+    /// mismatch (`121`), or already-consumed unit (`750`). The release time must
+    /// follow acquisition in committed order and satisfy the holding clock.
     pub fn release_unit(
         &mut self,
         unit: RemainsUnitId,
         presented_tag: TagDigest,
         to_role: RoleId,
         destination_digest: Digest32,
+        at: DcInstant,
         sink: &mut dyn CustodyTraceSink,
     ) -> Result<(), CustodyRefusal> {
         let Some(rec) = self.units.get_mut(&unit) else {
@@ -2676,49 +2735,16 @@ impl BilateralCustodyLedger {
                 detail: "unknown unit for release".to_owned(),
             });
         };
-        let site = match &rec.state {
-            BilateralCustodyState::InCustody { location, .. } => location.site,
-            BilateralCustodyState::InTransfer { .. } => {
-                return Err(CustodyRefusal::UnilateralCustodyLeg {
-                    unit,
-                    detail: "cannot release unit while a Give leg is still open".to_owned(),
-                });
-            }
-            BilateralCustodyState::CustodyUnknown { .. } => {
-                return Err(CustodyRefusal::DecedentCustodyUnknown {
-                    unit,
-                    detail: "cannot release unit while CustodyUnknown".to_owned(),
-                });
-            }
-            BilateralCustodyState::Consumed { by } => {
-                return Err(CustodyRefusal::ConsumedUnitReused {
-                    unit,
-                    consumed_by: *by,
-                });
-            }
-            BilateralCustodyState::Released { .. } => {
-                return Err(CustodyRefusal::CustodyConservation {
-                    detail: format!("unit {unit} already released"),
-                });
-            }
-        };
-        if rec
-            .open_discrepancies
-            .iter()
-            .any(|(_, k)| *k == DiscrepancyKind::IdentityMismatch)
-        {
-            return Err(CustodyRefusal::OpenIdentityDiscrepancy {
-                unit,
-                detail: "open IdentityMismatch blocks release".to_owned(),
-            });
-        }
+        let site = rec.terminal_site()?;
         if presented_tag != rec.tag {
             return Err(CustodyRefusal::IdentityChainBroken {
                 unit,
                 detail: "release TagDigest does not match unit token".to_owned(),
             });
         }
-        rec.require_timely(rec.custody_since)?;
+        rec.require_terminal_time(at)?;
+        rec.custody_since = at;
+        rec.ambient_since = None;
         rec.state = BilateralCustodyState::Released {
             to: to_role,
             destination_digest,
@@ -2735,11 +2761,12 @@ impl BilateralCustodyLedger {
     }
 
     /// Consume an active `InCustody` unit via a lineage event (e.g. `Split`/`Transform`/`Reunite`),
-    /// moving it into terminal `Consumed` state (`750` if reused later).
+    /// moving it into terminal `Consumed` state at the event time (`750` if reused later).
     pub fn consume_unit(
         &mut self,
         unit: RemainsUnitId,
         by: LineageEventId,
+        at: DcInstant,
         sink: &mut dyn CustodyTraceSink,
     ) -> Result<(), CustodyRefusal> {
         let Some(rec) = self.units.get_mut(&unit) else {
@@ -2748,33 +2775,10 @@ impl BilateralCustodyLedger {
                 detail: "unknown unit for consumption".to_owned(),
             });
         };
-        let site = match &rec.state {
-            BilateralCustodyState::InCustody { location, .. } => location.site,
-            BilateralCustodyState::InTransfer { .. } => {
-                return Err(CustodyRefusal::UnilateralCustodyLeg {
-                    unit,
-                    detail: "cannot consume unit while a Give leg is open".to_owned(),
-                });
-            }
-            BilateralCustodyState::CustodyUnknown { .. } => {
-                return Err(CustodyRefusal::DecedentCustodyUnknown {
-                    unit,
-                    detail: "cannot consume unit while CustodyUnknown".to_owned(),
-                });
-            }
-            BilateralCustodyState::Consumed { by: prior } => {
-                return Err(CustodyRefusal::ConsumedUnitReused {
-                    unit,
-                    consumed_by: *prior,
-                });
-            }
-            BilateralCustodyState::Released { .. } => {
-                return Err(CustodyRefusal::CustodyConservation {
-                    detail: format!("unit {unit} already released"),
-                });
-            }
-        };
-        rec.require_timely(rec.custody_since)?;
+        let site = rec.terminal_site()?;
+        rec.require_terminal_time(at)?;
+        rec.custody_since = at;
+        rec.ambient_since = None;
         rec.state = BilateralCustodyState::Consumed { by };
         *self.consumed_count_by_site.entry(site).or_insert(0) += 1;
         sink.emit(CustodyTraceEvent {
@@ -2789,12 +2793,15 @@ impl BilateralCustodyLedger {
 
     /// Advance time to `now`: any open `InTransfer` leg past `countersign_by` opens
     /// `UnilateralLeg` (`126`) and moves the unit to `CustodyUnknown` (`127`).
+    /// Record a missed holding deadline independently of the leg deadline.
+    /// A failed clock or ID calculation leaves the entire sweep unchanged.
     pub fn sweep_expired_open_legs(
         &mut self,
         now: DcInstant,
         sink: &mut dyn CustodyTraceSink,
-    ) -> Vec<RemainsUnitId> {
-        let mut escalated = Vec::new();
+    ) -> Result<Vec<RemainsUnitId>, CustodyRefusal> {
+        let mut next = self.next_discrepancy_id;
+        let mut expired = Vec::new();
         for (&unit_id, rec) in &mut self.units {
             if let BilateralCustodyState::InTransfer {
                 from,
@@ -2805,31 +2812,37 @@ impl BilateralCustodyLedger {
             } = &rec.state
                 && now > *countersign_by
             {
-                let disc_id = DiscrepancyId::mint(self.next_discrepancy_id);
-                self.next_discrepancy_id += 1;
-                let last_holder = from.clone();
-                let last_location = *from_location;
-                let digest = *give_leg_digest;
-                rec.open_discrepancies
-                    .push((disc_id, DiscrepancyKind::UnilateralLeg));
-                rec.custody_since = now;
-                rec.state = BilateralCustodyState::CustodyUnknown {
+                let disc_id = DiscrepancyId::mint(next);
+                next = Self::following_discrepancy(next)?;
+                let state = BilateralCustodyState::CustodyUnknown {
                     since: now,
-                    last_holder,
-                    last_location,
+                    last_holder: from.clone(),
+                    last_location: *from_location,
                     discrepancy: disc_id,
                 };
-                escalated.push(unit_id);
-                sink.emit(CustodyTraceEvent {
-                    event: "custody_open_leg_expired",
-                    subject: unit_id.to_string(),
-                    digest,
-                    refusal_code: Some(127),
-                    detail: format!("escalated to CustodyUnknown discrepancy={disc_id}"),
-                });
+                let digest = *give_leg_digest;
+                let breach = rec.breach_at(now)?;
+                expired.push((unit_id, rec, disc_id, state, digest, breach));
             }
         }
-        escalated
+        let mut escalated = Vec::with_capacity(expired.len());
+        self.next_discrepancy_id = next;
+        for (unit_id, rec, disc_id, state, digest, breach) in expired {
+            rec.open_discrepancies
+                .push((disc_id, DiscrepancyKind::UnilateralLeg));
+            rec.custody_since = now;
+            rec.state = state;
+            rec.holding_breach = breach;
+            escalated.push(unit_id);
+            sink.emit(CustodyTraceEvent {
+                event: "custody_open_leg_expired",
+                subject: unit_id.to_string(),
+                digest,
+                refusal_code: Some(127),
+                detail: format!("escalated to CustodyUnknown discrepancy={disc_id}"),
+            });
+        }
+        Ok(escalated)
     }
 
     /// Count active occupancy at `site` per `F-DC-1` (explicitly counting units in `InCustody`,
@@ -3743,7 +3756,10 @@ mod tests {
             .record_give_leg(first(5).give().clone(), &mut sink)
             .unwrap();
         assert_eq!(ledger.units[&unit].custody_since, at(5));
-        assert_eq!(ledger.sweep_expired_open_legs(at(31), &mut sink), [unit]);
+        assert_eq!(
+            ledger.sweep_expired_open_legs(at(31), &mut sink).unwrap(),
+            [unit]
+        );
         assert_eq!(ledger.units[&unit].custody_since, at(31));
     }
 
@@ -4219,7 +4235,7 @@ mod tests {
         assert_eq!(fault_excess.residual, 1);
 
         // Advancing past countersign_by escalates open leg to CustodyUnknown (127) and blocks downstream legs.
-        let escalated = ledger.sweep_expired_open_legs(t_past, &mut sink);
+        let escalated = ledger.sweep_expired_open_legs(t_past, &mut sink).unwrap();
         assert_eq!(escalated, vec![unit]);
         assert!(matches!(
             ledger.units.get(&unit).expect("unit").state,
@@ -4676,12 +4692,13 @@ mod tests {
                         tag,
                         sample_role("authorizing_agent"),
                         Digest32::blake3(b"FINAL-REL"),
+                        t2,
                         &mut sink,
                     )
                     .expect("release at B");
             } else {
                 ledger
-                    .consume_unit(unit, LineageEventId::mint(9802), &mut sink)
+                    .consume_unit(unit, LineageEventId::mint(9802), t2, &mut sink)
                     .expect("consume at B");
             }
         }

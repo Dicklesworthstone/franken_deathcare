@@ -461,12 +461,21 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
     ledger.record_give_leg(give1.clone(), &mut sink).expect("open give1");
     assert_eq!(ledger.units.get(&u1).unwrap().accountable_holder(), Some(&giver));
     assert_eq!(ledger.site_occupancy(site), 3);
-    let r_open = ledger.audit_conservation(site, None, &mut sink).expect("open leg conserves");
+    let r_open = ledger
+        .audit_conservation(site, None, &mut sink)
+        .expect("open leg conserves");
     assert_eq!(r_open.open_legs_accounted, 1);
     assert_eq!(r_open.residual, 0);
     assert_eq!(
         ledger
-            .release_unit(u1, tag(1), receiver.clone(), Digest32::blake3(b"d1"), &mut sink)
+            .release_unit(
+                u1,
+                tag(1),
+                receiver.clone(),
+                Digest32::blake3(b"d1"),
+                t1,
+                &mut sink
+            )
             .expect_err("cannot release during open Give leg")
             .code(),
         126
@@ -515,21 +524,37 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
         }
     );
     ledger
-        .release_unit(u1, tag(1), receiver.clone(), Digest32::blake3(b"d1"), &mut sink)
+        .release_unit(
+            u1,
+            tag(1),
+            receiver.clone(),
+            Digest32::blake3(b"d1"),
+            t2,
+            &mut sink,
+        )
         .expect("release u1");
 
     // 4i. Consume u2 via lineage event -> active=1, released=1, consumed=1, residual=0; reuse refuses 750.
     ledger
-        .consume_unit(u2, LineageEventId::mint(7202), &mut sink)
+        .consume_unit(u2, LineageEventId::mint(7202), t2, &mut sink)
         .expect("consume u2");
     assert_eq!(
         ledger
-            .release_unit(u2, tag(2), receiver.clone(), Digest32::blake3(b"d2"), &mut sink)
+            .release_unit(
+                u2,
+                tag(2),
+                receiver.clone(),
+                Digest32::blake3(b"d2"),
+                t2,
+                &mut sink
+            )
             .expect_err("consumed unit reuse must refuse 750")
             .code(),
         750
     );
-    let r_after = ledger.audit_conservation(site, None, &mut sink).expect("conservation after release+consume");
+    let r_after = ledger
+        .audit_conservation(site, None, &mut sink)
+        .expect("conservation after release+consume");
     assert_eq!(r_after.active_units, 1);
     assert_eq!(r_after.released, 1);
     assert_eq!(r_after.consumed, 1);
@@ -551,11 +576,18 @@ fn gate_custody_00_e2e_s0_s1_s2_kats_two_leg_and_ka_dc_8() {
             &mut sink,
         )
         .expect("open give3");
-    let escalated = ledger.sweep_expired_open_legs(t_late, &mut sink);
+    let escalated = ledger.sweep_expired_open_legs(t_late, &mut sink).unwrap();
     assert_eq!(escalated, vec![u3]);
     assert_eq!(
         ledger
-            .release_unit(u3, tag(3), receiver, Digest32::blake3(b"d3"), &mut sink)
+            .release_unit(
+                u3,
+                tag(3),
+                receiver,
+                Digest32::blake3(b"d3"),
+                t_late,
+                &mut sink
+            )
             .expect_err("CustodyUnknown release refuses 127")
             .code(),
         127

@@ -206,7 +206,7 @@ fn give() -> CustodyEvent {
 
 fn receive(refrigerated: bool, at: DcInstant) -> CustodyEvent {
     CustodyEvent::RecordReceiveLeg {
-        leg_id: CustodyLegId::mint(60),
+        leg_id: CustodyLegId::mint(61),
         occurrence: OccurrenceId::mint(6),
         unit: RemainsUnitId::mint(1),
         receiver_holder: role("receiver"),
@@ -368,6 +368,40 @@ fn the_sim_intake_limit_can_only_be_tightened_by_a_proposal() {
 }
 
 #[test]
+fn an_expired_give_stays_spent_after_reconciliation() {
+    let mut s = Scenario::default();
+    s.intake(1, location(1, false), 0);
+    let mut initial = give();
+    if let CustodyEvent::RecordGiveLeg {
+        at,
+        countersign_by,
+        occurrence,
+        ..
+    } = &mut initial
+    {
+        *at = time(2);
+        *countersign_by = time(3);
+        *occurrence = OccurrenceId::mint(5);
+    }
+    s.record(initial);
+    s.record(CustodyEvent::MarkTransferExpired {
+        unit: RemainsUnitId::mint(1),
+        discrepancy_id: DiscrepancyId::mint(5),
+        at: time(4),
+    });
+    s.record(close(1, 5, Some(location(1, false)), 5));
+    s.refused(give(), 126);
+    let mut fresh = give();
+    if let CustodyEvent::RecordGiveLeg { leg_id, .. } = &mut fresh {
+        *leg_id = CustodyLegId::mint(62);
+    }
+    s.record(fresh);
+    s.record(receive(false, time(24)));
+    assert_eq!(s.state.custody_legs.len(), 3);
+    s.replay_matches();
+}
+
+#[test]
 fn a_full_cooler_does_not_spend_the_receipt_or_create_a_breach() {
     let mut s = Scenario::default();
     s.record(CustodyEvent::RegisterCoolerCapacity {
@@ -378,6 +412,11 @@ fn a_full_cooler_does_not_spend_the_receipt_or_create_a_breach() {
     s.intake(1, location(1, false), 0);
     s.intake(2, location(2, true), 0);
     s.record(give());
+    let mut same_leg = receive(true, boundary(1));
+    if let CustodyEvent::RecordReceiveLeg { leg_id, .. } = &mut same_leg {
+        *leg_id = CustodyLegId::mint(60);
+    }
+    s.refused(same_leg, 126);
     s.refused(receive(true, boundary(1)), 123);
     s.record(release(2, 24));
     s.record(receive(true, boundary(1)));
