@@ -32,8 +32,17 @@ const date = (day: number, o: Intl.DateTimeFormatOptions) => new Date(Date.UTC(2
 export const longDate = (day: number) => date(day, { weekday: "long", month: "long", day: "numeric" });
 const shortDate = (day: number) => date(day, { month: "short", day: "numeric" });
 
+/** The widest numbers a winter, an outage or the slider gives, for the room the readout keeps. */
+const WIDEST: Outcome = { closed: LISTINGS, far: 88_888_888, same: 88_888_888, moved: 88_888_888, out: 88_800_000 };
+const WIDEST_PLAN: Recovery = { extra: 200, best: 88_800_000, nearest: 10_090_909, cut: 88_800_000, reachable: 88_800_000 };
+
+/** How long the page took, where the page has timed it. The page as built (`null`) keeps the room the longest time
+ * will need, unseen, so its words wrap as they will once the twin runs. */
+const timed = (ms: number | null | undefined, said: (time: string) => string) =>
+  ms === undefined ? "" : ms === null ? `<span class="lab-soon" aria-hidden="true">${said("under 1 ms")}</span>` : said(took(ms));
+
 /** Everyone in the country, in five groups. Without a plan the third one waits its turn. */
-export function readout(o: Outcome, plan?: Recovery, ms?: number) {
+export function readout(o: Outcome, plan?: Recovery, ms?: number | null) {
   const rows: [key: keyof typeof COLORS, label: string, n: number | undefined][] = [
     ["same", "Nearest home still open", o.same],
     ["placed", plan ? "Placed at another open home" : "Another home open in range", plan ? plan.best : o.moved],
@@ -42,12 +51,12 @@ export function readout(o: Outcome, plan?: Recovery, ms?: number) {
     ["far", "Farther than ten miles already", o.far],
   ];
   return `<p class="lab-big"><b>${millions(o.out)}</b><span>people lose every funeral home within ten miles</span></p>
-<p class="lab-closed"><b>${fmt(o.closed)}</b> of ${fmt(LISTINGS)} listings closed${ms === undefined ? "" : `. Whole country rechecked in <b>${took(ms)}</b>`}</p>
+<p class="lab-closed"><b>${fmt(o.closed)}</b> of ${fmt(LISTINGS)} listings closed${timed(ms, (time) => `. Whole country rechecked in <b>${time}</b>`)}</p>
 <div class="lab-bar" aria-hidden="true">${rows.map(([key, , n]) => `<i style="flex-grow:${((n ?? 0) / EVERYONE).toFixed(5)};background:${css(COLORS[key])}"></i>`).join("")}</div>
 <ul class="lab-key">${rows.map(([key, label, n]) => `<li${n === undefined ? ' class="wait"' : ""}><i style="background:${css(COLORS[key])}"></i><span>${label}</span><b>${n === undefined ? "" : short(n)}</b></li>`).join("")}</ul>`;
 }
 
-export function planView(o: Outcome, plan: Recovery, ms?: number) {
+export function planView(o: Outcome, plan: Recovery, ms?: number | null) {
   if (!o.closed) return '<p class="plan-say">Nothing is closed, so nobody needs a new place.</p>';
   if (!plan.reachable)
     return `<p class="plan-say">${o.out ? "Everyone who lost their nearest home lost the rest too. Room elsewhere can’t reach them." : "Everyone’s nearest home is still open, so nobody needs a new place."}</p>`;
@@ -64,7 +73,7 @@ export function planView(o: Outcome, plan: Recovery, ms?: number) {
         : "Here the nearest open door is about as good as it gets.";
   return `<div class="plan-bars">${bar("Best plan", plan.best, "best")}${bar("Nearest open door", plan.nearest, "near")}</div>
 <p class="plan-say">${short(plan.reachable)} displaced people have a home open in range. ${say}</p>
-<p class="plan-proof"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/></svg><span><b>Proved best.</b> A cut through the network holds ${fmt(plan.cut)}, so no plan can place more.${ms === undefined ? "" : ` <em>${took(ms)}</em>`}</span></p>`;
+<p class="plan-proof"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/></svg><span><b>Proved best.</b> A cut through the network holds ${fmt(plan.cut)}, so no plan can place more.${timed(ms, (time) => ` <em>${time}</em>`)}</span></p>`;
 }
 
 /** The two highest days, at least ten days apart. */
@@ -421,23 +430,50 @@ export default async function mount(root: HTMLElement) {
 
   /* ---------- Starting ---------- */
   let touched = false;
+  // The words beside the map change length from day to day, and a readout that grew would push the controls and the
+  // page below down while a winter plays. At each width the readout and the plan, where they sit above the controls,
+  // hold the height of the longest they can say: a hidden copy, filled with the widest numbers the twin gives, is
+  // measured once. Anything taller raises the hold. The first hold is set before the twin's first answer replaces
+  // the words the page was built with, so no frame shows the shorter ones.
+  const side = $(root, ".lab-side");
+  const held = [out, plan];
+  const room = [0, 0];
+  let across = 0;
+  const keep = () => {
+    if (out.clientWidth !== across) {
+      across = out.clientWidth;
+      const copy = side.cloneNode(true) as HTMLElement;
+      copy.setAttribute("aria-hidden", "true");
+      for (const named of copy.querySelectorAll("[id]")) named.removeAttribute("id");
+      // As wide as the column. A phone gives the column no box and shows its parts in the figure's flow, each as wide
+      // as the readout: the copy gets a box of that width.
+      const wide = side.getBoundingClientRect().width;
+      copy.style.cssText = `position:absolute;visibility:hidden;width:${wide || out.getBoundingClientRect().width}px${wide ? "" : ";display:grid"}`;
+      const [wideOut, widePlan] = [$(copy, "[data-out]"), $(copy, "[data-plan]")];
+      wideOut.innerHTML = readout(WIDEST, WIDEST_PLAN, 0.5);
+      widePlan.innerHTML = planView(WIDEST, WIDEST_PLAN, 0.5);
+      const pairs = [[out, wideOut], [plan, widePlan]] as const;
+      for (const [, wide] of pairs) wide.style.minHeight = "";
+      side.after(copy);
+      // Below the controls, as the plan is on a phone and both are on a tablet, a change moves nothing the reader is
+      // using: there nothing is held, and no room is kept empty.
+      const controls = decks.find((d) => !d.hidden)?.getBoundingClientRect().top ?? Infinity;
+      pairs.forEach(([live, wide], i) => (room[i] = live.getBoundingClientRect().top < controls ? wide.getBoundingClientRect().height : Infinity));
+      copy.remove();
+      held.forEach((e, i) => (e.style.minHeight = room[i] === Infinity ? "" : `${room[i]}px`));
+    }
+    // Exact heights, fractions and all: a rounded one could hold a pixel more than the words need.
+    held.forEach((e, i) => {
+      const height = e.getBoundingClientRect().height;
+      if (height > room[i]!) e.style.minHeight = `${(room[i] = height)}px`;
+    });
+  };
+  keep();
+  const hold = new ResizeObserver(keep);
+  for (const e of held) hold.observe(e);
   setDay(PEAK);
   await answer();
   wait.hidden = true;
-  // The words beside the map change length from day to day. The column keeps the tallest it has been at this width,
-  // so the controls and the page below hold still while a winter plays.
-  const side = $(root, ".lab-side");
-  let [across, tallest] = [0, 0];
-  new ResizeObserver(() => {
-    if (side.clientWidth !== across) {
-      across = side.clientWidth;
-      tallest = 0;
-      side.style.minHeight = "";
-    }
-    // The exact height, fractions and all: a rounded one could make the column a pixel taller than its words.
-    const height = side.getBoundingClientRect().height;
-    if (height > tallest) side.style.minHeight = `${(tallest = height)}px`;
-  }).observe(side);
   void year();
   onFind("lab", (id) => {
     modes.set(id);
