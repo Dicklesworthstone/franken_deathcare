@@ -264,6 +264,12 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     );
 
     for (path, value) in [
+        ("/same_leg_code", 126),
+        ("/same_leg_exit", 3),
+        ("/reused_leg_code", 126),
+        ("/handoff_retries", 1),
+        ("/give_leg_id", 13_801),
+        ("/receive_leg_id", 13_811),
         ("/successor_give_code", 126),
         ("/successor_give_exit", 3),
         ("/successor_move_code", 120),
@@ -288,7 +294,12 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
             .iter()
             .any(|p| p == "wp13/holding.json")
     );
-    for (key, expected) in [("/timely_holds", 1), ("/late_holds", 2)] {
+    for (key, expected) in [
+        ("/timely_holds", 1),
+        ("/late_holds", 2),
+        ("/timely_alerts", 0),
+        ("/late_alerts", 1),
+    ] {
         assert!(recovery.assertions.iter().any(|a| a.ok
             && a.expect == a.observed
             && a.observed.as_object().is_some_and(|fields| {
@@ -310,6 +321,7 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         ("/payments", 1),
         ("/paid", 500),
         ("/rejected_179", 5),
+        ("/disputed_179", 3),
         ("/performed", 30),
         ("/effective", 40),
         ("/registered", 50),
@@ -369,6 +381,37 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
                 fields.get("json_path").and_then(JsonValue::as_str) == Some(path)
                     && fields.get("value") == Some(&JsonValue::Int(value))
             })));
+    }
+    // The common intake is ten minutes after the Sim start. The corrected
+    // receipt is two hours later. The ambient bay opens one hour after
+    // intake and reaches its exact holding limit twenty-four hours later.
+    let intake = 1_775_952_000_000_000_i64 + 600_000_000;
+    let hour = 3_600_000_000_i64;
+    for (index, path, expected) in [
+        (8, "/intake_us", JsonValue::str(intake.to_string())),
+        (8, "/expected_active", JsonValue::Int(2)),
+        (8, "/observed_active", JsonValue::Int(1)),
+        (
+            9,
+            "/receipt_us",
+            JsonValue::str((intake + 2 * hour).to_string()),
+        ),
+        (9, "/retained_identity_hold", JsonValue::Int(129)),
+        (
+            10,
+            "/signed_terminal_due_us",
+            JsonValue::str((intake + 25 * hour).to_string()),
+        ),
+    ] {
+        assert!(
+            steps[index].assertions.iter().any(|a| a.ok
+                && a.expect == a.observed
+                && a.observed.as_object().is_some_and(|fields| {
+                    fields.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                        && fields.get("value") == Some(&expected)
+                })),
+            "missing signed custody evidence for {path}"
+        );
     }
     let expected_refusals: [(usize, i32, &str); 34] = [
         (3, 6, "FDCARE-REF-342"),

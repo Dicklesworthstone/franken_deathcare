@@ -50,6 +50,10 @@ fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
         for path in [
             "web-demo-scope.json",
             "web/data/twin.bin",
+            "web/data/counties.json",
+            "web/data/deaths.json",
+            "web/src/figures/county.ts",
+            "web/src/figures/_counties.ts",
             "web/data/twin-check.json",
             "web/data/twin.json",
             "scripts/US_ATLAS.md",
@@ -63,6 +67,11 @@ fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
         for (path, expected) in [
             ("/role", JsonValue::str("owner-local-sim")),
             ("/records", JsonValue::Int(72)),
+            ("/county_count", JsonValue::Int(3144)),
+            ("/kalawao_bays", JsonValue::Int(0)),
+            ("/mcpherson_bays", JsonValue::Int(1)),
+            ("/bristol_bays", JsonValue::Int(4)),
+            ("/rankin_pooled", JsonValue::Int(16)),
             ("/full_refusal", JsonValue::Int(123)),
             ("/repeat_release_refusal", JsonValue::Int(120)),
             (

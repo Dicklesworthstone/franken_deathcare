@@ -218,7 +218,9 @@
     occupancy and time. The tamper step checks the version 3 digest alongside v1 and v2.
     The `performed-contract-maturity` step challenges a paid-up shortcut and two providers
     with the same local case number. It checks the unchanged anchor after every refusal,
-    retries the payment and match together, then reopens all three cuts including settlement.
+    retries the payment and match together, and checks four cuts through settlement.
+    Reopening cannot authorize a disputed act, match or fulfilment. A cold retry at the
+    exact end of the dispute settles once, retaining the original receipts on resubmission.
     It distinguishes the performed, effective and registered times in `wp13/maturity.json`.
     The `effective-space-rights` step rejects an early sale, a sale during impairment,
     a premature interment and an early trust credit without disturbing a valid sibling.
@@ -231,14 +233,27 @@
     Cold projections and every file must match a clean control. The public
     results in `wp13/cohort.json` identify both accepted aggregate series.
     The `holding-recovery-cli` step runs `fdcare-lab` out of process against two fresh Sim
-    partitions, then verifies the compiled `case show` and `ops snapshot` envelopes. The
-    comparisons include the exact recovery times, custody digest, occupancy, the independent
-    full-cooler hold, the missed deadline and partition bytes before and after both reads.
+    partitions, then verifies the compiled `case show` and `ops snapshot` envelopes.
+    It checks the exact recovery times, custody digest, occupancy, the independent
+    full-cooler hold and the missed deadline. Only the late case appears on the custody
+    board and in the live breach source. Both `triage` and `next` must link to the case.
+    The partition bytes must match before and after all reads.
     Only the public summary is included as `wp13/holding.json`.
-    The 108, 109, 114, 122, 342 and 754 trials check the original intake time against
+    The transfer trial requires distinct Give and Receive IDs after reopening the
+    register. A single ID on both legs or reuse of the first receipt in the next
+    handoff must refuse 126 without changing the journal, occupancy or case link.
+    Correcting the ID permits the same operation to commit. A retransmission on
+    a new store handle must return its original receipt without advancing a head.
+    The 120 trial compares one signed unit with the two refrigerated units in the
+    reopened register. The 121 trial attempts to receive the second unit with the
+    first unit's tag. Correcting the physical receipt keeps the identity hold (129).
+    The 108, 109, 114, 120, 121, 122, 126, 127, 342, 750 and 754 trials check the original intake time against
     both reopened units. The 108 trial uses the verified custody head in the replay
     anchor. The simulated observation must refuse before availability and pass at
     the availability instant. The 122 trial starts ambient exposure one hour after intake.
+    A signed handoff from the reopened intake enters the same ambient bay at the same
+    instant as the register move. Signed release and lineage consumption must refuse
+    before receipt and report the same terminal time on retry at the deadline.
     Release at 30 hours of exposure and one microsecond past 24 hours must refuse
     without mutation. A retry at exactly 24 hours must reach the bound recipient.
     The 124 step reopens the second unit and checks release without a stage-2 scan.
@@ -275,7 +290,11 @@
     22 refusals the unchanged Receive leg must reproduce the recorded holder and bay.
   - `e2e:web-demo-scope` builds a fresh owner-local site offline with Bun. The
     packaged Sim company and CLI must agree on bay counts, refusals and the
-    original 72-record replay after a reset. The January 22 tract calculation
+    original 72-record replay after a reset. The on-site county data and engine
+    must preserve zero and fractional expected calls in Kalawao and McPherson
+    and size Bristol and pooled Rankin at the continuous peak between weekly
+    samples. This estimates stationary blocking at that load in a private
+    scenario. The January 22 tract calculation
     must reproduce the independent control and equal its network cut. The
     separate block-group totals come from the published study. Source revision,
     input digests and observed results go to `web-demo-scope.json` in the Sim
@@ -293,7 +312,10 @@
   - `e2e:owner-distribution` checks the original M0 rulings, empty distribution registry and
     reviewed site entry points. With Bun and the installed web dependencies on an owner machine it
     requires 259 before packaging on the release path, then builds privately, checks the four
-    modules and replays the Sim ledger through the offline preview handler. The standalone
+    modules and replays the Sim ledger through the offline preview handler. The verifier
+    regenerates all six data downloads from the checkout, compares every byte, checks the
+    tract network digest, and rejects a changed copy of each JSON file under a fresh name.
+    The standalone
     `bun run verify:owner` verifies the loopback listener. Neither checks a live service.
   - `e2e:owner-verification` invokes `check-airlock --measure --alt-target --verify-control`
     on the Linux build worker. Two fresh targets must produce identical ingest binaries.
@@ -756,6 +778,12 @@ measurement reports. These tests select/build the real ingest binary through the
 - **Lifts:** None.
 
 ## Verbs and Gates
+
+The `m0-reads-core` fixture runs `refclass list` in Sim and retains the original envelope.
+The following step compares its bytes with the frozen answer, binds the CLI and L-05
+sources and the verb and lift registries to the build, and checks for an absent class
+registry. A new edition requires its own review and positive reads. WP-06 exercises
+refusal 524 with the above-milestone `gym status` command.
 
 The `m0-reads-custody` fixture reads the four S0 cases and cooler in two pages
 with `--limit 3`. It passes the first response's cursor to the second invocation,

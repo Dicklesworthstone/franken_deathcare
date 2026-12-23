@@ -3473,13 +3473,13 @@ pub fn check_envelopes_e2e_script() -> Script {
         .and_then(|e| {
             e.with_json_path(
                 "/goldens_manifest_digest",
-                JsonValue::str("20ce3080669782da4a6de3920c501f4bc90488801d1fcf0da82a3182b8024a97"),
+                JsonValue::str("4d97241bb4f18628949c8572b063aab459a11bc6b1905cf941299f10630fb3e8"),
             )
         })
         .and_then(|e| {
             e.with_json_path(
                 "/full_manifest_digest",
-                JsonValue::str("0a0c6c97945a103dbf613bf89eb4cd148e89a7e7c3ac32ed77008bd7518b1303"),
+                JsonValue::str("20edec412e81723769cf955eb9c9d0af661da067b5cf2e16b85654e566874058"),
             )
         })
         .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))
@@ -5126,6 +5126,12 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/early_register_code", JsonValue::Int(126)))
         .and_then(|e| e.with_json_path("/early_register_exit", JsonValue::Int(3)))
         .and_then(|e| e.with_json_path("/early_anchor_unchanged", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/same_leg_code", JsonValue::Int(126)))
+        .and_then(|e| e.with_json_path("/same_leg_exit", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/reused_leg_code", JsonValue::Int(126)))
+        .and_then(|e| e.with_json_path("/handoff_retries", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/give_leg_id", JsonValue::Int(13_801)))
+        .and_then(|e| e.with_json_path("/receive_leg_id", JsonValue::Int(13_811)))
         .and_then(|e| e.with_json_path("/role", JsonValue::str("xtask")))
         .and_then(|e| e.with_json_path("/register_source_blake3", JsonValue::str(
             fdcare_core::ids::Digest32::blake3(include_bytes!("../../../crates/fdcare-world/src/registers.rs")).to_hex()
@@ -5213,6 +5219,9 @@ pub fn wp13_m0_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(false))
         .and_then(|e| e.with_json_path("/ka_dc_8_study_fault", JsonValue::Bool(true)))
         .and_then(|e| e.with_json_path("/custody_harm_margin", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/intake_us", JsonValue::str("1775952600000000")))
+        .and_then(|e| e.with_json_path("/expected_active", JsonValue::Int(2)))
+        .and_then(|e| e.with_json_path("/observed_active", JsonValue::Int(1)))
         .expect("wp13-m0 120 expectation is well-formed");
 
     let neg_215_expect = Expect::ok()
@@ -5348,6 +5357,7 @@ pub fn wp13_m0_e2e_script() -> Script {
         sim_register.with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
     for (path, value) in [
         ("/rejected_179", 5),
+        ("/disputed_179", 3),
         ("/replacement", 176),
         ("/case_count", 2),
         ("/payments", 1),
@@ -5374,6 +5384,8 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/late/observed", JsonValue::Int(1_700_151_200_000_001)))
         .and_then(|e| e.with_json_path("/timely_holds", JsonValue::Int(1)))
         .and_then(|e| e.with_json_path("/late_holds", JsonValue::Int(2)))
+        .and_then(|e| e.with_json_path("/timely_alerts", JsonValue::Int(0)))
+        .and_then(|e| e.with_json_path("/late_alerts", JsonValue::Int(1)))
         .map(|e| e.with_evidence(PathPat::Exact("wp13/holding.json".to_owned())))
         .expect("WP-13 recovery deadline and retained hold");
 
@@ -5496,13 +5508,21 @@ pub fn wp13_m0_e2e_script() -> Script {
                 ],
                 neg_120_expect,
             ),
-            reg_step("neg-bd050-identity-chain-broken-121", "neg-refusal-121", 3, 121),
+            register_step(
+                "neg-bd050-identity-chain-broken-121",
+                "neg-refusal-121",
+                simple_refusal_expect(3, 121)
+                    .with_json_path("/receipt_us", JsonValue::str("1775959800000000"))
+                    .and_then(|e| e.with_json_path("/retained_identity_hold", JsonValue::Int(129)))
+                    .expect("WP-13 identity hold after physical receipt"),
+            ),
             register_step(
                 "neg-bd050-holding-clock-exceeded-122",
                 "neg-refusal-122",
                 simple_refusal_expect(3, 122)
                     .with_json_path("/over_limit_code", JsonValue::Int(122))
                     .and_then(|e| e.with_json_path("/released_at_limit", JsonValue::Bool(true)))
+                    .and_then(|e| e.with_json_path("/signed_terminal_due_us", JsonValue::str("1776042600000000")))
                     .expect("WP-13 holding clock boundary"),
             ),
             reg_step("neg-bd049-cooler-over-capacity-123", "neg-refusal-123", 3, 123),
@@ -5674,7 +5694,7 @@ pub fn wp13_m0_e2e_script() -> Script {
 /// `0` `as_of_decision` leaks) -> `BD-027` (`fdcare-claim` NL-1..NL-20, L-05 bit-exact goldens,
 /// `GATE-CLAIM-01`) -> live compiled `fdcare why 101/498` -> all 36 refusal steps (`100..=109`,
 /// `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`, `257`, `490`, `491`, `493..=498`)
-/// -> live `fdcare` probes for an unwired M0 verb (`refclass show`, `524`), reserved act (`524`), and Real
+/// -> live `fdcare` probes for an above-milestone verb (`gym status`, `524`), reserved act (`524`), and Real
 /// lane closure (`325`).
 #[must_use]
 pub fn wp06_m0_e2e_script() -> Script {
@@ -5994,13 +6014,13 @@ pub fn wp06_m0_e2e_script() -> Script {
             neg_step("neg-refusal-496-counterfactual-as-observed", "neg-refusal-496", 7, 496),
             neg_step("neg-refusal-497-requirement-as-number", "neg-refusal-497", 7, 497),
             neg_step("neg-refusal-498-observational-as-interventional", "neg-refusal-498", 7, 498),
-            // `units cards` is wired since BD-058; `refclass show` stays proposed at M0.
+            // Exercise the milestone gate independently of BD-058 reference reads.
             Step::new(
                 "hard-rule-unwired-verb-524",
                 vec![
                     "fdcare".to_owned(),
-                    "refclass".to_owned(),
-                    "show".to_owned(),
+                    "gym".to_owned(),
+                    "status".to_owned(),
                     "--json".to_owned(),
                 ],
                 hard_524_expect.clone(),

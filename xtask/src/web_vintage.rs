@@ -2,10 +2,8 @@
 use std::path::Path;
 
 use crate::e2e::{JsonValue, Script, Step};
-use crate::web_replay::Replay;
+use crate::web_replay::{ENGINE, Replay};
 
-const ENGINE: &str = "web/wasm/pkg/engine.wasm";
-const ENGINE_SHA256: &str = "2c8afa67e0dcc4fe30e9fda449f278e5b0c3b39fa6d04286ba8a5716647de39e";
 const DATA: &str = "web/data/deaths.json";
 const DATA_SHA256: &str = "65a4d3c2e50fc1be43e1b38478a93a6f8fd76d175c4d8744aa8bca2152fa2f8c";
 const RESULT: &str = "web-vintage-replay.json";
@@ -32,10 +30,7 @@ const REPLAY: Replay = Replay {
     probe: "src/verify-vintage.ts",
     result: RESULT,
     sources: SOURCES,
-    assets: &[
-        ("engine_sha256", ENGINE, Some(ENGINE_SHA256)),
-        ("input_sha256", DATA, Some(DATA_SHA256)),
-    ],
+    assets: &[ENGINE, ("input_sha256", DATA, Some(DATA_SHA256))],
 };
 
 pub(crate) fn script() -> Script {

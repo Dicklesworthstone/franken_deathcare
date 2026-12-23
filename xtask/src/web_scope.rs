@@ -2,9 +2,11 @@
 use std::path::Path;
 
 use crate::e2e::{JsonValue, Script, Step};
-use crate::web_replay::Replay;
+use crate::web_replay::{ENGINE, Replay};
 
 const RESULT: &str = "web-demo-scope.json";
+pub(crate) const NETWORK_SHA256: &str =
+    "8c6ac5d5ef7f8bc9b475237b82e127be3238cd4bdbe966b5a7ff3b81327184c3";
 
 macro_rules! sources {
     ($($file:literal),+ $(,)?) => {
@@ -23,6 +25,9 @@ const REPLAY: Replay = Replay {
         "proximity",
         "check",
         "build",
+        "site-data",
+        "site-package",
+        "data",
         "distribution",
         "serve",
         "home",
@@ -47,6 +52,8 @@ const REPLAY: Replay = Replay {
         "figures/audit",
         "figures/terminal",
         "figures/day",
+        "figures/county",
+        "figures/_counties",
         "figures/_twin",
         "figures/_find",
         "model/twin",
@@ -58,16 +65,18 @@ const REPLAY: Replay = Replay {
     assets: &[
         ("company_sha256", "web/wasm/pkg/company.wasm", None),
         ("cli_sha256", "web/wasm/pkg/fdcare.wasm", None),
+        ENGINE,
         (
-            "engine_sha256",
-            "web/wasm/pkg/engine.wasm",
-            Some("2c8afa67e0dcc4fe30e9fda449f278e5b0c3b39fa6d04286ba8a5716647de39e"),
+            "census_sha256",
+            "web/data/counties.json",
+            Some("b3a8c51ecb3edad2b5f3c8c7227c12fea66aff05a0b201e709cd144759955db7"),
         ),
         (
-            "network_sha256",
-            "web/data/twin.bin",
-            Some("8c6ac5d5ef7f8bc9b475237b82e127be3238cd4bdbe966b5a7ff3b81327184c3"),
+            "deaths_sha256",
+            "web/data/deaths.json",
+            Some("65a4d3c2e50fc1be43e1b38478a93a6f8fd76d175c4d8744aa8bca2152fa2f8c"),
         ),
+        ("network_sha256", "web/data/twin.bin", Some(NETWORK_SHA256)),
         (
             "metadata_sha256",
             "web/data/twin.json",
@@ -87,6 +96,11 @@ pub(crate) fn script() -> Script {
     for (key, value) in [
         ("/role", JsonValue::str("owner-local-sim")),
         ("/records", JsonValue::Int(72)),
+        ("/county_count", JsonValue::Int(3144)),
+        ("/kalawao_bays", JsonValue::Int(0)),
+        ("/mcpherson_bays", JsonValue::Int(1)),
+        ("/bristol_bays", JsonValue::Int(4)),
+        ("/rankin_pooled", JsonValue::Int(16)),
         (
             "/replay_output",
             JsonValue::str("85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19"),
@@ -119,7 +133,7 @@ pub(crate) fn script() -> Script {
     }
     Script {
         name: "web-demo-scope".into(),
-        description: "Run a private Sim shift and compare the January 22 proximity networks".into(),
+        description: "Check a Sim shift, county cooler sizes and the January 22 networks".into(),
         world_id: "sim-web-scope-001".into(),
         seed: 188,
         steps: vec![Step::new(

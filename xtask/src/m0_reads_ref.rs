@@ -12,9 +12,12 @@
 //! file and expects 235; `bundle-unknown` names a missing bundle and expects the nearest one.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
 
-use crate::e2e::{Expect, JsonValue, RefusalCode, Step};
+use fdcare_core::ids::Digest32;
+
+use crate::e2e::{Expect, JsonValue, PathPat, RefusalCode, Step, format_json};
 
 /// The bundle root inside the sandbox; `fdcare` runs with the sandbox root as working directory.
 const BUNDLE_ROOT: &str = "m0-reads/bundle";
@@ -57,7 +60,7 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
 /// Whether `phase` is one of this module's phases.
 #[must_use]
 pub fn handles(phase: &str) -> bool {
-    phase == "bundle-seed" || fdcare_argv(phase).is_some()
+    matches!(phase, "bundle-seed" | "refclass-inputs") || fdcare_argv(phase).is_some()
 }
 
 /// Run one reference phase in the sandbox rooted at `root`.
@@ -70,12 +73,114 @@ pub fn run(
     if phase == "bundle-seed" {
         return seed_bundle(root, repo_root).map(|out| (0, out, String::new()));
     }
+    if phase == "refclass-inputs" {
+        return check_list(root, repo_root).map(|out| (0, out, String::new()));
+    }
     let argv = fdcare_argv(phase).ok_or_else(|| format!("unknown reference phase {phase}"))?;
     let binary = fdcare_bin.ok_or("the real fdcare binary is required (FDCARE_BIN)")?;
     if phase == "bundle-tampered" {
         change_one_listed_byte(root)?;
     }
-    crate::m0_reads::invoke(root, binary, &argv)
+    let response = crate::m0_reads::invoke(root, binary, &argv)?;
+    if phase == "refclass-list" && response.0 == 0 {
+        fs::File::create_new(root.join(LIST_OUTPUT))
+            .and_then(|mut out| out.write_all(response.1.as_bytes()))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(response)
+}
+
+const LIST_OUTPUT: &str = "m0-reads/refclass-list.json";
+const LIST_GOLDEN: &str = "crates/fdcare-cli/tests/goldens/envelopes/refclass_list.golden.json";
+const EXPECTED_LIST: &[u8] =
+    include_bytes!("../../crates/fdcare-cli/tests/goldens/envelopes/refclass_list.golden.json");
+const READ_INPUTS: &[(&str, &[u8])] = &[
+    (
+        "registries/verbs.toml",
+        include_bytes!("../../registries/verbs.toml"),
+    ),
+    (
+        "registries/lifts.toml",
+        include_bytes!("../../registries/lifts.toml"),
+    ),
+    (
+        "crates/fdcare-claim/src/lift/refclass.rs",
+        include_bytes!("../../crates/fdcare-claim/src/lift/refclass.rs"),
+    ),
+    (
+        "crates/fdcare-cli/src/reference_read.rs",
+        include_bytes!("../../crates/fdcare-cli/src/reference_read.rs"),
+    ),
+    (
+        "crates/fdcare-cli/src/reference_read/classes.rs",
+        include_bytes!("../../crates/fdcare-cli/src/reference_read/classes.rs"),
+    ),
+];
+
+fn read_revision(inputs: impl Iterator<Item = String>) -> String {
+    Digest32::blake3(inputs.collect::<String>().as_bytes()).to_hex()
+}
+
+/// Keep the CLI's original sealed envelope intact. Independently read the
+/// retained output and this checkout's inputs in a second harness step.
+fn check_list(root: &Path, repo: &Path) -> Result<String, String> {
+    let hash = |path: &Path| {
+        fs::read(path)
+            .map(|bytes| Digest32::blake3(&bytes).to_hex())
+            .map_err(|e| e.to_string())
+    };
+    let sources = READ_INPUTS
+        .iter()
+        .map(|(path, _)| hash(&repo.join(path)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let absent = match fs::symlink_metadata(repo.join("registries/refclass.toml")) {
+        Ok(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok(format_json(&JsonValue::Object(
+        [
+            ("role".into(), JsonValue::str("internal-read")),
+            ("world".into(), JsonValue::str(crate::m0_reads::WORLD)),
+            ("registry_absent".into(), JsonValue::Bool(absent)),
+            (
+                "revision".into(),
+                JsonValue::str(read_revision(sources.into_iter())),
+            ),
+            (
+                "expected".into(),
+                JsonValue::str(hash(&repo.join(LIST_GOLDEN))?),
+            ),
+            (
+                "observed".into(),
+                JsonValue::str(hash(&root.join(LIST_OUTPUT))?),
+            ),
+        ]
+        .into(),
+    )))
+}
+
+fn list_inputs() -> Expect {
+    let expected = Digest32::blake3(EXPECTED_LIST).to_hex();
+    let revision = read_revision(
+        READ_INPUTS
+            .iter()
+            .map(|(_, bytes)| Digest32::blake3(bytes).to_hex()),
+    );
+    let mut check = Expect::ok()
+        .with_json_path("/role", JsonValue::str("internal-read"))
+        .and_then(|e| e.with_json_path("/world", JsonValue::str("sim:W-reads")))
+        .and_then(|e| e.with_json_path("/registry_absent", JsonValue::Bool(true)))
+        .and_then(|e| e.with_json_path("/revision", JsonValue::str(revision)))
+        .and_then(|e| e.with_json_path("/expected", JsonValue::str(&expected)))
+        .and_then(|e| e.with_json_path("/observed", JsonValue::str(&expected)))
+        .expect("reference-class evidence paths")
+        .with_evidence(PathPat::Exact(LIST_GOLDEN.into()))
+        .with_evidence(PathPat::Exact(LIST_OUTPUT.into()));
+    for &(path, _) in READ_INPUTS {
+        check = check.with_evidence(PathPat::Exact(path.into()));
+    }
+    check
 }
 
 /// Lay out this tree's bundle, then a second one of the same files with a changed plan.
@@ -179,13 +284,27 @@ pub fn steps() -> Vec<Step> {
         step(
             "refclass-list",
             "refclass-list",
-            expect(0, &[
-                ("/verb", s("refclass list")),
-                ("/data/count", s("0")),
-                ("/data/epsilon_admissible", JsonValue::Bool(false)),
-                ("/data/open", s("OPEN-CLAIM-2")),
-            ]),
+            expect(
+                0,
+                &[
+                    ("/verb", s("refclass list")),
+                    ("/world/instance", s("W-reads")),
+                    (
+                        "/anchor/heads/0/digest",
+                        JsonValue::str(Digest32::blake3(b"").to_hex()),
+                    ),
+                    ("/data/count", s("0")),
+                    ("/data/classes", JsonValue::Array(Vec::new())),
+                    ("/data/registry", JsonValue::Null),
+                    ("/data/epsilon_admissible", JsonValue::Bool(false)),
+                    ("/data/open", s("OPEN-CLAIM-2")),
+                    ("/data/open_due", s("M1")),
+                    ("/data/open_default", s("No ε form; FlipMargin only")),
+                    ("/epistemic/decision_grade", JsonValue::Bool(false)),
+                ],
+            ),
         ),
+        step("refclass-inputs", "refclass-inputs", list_inputs()),
         step(
             "units-cards",
             "units-cards",
@@ -375,6 +494,32 @@ mod tests {
         assert!(!handles("seed"));
         assert!(!handles("head-after"));
         assert_eq!(fdcare_argv("bundle-tampered"), fdcare_argv("bundle-verify"));
+    }
+
+    #[test]
+    fn retained_answer_cannot_be_missing_or_differ_from_the_frozen_read() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let dir = repo.join("target/test-tmp").join(format!(
+            "refclass-inputs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(dir.join("m0-reads")).unwrap();
+        assert!(check_list(&dir, repo).is_err());
+        fs::write(dir.join(LIST_OUTPUT), &EXPECTED_LIST[1..]).unwrap();
+        let response = check_list(&dir, repo).unwrap();
+        let actual = crate::e2e::parse_json(&response).unwrap();
+        let check = list_inputs();
+        let mismatches: Vec<_> = check
+            .json_paths
+            .iter()
+            .filter(|(ptr, expected)| ptr.resolve(&actual) != Some(expected))
+            .map(|(ptr, _)| ptr.as_str())
+            .collect();
+        assert_eq!(mismatches, ["/observed"]);
     }
 
     #[test]

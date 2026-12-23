@@ -594,6 +594,27 @@ const DISTRIBUTION_INPUTS: &[(&str, &[u8])] = &[
         include_bytes!("../../web/src/distribution.ts"),
     ),
     ("web/src/build.ts", include_bytes!("../../web/src/build.ts")),
+    (
+        "web/src/site-data.ts",
+        include_bytes!("../../web/src/site-data.ts"),
+    ),
+    (
+        "web/src/site-package.ts",
+        include_bytes!("../../web/src/site-package.ts"),
+    ),
+    ("web/src/data.ts", include_bytes!("../../web/src/data.ts")),
+    (
+        "web/src/nation.ts",
+        include_bytes!("../../web/src/nation.ts"),
+    ),
+    (
+        "web/data/counties.json",
+        include_bytes!("../../web/data/counties.json"),
+    ),
+    (
+        "web/data/twin.json",
+        include_bytes!("../../web/data/twin.json"),
+    ),
     ("web/src/check.ts", include_bytes!("../../web/src/check.ts")),
     ("web/src/serve.ts", include_bytes!("../../web/src/serve.ts")),
     (
@@ -679,6 +700,12 @@ pub(crate) fn distribution_script() -> crate::e2e::Script {
                     ("/modules", JsonValue::str("company,engine,fdcare,works")),
                     ("/renamed_module_rejected", JsonValue::Bool(true)),
                     ("/raw_research_absent", JsonValue::Bool(true)),
+                    ("/downloads_checked", JsonValue::Int(6)),
+                    ("/changed_json_rejected", JsonValue::Int(5)),
+                    (
+                        "/downloads/twin.bin",
+                        JsonValue::str(crate::web_scope::NETWORK_SHA256),
+                    ),
                     ("/retained_outputs", JsonValue::Bool(true)),
                     ("/loopback_only", JsonValue::Bool(true)),
                     ("/preview_transport", JsonValue::str("offline-handler")),

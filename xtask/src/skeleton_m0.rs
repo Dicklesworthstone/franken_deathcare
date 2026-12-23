@@ -463,6 +463,7 @@ fn neg_one_leg_custody() -> Result<(i32, String, String), String> {
         tag,
         receiver.clone(),
         Digest32::blake3(b"blocked-release"),
+        t_deadline,
         &mut NoopCustodyTraceSink,
     );
     let refused_126 = matches!(
@@ -470,7 +471,9 @@ fn neg_one_leg_custody() -> Result<(i32, String, String), String> {
         Err(CustodyRefusal::UnilateralCustodyLeg { .. })
     );
 
-    let escalated = ledger.sweep_expired_open_legs(t_expired, &mut NoopCustodyTraceSink);
+    let escalated = ledger
+        .sweep_expired_open_legs(t_expired, &mut NoopCustodyTraceSink)
+        .map_err(err)?;
     let escalated_to_unknown = escalated == vec![unit]
         && matches!(
             ledger.units.get(&unit).map(|u| &u.state),
@@ -481,6 +484,7 @@ fn neg_one_leg_custody() -> Result<(i32, String, String), String> {
         tag,
         receiver,
         Digest32::blake3(b"blocked-release-expired"),
+        t_expired,
         &mut NoopCustodyTraceSink,
     );
     let refused_127 = matches!(

@@ -50,7 +50,7 @@ use fdcare_core::ids::{
     AnchorEntry, AnchorRef, CaseId, CohortKey, ContractId, CustodyLegId, Digest32, DiscrepancyId,
     EditionId, ObjectionId, OccurrenceId, OperatorId, PriceListDigest, RemainsUnitId, ResourceId,
     RightId, RoleId, SectionId, SiteId, SpaceId, SubjectId, TagDigest, TenantDecedentKey, TenantId,
-    TenantPartyKey, TransferId, TrustId, WorldInstance, WorldKind, WorldRef,
+    TenantPartyKey, TransferId, TrustId, UnitHandoff, WorldInstance, WorldKind, WorldRef,
 };
 use fdcare_core::lift::hash::Blake3;
 use fdcare_core::lift::philox::philox4x32_10;
@@ -87,10 +87,11 @@ use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, CounterexampleScheduleId,
     CustodyEvent, CustodyLocation, CustodyState, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
     DiscrepancyKind, FieldDescriptor, FieldSensitivity, LineageEventId, NoopRegisterTraceSink,
-    ProjectedContract, ProjectedRemainsUnit, ProviderCaseId, RegisterCellKind, RegisterPayload,
-    RegisterRefusal, RegisterSchemaSpec, RemainsForm, S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent,
-    SplitChildSpec, TransformOutputSpec, TrustEvent, TrustKindTag, WorldRegisterProjection,
-    audit_payload_bytes_for_pii, audit_register_schemas, canonical_register_schemas,
+    ProjectedContract, ProjectedCustodyLeg, ProjectedRemainsUnit, ProviderCaseId, RegisterCellKind,
+    RegisterPayload, RegisterRefusal, RegisterSchemaSpec, RemainsForm,
+    S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TransformOutputSpec, TrustEvent,
+    TrustKindTag, WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
+    canonical_register_schemas,
 };
 
 use crate::e2e::log::{JsonValue, parse_json};
@@ -1775,6 +1776,19 @@ fn check_contract_maturity(
             open(provider_case),
         ]
     };
+    let dispute = |start, end| {
+        [
+            (CaseEpisodeStatus::Disputed, start),
+            (CaseEpisodeStatus::Open, end),
+        ]
+        .map(|(status, t)| {
+            RegisterPayload::Case(CaseEvent::UpdateStatus {
+                provider_case,
+                status,
+                recorded_at: at(t),
+            })
+        })
+    };
     let mut rejected = 0;
     for bad in [
         vec![status(Status::Matured, 40)],
@@ -1798,6 +1812,21 @@ fn check_contract_maturity(
         rejected += 1;
     }
     let events = batch(matched(provider_case, proof.occurrence));
+    let mut disputed_179 = 0;
+    for interval in [dispute(29, 31), dispute(39, 41)] {
+        let mut bad = events.clone();
+        bad.extend(interval);
+        let err = writer
+            .commit_batch(&mut store, op(2), &bad, sim_record_time(50), &mut sink)
+            .err()
+            .ok_or("reopening accepted a disputed attestation or maturity")?;
+        if (err.code(), err.exit_code()) != (179, 3)
+            || writer.snapshot_anchor(&mut store, &mut sink)? != initial
+        {
+            return Err("disputed maturity changed a case or allocated money".into());
+        }
+        disputed_179 += 1;
+    }
     let receipt =
         writer.commit_batch(&mut store, op(2), &events, sim_record_time(50), &mut sink)?;
     if receipt.published_records.len() != events.len()
@@ -1824,7 +1853,34 @@ fn check_contract_maturity(
     {
         return Err("the original maturity binding moved".into());
     }
-    writer.commit_event(
+    writer.commit_batch(
+        &mut store,
+        op(5),
+        &dispute(52, 60),
+        sim_record_time(60),
+        &mut sink,
+    )?;
+    let resolved = writer.snapshot_anchor(&mut store, &mut sink)?;
+    drop(store);
+    let mut store = Wp13FsStore::open(root.clone(), &keys)?;
+    let mut writer = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let denied = writer
+        .commit_event(
+            &mut store,
+            op(3),
+            &status(Status::Fulfilled, 59),
+            sim_record_time(61),
+            &mut sink,
+        )
+        .err()
+        .ok_or("fresh reader settled during a prior dispute")?;
+    if (denied.code(), denied.exit_code()) != (179, 3)
+        || writer.snapshot_anchor(&mut store, &mut sink)? != resolved
+    {
+        return Err("settlement inside the dispute changed the ledger".into());
+    }
+    disputed_179 += 1;
+    let settlement = writer.commit_event(
         &mut store,
         op(3),
         &status(Status::Fulfilled, 60),
@@ -1854,13 +1910,37 @@ fn check_contract_maturity(
     }
     drop(store);
     let mut reopened = Wp13FsStore::open(root, &keys)?;
-    let reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let mut reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    for _ in 0..2 {
+        if reader.commit_batch(
+            &mut reopened,
+            op(2),
+            &events,
+            sim_record_time(50),
+            &mut sink,
+        )? != receipt
+            || reader.commit_event(
+                &mut reopened,
+                op(3),
+                &status(Status::Fulfilled, 60),
+                sim_record_time(61),
+                &mut sink,
+            )? != settlement
+            || reader.snapshot_anchor(&mut reopened, &mut sink)? != settled
+        {
+            return Err("cold maturity retry moved a head or changed its receipt".into());
+        }
+    }
     let before = reader
         .verify_bit_identical_replay(&mut reopened, &initial, &mut sink)?
         .1
         .state;
     let live = reader
         .verify_bit_identical_replay(&mut reopened, &matured, &mut sink)?
+        .1
+        .state;
+    let resumed = reader
+        .verify_bit_identical_replay(&mut reopened, &resolved, &mut sink)?
         .1
         .state;
     let result = reader
@@ -1881,6 +1961,9 @@ fn check_contract_maturity(
         || previous.matched_at != Some(at(40))
         || previous.matched_case != Some(provider_case)
         || previous.maturity_evidence != Some(proof)
+        || resumed.contracts != live.contracts
+        || resumed.cases[&provider_case].status != CaseEpisodeStatus::Open
+        || resumed.cases == live.cases
         || c.status != Status::Fulfilled
         || c.matched_case != Some(provider_case)
         || c.maturity_evidence != Some(proof)
@@ -1895,9 +1978,7 @@ fn check_contract_maturity(
         || !result.cases.contains_key(&other)
         || reader.snapshot_anchor(&mut reopened, &mut sink)? != settled
     {
-        return Err(
-            "the two cold cuts disagree with the original contract or matched episode".into(),
-        );
+        return Err("cold replay disagrees with the original contract or matched episode".into());
     }
     let revision = Digest32::blake3(&fs::read(
         repo_root.join("crates/fdcare-world/src/registers.rs"),
@@ -1908,6 +1989,7 @@ fn check_contract_maturity(
             ("revision".into(), JsonValue::str(revision.to_hex())),
             ("proof".into(), JsonValue::str(proof.evidence_ref.to_hex())),
             ("rejected_179".into(), JsonValue::Int(rejected)),
+            ("disputed_179".into(), JsonValue::Int(disputed_179)),
             ("replacement".into(), JsonValue::Int(replaced.code().into())),
             (
                 "case_count".into(),
@@ -2073,19 +2155,22 @@ fn check_recovery_reads(
             return Err(format!("inconsistent {scenario} seed evidence").into());
         }
         let before = partition_digest(&root)?;
-        let read = |argv: &[&str]| -> Result<Envelope, Box<dyn std::error::Error>> {
+        let query = |argv: &[&str], expected| -> Result<Envelope, Box<dyn std::error::Error>> {
             let args = argv.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
             let (exit, raw, _) = invoke_at(&root, &binary, &args, "1700300000")?;
-            if exit != 0 {
+            if exit != expected {
                 return Err(format!("{scenario} {argv:?} failed with exit {exit}").into());
             }
-            let envelope = Envelope::decode_and_verify(
+            Ok(Envelope::decode_and_verify(
                 raw.trim(),
                 &VerifyOptions {
                     require_certificate: true,
                     ..VerifyOptions::default()
                 },
-            )?;
+            )?)
+        };
+        let read = |argv: &[&str]| -> Result<Envelope, Box<dyn std::error::Error>> {
+            let envelope = query(argv, 0)?;
             let snapshot = argv == ["ops", "snapshot"];
             let capacity_holds = envelope
                 .holds()
@@ -2145,6 +2230,82 @@ fn check_recovery_reads(
             }
         }
         let ops = read(&["ops", "snapshot"])?;
+        let board = read(&["case", "board", "--focus", "custody"])?;
+        let listed = board
+            .data()
+            .get("board")
+            .and_then(Field::as_object)
+            .and_then(|b| b.get("cases"))
+            .and_then(Field::as_array)
+            .ok_or("missing custody board rows")?;
+        if listed.len() != usize::from(late)
+            || listed.iter().any(|row| {
+                row.as_object().is_none_or(|r| {
+                    r.get("case").and_then(Field::as_str) != Some("C-1-3")
+                        || r.get("next_clock") != Some(&Field::Null)
+                })
+            })
+        {
+            return Err(format!("{scenario} board disagrees with the retained hold").into());
+        }
+        // Orientation is degraded in the isolated lab (4), but the custody
+        // source must be live and its first read must resolve to this case.
+        let triage = query(&["triage", "--focus", "custody"], 4)?;
+        let next = query(&["next", "--count", "1"], 4)?;
+        let tier = triage
+            .data()
+            .get("next_actions")
+            .and_then(Field::as_array)
+            .and_then(|tiers| tiers.first())
+            .and_then(Field::as_object)
+            .ok_or("missing custody tier")?;
+        let source = tier
+            .get("sources")
+            .and_then(Field::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Field::as_object)
+            .find(|s| s.get("id").and_then(Field::as_str) == Some("clock_breaches"))
+            .ok_or("missing breach source")?;
+        let items = tier
+            .get("items")
+            .and_then(Field::as_array)
+            .ok_or("missing alerts")?;
+        if source.get("state").and_then(Field::as_str) != Some("live")
+            || source.get("items_count").and_then(Field::as_str)
+                != Some(if late { "1" } else { "0" })
+            || items.len() != listed.len()
+            || items.iter().any(|item| {
+                item.as_object().is_none_or(|i| {
+                    i.get("id").and_then(Field::as_str) != Some("holding-breach-U-103")
+                        || i.get("time_left_s") != Some(&Field::Null)
+                })
+            })
+        {
+            return Err(format!("{scenario} triage lost a breach or invented a deadline").into());
+        }
+        for view in [&triage, &next] {
+            let mut links = view
+                .next_actions()
+                .iter()
+                .map(|a| &a.command)
+                .filter(|cmd| cmd.verb == "case show");
+            if links
+                .next()
+                .and_then(|cmd| cmd.argv.first())
+                .map(String::as_str)
+                != late.then_some("C-1-3")
+                || links.next().is_some()
+            {
+                return Err(
+                    format!("{scenario} {} did not surface the right case", view.verb()).into(),
+                );
+            }
+        }
+        report.insert(
+            format!("{scenario}_alerts"),
+            JsonValue::Int(i128::try_from(items.len())?),
+        );
         let snapshot = ops
             .data()
             .get("snapshot")
@@ -2181,7 +2342,52 @@ fn check_recovery_reads(
     Ok(summary)
 }
 
+const FIRST_GIVE: u64 = 13_801;
+const FIRST_RECEIVE: u64 = 13_811;
+
+/// Resolve the event IDs back to their two distinct pieces of evidence.
+/// The signed pair has already checked the roles, locations and counterparty.
+fn witnessed_handoff(
+    projection: &WorldRegisterProjection,
+    give: &GiveLegEvidence,
+    receive: &ReceiveLegEvidence,
+) -> Option<UnitHandoff> {
+    let unit = projection.units.get(&give.unit)?;
+    let released = ProjectedCustodyLeg::Give {
+        case: unit.provider_case,
+        unit: give.unit,
+        occurrence: give.occurrence,
+        tag: give.tag,
+        at: give.signed_at,
+    };
+    let ProjectedCustodyLeg::Receive {
+        case,
+        occurrence,
+        handoff,
+        at,
+    } = *projection
+        .custody_legs
+        .get(&CustodyLegId::mint(FIRST_RECEIVE))?
+    else {
+        return None;
+    };
+    (projection.custody_legs.get(&handoff.give()) == Some(&released)
+        && case == unit.provider_case
+        && occurrence == receive.occurrence
+        && at == receive.signed_at
+        && handoff.give().as_u64() == FIRST_GIVE
+        && handoff.receive().as_u64() == FIRST_RECEIVE
+        && handoff.from_unit() == give.unit
+        && handoff.to_unit() == receive.unit
+        && handoff.tag_at_release() == give.tag
+        && handoff.tag_at_receipt() == receive.tag)
+        .then_some(handoff)
+}
+
 struct SuccessorTrial {
+    same_leg: RegisterLedgerError,
+    reused_leg: RegisterLedgerError,
+    retries: u64,
     give: RegisterLedgerError,
     storage: RegisterLedgerError,
     prefixes: u64,
@@ -2205,6 +2411,7 @@ fn check_successor_chronology(
     let recorded_at = receive.signed_at.as_micros() + MICROS_PER_HOUR;
     let mut expected = WorldRegisterProjection::new();
     let mut prefixes = 0;
+    let mut retries = 0;
     let unit = intake.first.unit;
     let other = intake.second;
     let mut submit = |step,
@@ -2225,8 +2432,12 @@ fn check_successor_chronology(
             sim_record_time(recorded_at + i64::try_from(step)?),
             &mut sink,
         );
+        let mut original = None;
         let error = match (attempt, refusal) {
-            (Ok(_), None) => {
+            (Ok(receipt), None) => {
+                if events == first_transfer {
+                    original = Some(receipt);
+                }
                 for event in events {
                     expected.apply_canonical_bytes(
                         event.cell_kind(),
@@ -2245,11 +2456,29 @@ fn check_successor_chronology(
         };
         drop(store);
         let mut reopened = Wp13FsStore::open(root.clone(), &key_seed)?;
-        let reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+        let mut reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
         let anchor = reader.snapshot_anchor(&mut reopened, &mut sink)?;
+        if let Some(original) = original {
+            let retried = reader.commit_batch(
+                &mut reopened,
+                OperationId::from_seed_and_step(seed, step),
+                events,
+                sim_record_time(recorded_at + i64::try_from(step)?),
+                &mut sink,
+            )?;
+            if retried != original || reader.snapshot_anchor(&mut reopened, &mut sink)? != anchor {
+                return Err(
+                    "a retransmission must return the original handoff without a write".into(),
+                );
+            }
+            retries += 1;
+        }
         let (_, view) = reader.verify_bit_identical_replay(&mut reopened, &anchor, &mut sink)?;
         if (before == anchor) != error.is_some() || view.state != expected {
             return Err(format!("op {step} changed a refused prefix or diverged on reopen").into());
+        }
+        if prefixes >= 2 && witnessed_handoff(&view.state, give, receive).is_none() {
+            return Err("replay lost the first handoff's leg identities".into());
         }
         let current = view
             .state
@@ -2330,6 +2559,24 @@ fn check_successor_chronology(
     let holder = &receive.to_role;
     let here = receive.to_location;
     let boundary = receive.signed_at;
+    // Reproduce the former same-ID transfer. Only the Receive ID changes
+    // between this rejected attempt and its corrected retry.
+    let mut mistaken = first_transfer.to_vec();
+    let Some(RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg { leg_id, .. })) =
+        mistaken.get_mut(1)
+    else {
+        return Err("missing Receive event in BD-050 handoff".into());
+    };
+    *leg_id = CustodyLegId::mint(FIRST_GIVE);
+    let same_leg = submit(
+        2,
+        &mistaken,
+        Some(126),
+        &give.from_role,
+        give.from_location,
+        intake.first.origin_at,
+    )?
+    .ok_or("one leg sufficed for a handoff")?;
     submit(2, first_transfer, None, holder, here, boundary)?;
     let late_evidence = RegisterPayload::Custody(CustodyEvent::RecordObservation {
         unit: other.unit,
@@ -2367,24 +2614,38 @@ fn check_successor_chronology(
     };
     let rejected = submit(5, &[next(early)], Some(126), holder, here, boundary)?
         .ok_or("early second transfer was accepted")?;
-    let final_leg = RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
-        leg_id: CustodyLegId::mint(13_802),
-        occurrence,
-        unit,
-        receiver_holder: courier.clone(),
-        tag: receive.tag,
-        to_location: give.from_location,
-        at: boundary,
-    });
+    let final_leg = |id| {
+        RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
+            leg_id: CustodyLegId::mint(id),
+            occurrence,
+            unit,
+            receiver_holder: courier.clone(),
+            tag: receive.tag,
+            to_location: give.from_location,
+            at: boundary,
+        })
+    };
+    let reused_leg = submit(
+        5,
+        &[next(boundary), final_leg(FIRST_RECEIVE)],
+        Some(126),
+        holder,
+        here,
+        boundary,
+    )?
+    .ok_or("a second transfer reused the first receipt")?;
     submit(
         5,
-        &[next(boundary), final_leg],
+        &[next(boundary), final_leg(13_812)],
         None,
         &courier,
         give.from_location,
         boundary,
     )?;
     Ok(SuccessorTrial {
+        same_leg,
+        reused_leg,
+        retries,
         give: rejected,
         storage,
         prefixes,
@@ -2811,7 +3072,7 @@ fn step_bd050_custody(
     let transfer_events = |receive: &ReceiveLegEvidence| {
         [
             RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
-                leg_id: CustodyLegId::mint(13_801),
+                leg_id: CustodyLegId::mint(FIRST_GIVE),
                 occurrence: occ1,
                 unit: u1_id,
                 from_holder: giver.clone(),
@@ -2822,7 +3083,7 @@ fn step_bd050_custody(
                 at: give_at,
             }),
             RegisterPayload::Custody(CustodyEvent::RecordReceiveLeg {
-                leg_id: CustodyLegId::mint(13_801),
+                leg_id: CustodyLegId::mint(FIRST_RECEIVE),
                 occurrence: occ1,
                 unit: u1_id,
                 receiver_holder: receiver.clone(),
@@ -2897,6 +3158,9 @@ fn step_bd050_custody(
         .is_some_and(|case| {
             case.linked_transfers.as_slice() == [(TransferId::mint(13_901), recv1.leg_digest)]
         });
+    let Some(handoff) = witnessed_handoff(&post_view.state, &give1, &recv1) else {
+        return catalog_refusal_json(526, "BD-050 replay lost the two distinct legs", &[]);
+    };
     if !receive_replayed {
         return catalog_refusal_json(526, "retry failed custody and case receipt replay", &[]);
     }
@@ -3011,6 +3275,12 @@ fn step_bd050_custody(
 \"early_register_code\":{},\
 \"early_register_exit\":{},\
 \"early_anchor_unchanged\":{},\
+\"same_leg_code\":{},\
+\"same_leg_exit\":{},\
+\"reused_leg_code\":{},\
+\"handoff_retries\":{},\
+\"give_leg_id\":{},\
+\"receive_leg_id\":{},\
 \"role\":\"xtask\",\
 \"register_source_blake3\":\"{}\",\
 \"custody_source_blake3\":\"{}\",\
@@ -3057,6 +3327,12 @@ fn step_bd050_custody(
         early_register_error.code(),
         early_register_error.exit_code(),
         early_anchor_unchanged,
+        successor.same_leg.code(),
+        successor.same_leg.exit_code(),
+        successor.reused_leg.code(),
+        successor.retries,
+        handoff.give().as_u64(),
+        handoff.receive().as_u64(),
         register_source.to_hex(),
         custody_source.to_hex(),
         successor.give.code(),
@@ -3184,6 +3460,8 @@ fn step_neg_tampered_give_342(
             || json_str(&doc, "post_projection_digest_v3") != Some(proj_before.state_digest_v3().to_hex().as_str())
             || json_str(&doc, "give_leg_digest") != Some(give.leg_digest.to_hex().as_str())
             || json_str(&doc, "recv_leg_digest") != Some(recv.leg_digest.to_hex().as_str())
+            || json_u64(&doc, "give_leg_id") != Some(FIRST_GIVE)
+            || json_u64(&doc, "receive_leg_id") != Some(FIRST_RECEIVE)
         {
             return catalog_refusal_json(235, "BD-050 post-transfer projection mismatch", &[]);
         }
@@ -3203,6 +3481,7 @@ fn step_neg_tampered_give_342(
             case.linked_transfers.as_slice() == [(TransferId::mint(13_901), recv.leg_digest)]
         });
     if !linked
+        || witnessed_handoff(&proj_before, &give, &recv).is_none()
         || give.unit != u1
         || give.tag != u1_proj.tag
         || give.signed_at < u1_proj.origin_at
@@ -3689,8 +3968,8 @@ fn step_neg_interlock_bypass_332(
 /// `120 CustodyConservation` (exit 3): duplicate `(OperatorId, TenantDecedentKey)` episode in
 /// `CELL-CASE` AND `KA-DC-8` `StudyFault` on non-zero residual (`CUSTODY_HARM_MARGIN == 0`).
 fn step_neg_refusal_120(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
-    let reg_rel = parse_flag(args, "--registers")
-        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_rel =
+        parse_flag(args, "--registers").unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
     let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -3699,100 +3978,314 @@ fn step_neg_refusal_120(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let op_id = OperatorId::mint(WP13_OPERATOR_ID);
-    let site = SiteId::mint(WP13_SITE_ID);
-    let dec1 = sim_decedent_key(seed, 1);
+    let intake = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
+    };
+    // Only the second unit still has its original custody after the live
+    // handoff. Omit the first unit from this count to exercise KA-DC-8.
+    let mut csink = VecCustodyTraceSink::new();
+    let (bilateral, _, location) = match signed_intake(intake.second, &mut csink) {
+        Ok(setup) => setup,
+        Err(detail) => return unexpected_refusal(120, &detail),
+    };
+    let site = location.site;
+    let intake_at = intake.second.origin_at;
+    let expected = proj.refrigerated_occupancy(site);
+    if expected != 2 || !location.refrigerated {
+        return unexpected_refusal(120, "expected both reopened units in refrigeration");
+    }
+    let fault = match bilateral.audit_conservation(site, Some(expected as usize), &mut csink) {
+        Err(f)
+            if f.fault_id == "KA-DC-8"
+                && f.refusal_code == 120
+                && f.residual == -1
+                && f.observed_active == 1 =>
+        {
+            f
+        }
+        other => return unexpected_refusal(120, &format!("{other:?}")),
+    };
     let dup_case = RegisterPayload::Case(CaseEvent::OpenEpisode {
-        provider_case: ProviderCaseId::new(op_id, CaseId::mint(99_120)),
+        provider_case: ProviderCaseId::new(
+            intake.first.provider_case.provider,
+            CaseId::mint(99_120),
+        ),
         site,
-        decedent: dec1,
+        decedent: intake.first.decedent,
         channel: CaseChannel::AtNeed,
         authorizing_role: sim_role("authorizing_agent"),
-        opened_at: DcInstant::from_micros(WP13_BASE_MICROS + 5 * MICROS_PER_HOUR),
+        opened_at: DcInstant::from_micros(intake_at.as_micros() + 5 * MICROS_PER_HOUR),
     });
-    let mut rsink = NoopRegisterTraceSink;
-    let err_case = proj.apply_payload(&dup_case, &mut rsink);
-
-    let mut csink = VecCustodyTraceSink::new();
-    let mut bilateral = BilateralCustodyLedger::new();
-    let _ = bilateral.intake_unit(
-        RemainsUnitId::mint(13_001),
-        dec1,
-        ProviderCaseId::new(op_id, CaseId::mint(1301)),
-        RemainsForm::Body,
-        sim_tag_digest(seed, 1),
-        sim_role("licensed_director"),
-        CustodyLocation {
-            site,
-            bay: ResourceId::mint(1),
-            refrigerated: true,
-        },
-        DcInstant::from_micros(WP13_BASE_MICROS),
-        &mut csink,
-    );
-    let fault = bilateral.audit_conservation(site, Some(2), &mut csink);
-    let ka_dc_8_fault_ok = matches!(fault, Err(f) if f.fault_id == "KA-DC-8" && f.refusal_code == 120 && f.residual != 0);
-
-    match err_case {
-        Err(err) if err.code() == 120 && ka_dc_8_fault_ok => register_refusal_json(
+    let original = proj.clone();
+    match proj.apply_payload(&dup_case, &mut NoopRegisterTraceSink) {
+        Err(err) if err.code() == 120 && proj == original => register_refusal_json(
             &err,
             &[
                 ("ka_dc_8_study_fault", JsonFieldVal::Bool(true)),
-                ("custody_harm_margin", JsonFieldVal::U64(CUSTODY_HARM_MARGIN)),
+                (
+                    "custody_harm_margin",
+                    JsonFieldVal::U64(CUSTODY_HARM_MARGIN),
+                ),
+                (
+                    "intake_us",
+                    JsonFieldVal::Str(intake_at.as_micros().to_string()),
+                ),
+                ("expected_active", JsonFieldVal::U64(u64::from(expected))),
+                (
+                    "observed_active",
+                    JsonFieldVal::U64(fault.observed_active as u64),
+                ),
             ],
         ),
         other => unexpected_refusal(120, &format!("{other:?}")),
     }
 }
 
-/// `121 IdentityChainBroken` (exit 3): dual `TagDigest` mismatch on `BilateralLegPair` + `S2`.
+/// The first unit's authentic tag cannot complete a transfer of the second.
+/// Recording a corrected receipt does not clear the disputed identity.
 fn step_neg_refusal_121(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
-    let reg_rel = parse_flag(args, "--registers")
-        .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
+    let reg_rel =
+        parse_flag(args, "--registers").unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
     let reg_doc = match load_handoff_json(world_dir, &reg_rel, "BD-049 registers") {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u1 = RemainsUnitId::mint(json_u64(&reg_doc, "unit1_id").unwrap_or(13_001));
-    let site = SiteId::mint(WP13_SITE_ID);
-    let giver = sim_role("licensed_director");
-    let receiver = sim_role("crematory_operator");
-    let t1 = DcInstant::from_micros(WP13_BASE_MICROS + MICROS_PER_HOUR);
+    let (proj, _, _) = match reopen_persisted_projection(world_dir, &reg_doc, seed) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let intake = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake,
+        Err(resp) => return resp,
+    };
+    let input = intake.second;
+    let mut sink = VecCustodyTraceSink::new();
+    let (mut book, giver, from) = match signed_intake(input, &mut sink) {
+        Ok(setup) => setup,
+        Err(detail) => return unexpected_refusal(121, &detail),
+    };
+    let Some(destination) = input.destination_digest else {
+        return unexpected_refusal(121, "missing bound destination");
+    };
+    let receiver = sim_role("receiving_director");
+    let t1 = DcInstant::from_micros(input.origin_at.as_micros() + MICROS_PER_HOUR);
     let t2 = DcInstant::from_micros(t1.as_micros() + MICROS_PER_HOUR);
-    let twin = DcInstant::from_micros(t1.as_micros() + 3 * MICROS_PER_HOUR);
+    let deadline = DcInstant::from_micros(t1.as_micros() + 3 * MICROS_PER_HOUR);
     let occ = OccurrenceId::mint(13_121);
     let give = GiveLegEvidence::new_signed(
-        u1,
+        input.unit,
         occ,
         giver.clone(),
         receiver.clone(),
-        sim_tag_digest(seed, 1),
-        CustodyLocation {
-            site,
-            bay: ResourceId::mint(1),
-            refrigerated: true,
-        },
+        input.tag,
+        from,
         t1,
-        twin,
+        deadline,
     );
-    let bad_recv = ReceiveLegEvidence::new_signed(
-        u1,
-        occ,
-        giver,
-        receiver,
-        sim_tag_digest(seed, 99),
-        CustodyLocation {
-            site,
-            bay: ResourceId::mint(2),
-            refrigerated: true,
-        },
+    let digest = give.leg_digest;
+    let to = CustodyLocation {
+        bay: ResourceId::mint(1),
+        ..from
+    };
+    let receive = |tag| {
+        ReceiveLegEvidence::new_signed(
+            input.unit,
+            occ,
+            giver.clone(),
+            receiver.clone(),
+            tag,
+            to,
+            t2,
+            digest,
+        )
+    };
+    let swapped = receive(intake.first.tag);
+    if !matches!(BilateralLegPair::pair(give.clone(), swapped.clone()), Err(e) if e.code() == 121) {
+        return unexpected_refusal(121, "pairing did not reject the other unit's tag");
+    }
+    if let Err(error) = book.record_give_leg(give, &mut sink) {
+        return unexpected_refusal(121, &error.to_string());
+    }
+    let refusal = match book.record_receive_leg(swapped, &mut sink) {
+        Err(error) if (error.code(), error.exit_code()) == (121, 3) => error,
+        other => return unexpected_refusal(121, &format!("{other:?}")),
+    };
+    let pending = &book.units[&input.unit];
+    if pending.accountable_holder() != Some(&giver)
+        || pending.occupied_location() != Some(from)
+        || pending.custody_since != t1
+        || !matches!(
+            pending.open_discrepancies.as_slice(),
+            [(_, DiscrepancyKind::IdentityMismatch)]
+        )
+    {
+        return unexpected_refusal(121, "tag mismatch moved custody or lost the discrepancy");
+    }
+    if let Err(error) = book.record_receive_leg(receive(input.tag), &mut sink) {
+        return unexpected_refusal(121, &error.to_string());
+    }
+    let corrected = &book.units[&input.unit];
+    let received_at = corrected.custody_since;
+    if corrected.accountable_holder() != Some(&receiver)
+        || corrected.occupied_location() != Some(to)
+        || received_at != t2
+        || !matches!(book.audit_conservation(from.site, None, &mut sink), Ok(a) if a.active_units == 1 && a.residual == 0)
+    {
+        return unexpected_refusal(121, "corrected receipt does not conserve the original unit");
+    }
+    let held = book.clone();
+    match book.release_unit(
+        input.unit,
+        input.tag,
+        sim_role("crematory_operator"),
+        destination,
         t2,
+        &mut sink,
+    ) {
+        Err(error) if (error.code(), error.exit_code()) == (129, 3) && book == held => {
+            custody_refusal_json(
+                &refusal,
+                &[
+                    (
+                        "receipt_us",
+                        JsonFieldVal::Str(received_at.as_micros().to_string()),
+                    ),
+                    (
+                        "retained_identity_hold",
+                        JsonFieldVal::U64(u64::from(error.code())),
+                    ),
+                ],
+            )
+        }
+        other => unexpected_refusal(
+            121,
+            &format!("expected identity hold after correction, observed {other:?}"),
+        ),
+    }
+}
+
+// Use the actual persisted custody, including its effective intake instant.
+// A later transition is not evidence of the holder or bay at intake.
+fn signed_intake(
+    input: &ProjectedRemainsUnit,
+    sink: &mut VecCustodyTraceSink,
+) -> Result<(BilateralCustodyLedger, RoleId, CustodyLocation), String> {
+    let CustodyState::InCustody {
+        holder, location, ..
+    } = &input.custody
+    else {
+        return Err("missing accountable holder at intake".into());
+    };
+    if input.custody_since != input.origin_at || input.holding_breach.is_some() {
+        return Err("a subsequent custody state cannot stand in for intake".into());
+    }
+    let mut ledger = BilateralCustodyLedger::new();
+    ledger
+        .intake_unit(
+            input.unit,
+            input.decedent,
+            input.provider_case,
+            input.form,
+            input.tag,
+            holder.clone(),
+            *location,
+            input.origin_at,
+            sink,
+        )
+        .map_err(|e| e.to_string())?;
+    Ok((ledger, holder.clone(), *location))
+}
+
+// Compare the projection's move out of the cooler with a signed handoff
+// into the same ambient bay. Both clocks must start at the actual transition.
+fn check_timed_terminal(
+    input: &ProjectedRemainsUnit,
+    ambient: CustodyLocation,
+    start: i64,
+    destination: Digest32,
+) -> Result<DcInstant, String> {
+    let mut sink = VecCustodyTraceSink::new();
+    let (mut ledger, holder, location) = signed_intake(input, &mut sink)?;
+    if !location.refrigerated || ambient.refrigerated {
+        return Err("holding comparison requires a cold-to-ambient transition".into());
+    }
+    let receiver = sim_role("receiving_director");
+    let at = DcInstant::from_micros;
+    let occurrence = OccurrenceId::mint(13_122);
+    let give = GiveLegEvidence::new_signed(
+        input.unit,
+        occurrence,
+        holder.clone(),
+        receiver.clone(),
+        input.tag,
+        location,
+        at(start - 1),
+        at(start),
+    );
+    let receive = ReceiveLegEvidence::new_signed(
+        input.unit,
+        occurrence,
+        holder,
+        receiver,
+        input.tag,
+        ambient,
+        at(start),
         give.leg_digest,
     );
-    match BilateralLegPair::pair(give, bad_recv) {
-        Err(err) if err.code() == 121 => custody_refusal_json(&err, &[]),
-        other => unexpected_refusal(121, &format!("{other:?}")),
+    let pair = BilateralLegPair::pair(give, receive).map_err(|e| e.to_string())?;
+    ledger
+        .apply_two_leg_transfer(pair, &mut sink)
+        .map_err(|e| e.to_string())?;
+    let due = start + 24 * MICROS_PER_HOUR;
+    let baseline = ledger;
+    let close =
+        |book: &mut BilateralCustodyLedger, consume: bool, t, trace: &mut VecCustodyTraceSink| {
+            if consume {
+                book.consume_unit(input.unit, LineageEventId::mint(13_122), at(t), trace)
+            } else {
+                book.release_unit(
+                    input.unit,
+                    input.tag,
+                    sim_role("crematory_operator"),
+                    destination,
+                    at(t),
+                    trace,
+                )
+            }
+        };
+    let exercise = |consume: bool, sink: &mut VecCustodyTraceSink| {
+        let mut trial = baseline.clone();
+        for (t, expected) in [
+            (start - 1, 120),
+            (due + 1, 122),
+            (due + 6 * MICROS_PER_HOUR, 122),
+        ] {
+            match close(&mut trial, consume, t, sink) {
+                Err(e) if (e.code(), e.exit_code()) == (expected, 3) && trial == baseline => {}
+                _ => {
+                    return Err(format!(
+                        "timed terminal action at {t} did not preserve custody on {expected}"
+                    ));
+                }
+            }
+        }
+        close(&mut trial, consume, due, sink).map_err(|e| e.to_string())?;
+        let audit = trial
+            .audit_conservation(ambient.site, None, sink)
+            .map_err(|e| e.to_string())?;
+        let actual = trial.units[&input.unit].custody_since;
+        if audit.residual != 0 || audit.active_units != 0 {
+            return Err("invalid terminal clock or nonzero conservation residual".to_owned());
+        }
+        Ok(actual)
+    };
+    let released = exercise(false, &mut sink)?;
+    let consumed = exercise(true, &mut sink)?;
+    if released != consumed || released != at(due) {
+        return Err("release and lineage must both reach the signed deadline".into());
     }
+    Ok(released)
 }
 
 /// `122 HoldingClockExceeded` (exit 3) measures ambient exposure from the move out
@@ -3823,9 +4316,16 @@ fn step_neg_refusal_122(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         bay: ResourceId::mint(9),
         refrigerated: false,
     };
+    let signed_due = match check_timed_terminal(input, ambient_loc, start, destination_digest) {
+        Ok(at) => at,
+        Err(detail) => return unexpected_refusal(122, &detail),
+    };
+    let CustodyState::InCustody { holder, .. } = &input.custody else {
+        return unexpected_refusal(122, "missing holder for the storage move");
+    };
     let move_ambient = CustodyEvent::MoveStorage {
         unit: u2,
-        holder: sim_role("licensed_director"),
+        holder: holder.clone(),
         tag,
         to_location: ambient_loc,
         holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
@@ -3876,6 +4376,10 @@ fn step_neg_refusal_122(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         &[
             ("over_limit_code", JsonFieldVal::U64(u64::from(over.code()))),
             ("released_at_limit", JsonFieldVal::Bool(released)),
+            (
+                "signed_terminal_due_us",
+                JsonFieldVal::Str(signed_due.as_micros().to_string()),
+            ),
         ],
     )
 }
@@ -4036,31 +4540,17 @@ fn step_neg_refusal_126(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2) else {
-        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    let u2_proj = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake.second,
+        Err(resp) => return resp,
     };
-    let site = SiteId::mint(WP13_SITE_ID);
-    let giver = sim_role("licensed_director");
-    let receiver = sim_role("crematory_operator");
-    let loc2 = CustodyLocation {
-        site,
-        bay: ResourceId::mint(2),
-        refrigerated: true,
-    };
+    let u2 = u2_proj.unit;
     let mut csink = VecCustodyTraceSink::new();
-    let mut bilateral = BilateralCustodyLedger::new();
-    let _ = bilateral.intake_unit(
-        u2_proj.unit,
-        u2_proj.decedent,
-        u2_proj.provider_case,
-        u2_proj.form,
-        u2_proj.tag,
-        giver.clone(),
-        loc2,
-        DcInstant::from_micros(WP13_BASE_MICROS),
-        &mut csink,
-    );
+    let (mut bilateral, giver, loc2) = match signed_intake(u2_proj, &mut csink) {
+        Ok(setup) => setup,
+        Err(detail) => return unexpected_refusal(126, &detail),
+    };
+    let receiver = sim_role("crematory_operator");
     let unilateral_recv = ReceiveLegEvidence::new_signed(
         u2,
         OccurrenceId::mint(13_126),
@@ -4068,7 +4558,7 @@ fn step_neg_refusal_126(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         receiver,
         u2_proj.tag,
         loc2,
-        DcInstant::from_micros(WP13_BASE_MICROS + MICROS_PER_HOUR),
+        DcInstant::from_micros(u2_proj.origin_at.as_micros() + MICROS_PER_HOUR),
         Digest32::blake3(b"missing-give"),
     );
     match bilateral.record_receive_leg(unilateral_recv, &mut csink) {
@@ -4090,36 +4580,22 @@ fn step_neg_refusal_127(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2) else {
-        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    let u2_proj = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake.second,
+        Err(resp) => return resp,
     };
-    let site = SiteId::mint(WP13_SITE_ID);
-    let giver = sim_role("licensed_director");
+    let u2 = u2_proj.unit;
+    let mut csink = VecCustodyTraceSink::new();
+    let (mut bilateral, giver, loc2) = match signed_intake(u2_proj, &mut csink) {
+        Ok(setup) => setup,
+        Err(detail) => return unexpected_refusal(127, &detail),
+    };
     let receiver = sim_role("crematory_operator");
-    let loc2 = CustodyLocation {
-        site,
-        bay: ResourceId::mint(2),
-        refrigerated: true,
-    };
-    let t0 = DcInstant::from_micros(WP13_BASE_MICROS);
+    let t0 = u2_proj.origin_at;
     let t1 = DcInstant::from_micros(t0.as_micros() + MICROS_PER_HOUR);
     let t_win = DcInstant::from_micros(t1.as_micros() + 2 * MICROS_PER_HOUR);
     let t_late = DcInstant::from_micros(t_win.as_micros() + MICROS_PER_HOUR);
-    let mut csink = VecCustodyTraceSink::new();
-    let mut bilateral = BilateralCustodyLedger::new();
-    let _ = bilateral.intake_unit(
-        u2_proj.unit,
-        u2_proj.decedent,
-        u2_proj.provider_case,
-        u2_proj.form,
-        u2_proj.tag,
-        giver.clone(),
-        loc2,
-        t0,
-        &mut csink,
-    );
-    let _ = bilateral.record_give_leg(
+    if let Err(error) = bilateral.record_give_leg(
         GiveLegEvidence::new_signed(
             u2,
             OccurrenceId::mint(13_127),
@@ -4131,13 +4607,24 @@ fn step_neg_refusal_127(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
             t_win,
         ),
         &mut csink,
-    );
-    let escalated = bilateral.sweep_expired_open_legs(t_late, &mut csink);
+    ) {
+        return unexpected_refusal(127, &error.to_string());
+    }
+    let escalated = match bilateral.sweep_expired_open_legs(t_late, &mut csink) {
+        Ok(ids) => ids,
+        Err(error) => return unexpected_refusal(127, &error.to_string()),
+    };
     if escalated != vec![u2] {
         return unexpected_refusal(127, "expected expired open leg to escalate unit2");
     }
-    match bilateral.release_unit(u2, u2_proj.tag, receiver, Digest32::blake3(b"d127"), &mut csink)
-    {
+    match bilateral.release_unit(
+        u2,
+        u2_proj.tag,
+        receiver,
+        Digest32::blake3(b"d127"),
+        t_late,
+        &mut csink,
+    ) {
         Err(err) if err.code() == 127 => custody_refusal_json(&err, &[]),
         other => unexpected_refusal(127, &format!("{other:?}")),
     }
@@ -4703,33 +5190,26 @@ fn step_neg_refusal_750(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let u2 = RemainsUnitId::mint(json_u64(&reg_doc, "unit2_id").unwrap_or(13_002));
-    let Some(u2_proj) = proj.units.get(&u2) else {
-        return catalog_refusal_json(248, "persisted unit2 missing", &[]);
+    let u2_proj = match verified_intake(&reg_doc, &proj) {
+        Ok(intake) => intake.second,
+        Err(resp) => return resp,
     };
+    let u2 = u2_proj.unit;
     let mut csink = VecCustodyTraceSink::new();
-    let mut bilateral = BilateralCustodyLedger::new();
-    let _ = bilateral.intake_unit(
-        u2_proj.unit,
-        u2_proj.decedent,
-        u2_proj.provider_case,
-        u2_proj.form,
-        u2_proj.tag,
-        sim_role("licensed_director"),
-        CustodyLocation {
-            site: SiteId::mint(WP13_SITE_ID),
-            bay: ResourceId::mint(2),
-            refrigerated: true,
-        },
-        DcInstant::from_micros(WP13_BASE_MICROS),
-        &mut csink,
-    );
-    let _ = bilateral.consume_unit(u2, LineageEventId::mint(13_750), &mut csink);
+    let (mut bilateral, _, _) = match signed_intake(u2_proj, &mut csink) {
+        Ok(setup) => setup,
+        Err(detail) => return unexpected_refusal(750, &detail),
+    };
+    let at = DcInstant::from_micros(u2_proj.origin_at.as_micros() + MICROS_PER_HOUR);
+    if let Err(error) = bilateral.consume_unit(u2, LineageEventId::mint(13_750), at, &mut csink) {
+        return unexpected_refusal(750, &error.to_string());
+    }
     match bilateral.release_unit(
         u2,
         u2_proj.tag,
         sim_role("crematory_operator"),
         Digest32::blake3(b"d750"),
+        at,
         &mut csink,
     ) {
         Err(err) if err.code() == 750 => custody_refusal_json(&err, &[]),
@@ -5997,6 +6477,29 @@ mod tests {
             assert_eq!(code, exit, "{name}: {out} {err}");
             let refused = parse_json(out.trim()).expect("handoff refusal");
             assert_eq!(json_str(&refused, "refusal_code"), Some(refusal));
+            if key == "unit1_id" || (key == "intake_micros" && kind == "changed") {
+                for trial in [120, 121, 122, 126, 127, 750] {
+                    let (observed, out, err) = execute_wp13_subcommand_in_sandbox(
+                        &[
+                            format!("neg-refusal-{trial}"),
+                            "--registers".to_owned(),
+                            name.clone(),
+                        ],
+                        &repo_root,
+                        &tmp,
+                        WP13_DEFAULT_WORLD_ID,
+                        WP13_DEFAULT_SEED,
+                        None,
+                    );
+                    assert_eq!(observed, exit, "{name} trial {trial}: {out} {err}");
+                    let rejected = parse_json(out.trim()).expect("invalid trial input");
+                    assert_eq!(
+                        json_str(&rejected, "refusal_code"),
+                        Some(refusal),
+                        "{name} trial {trial}"
+                    );
+                }
+            }
             assert!(!tmp.join("wp13/give-leg-signed.json").exists());
             assert!(!tmp.join("wp13/bd050-custody.json").exists());
         }
@@ -6078,6 +6581,10 @@ mod tests {
         assert_eq!(json_str(&clock, "refusal_code"), Some("FDCARE-REF-122"));
         assert_eq!(json_u64(&clock, "over_limit_code"), Some(122));
         assert_eq!(json_bool(&clock, "released_at_limit"), Some(true));
+        assert_eq!(
+            json_str(&clock, "signed_terminal_due_us"),
+            Some((at + 25 * MICROS_PER_HOUR).to_string().as_str())
+        );
 
         let (c124, out124, err124) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-124".to_owned()],

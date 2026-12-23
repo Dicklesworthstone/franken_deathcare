@@ -9,7 +9,10 @@
 
 use std::path::PathBuf;
 
-use xtask::e2e::{RunOptions, find_script, registered_script_names, replay_named, run_named};
+use xtask::e2e::{
+    RunOptions, find_script, parse_test_log, registered_script_names, replay_named, run_named,
+    zero_timing_fields,
+};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -50,6 +53,39 @@ fn e2e_m0_reads_core_runs_through_shared_harness_and_replays_byte_identically() 
         "expected JSONL log at {log_path}"
     );
 
+    let original = std::fs::read_to_string(&first.full_log_path).unwrap();
+    let (records, summary) = parse_test_log(&original).unwrap();
+    assert_eq!(summary.world_id, "sim-m0-reads-core-001");
+    assert_eq!(summary.seed, 58);
+    let i = records
+        .iter()
+        .position(|r| r.step == "refclass-list")
+        .unwrap();
+    for (row, phase) in [
+        (&records[i], "refclass-list"),
+        (&records[i + 1], "refclass-inputs"),
+    ] {
+        assert_eq!(row.schema_version, 1);
+        assert_eq!(row.command, ["xtask", "m0-reads-fixture", phase]);
+        assert_eq!(row.world_id, summary.world_id);
+        assert_eq!(row.seed, summary.seed);
+        assert_eq!(row.exit_code, 0);
+        assert!(row.refusal_code.is_none() && row.refusal_fix.is_none());
+        assert!(row.assertions.iter().all(|a| a.ok));
+    }
+    for path in [
+        "m0-reads/refclass-list.json",
+        "registries/verbs.toml",
+        "registries/lifts.toml",
+        "crates/fdcare-cli/tests/goldens/envelopes/refclass_list.golden.json",
+        "crates/fdcare-claim/src/lift/refclass.rs",
+    ] {
+        assert!(
+            records[i + 1].evidence_paths.iter().any(|p| p == path),
+            "{path}"
+        );
+    }
+
     let replay = replay_named(&root, "m0-reads-core", &opts)
         .unwrap_or_else(|e| panic!("e2e:m0-reads-core replay failed (log: {log_path}): {e}"));
     assert!(
@@ -59,5 +95,10 @@ fn e2e_m0_reads_core_runs_through_shared_harness_and_replays_byte_identically() 
     assert_eq!(
         first.summary.log_digest, replay.replayed_digest,
         "e2e:m0-reads-core log digest drifted across replay (log: {log_path})"
+    );
+    let repeated = std::fs::read_to_string(&replay.outcome.full_log_path).unwrap();
+    assert_eq!(
+        zero_timing_fields(&original).unwrap(),
+        zero_timing_fields(&repeated).unwrap()
     );
 }

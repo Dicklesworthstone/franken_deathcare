@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::process::Command;
-use xtask::e2e::{StepResult, parse_test_log, zero_timing_fields};
+use xtask::e2e::{JsonValue, StepResult, parse_test_log, zero_timing_fields};
 
 #[test]
 fn owner_build_and_blocked_release_replay_identically() {
@@ -47,6 +47,25 @@ fn owner_build_and_blocked_release_replay_identically() {
         );
         assert_eq!(package.exit_code, 0);
         assert_eq!(package.refusal_code, None);
+        for (path, expected) in [
+            ("/downloads_checked", JsonValue::Int(6)),
+            ("/changed_json_rejected", JsonValue::Int(5)),
+            (
+                "/downloads/twin.bin",
+                JsonValue::str("8c6ac5d5ef7f8bc9b475237b82e127be3238cd4bdbe966b5a7ff3b81327184c3"),
+            ),
+        ] {
+            assert!(
+                package.assertions.iter().any(|a| {
+                    a.expect == a.observed
+                        && a.observed.as_object().is_some_and(|o| {
+                            o.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                                && o.get("value") == Some(&expected)
+                        })
+                }),
+                "missing owner check for {path}"
+            );
+        }
         for (step, flag) in [(release, "--refusal"), (package, "--package")] {
             assert_eq!(step.command, ["xtask", "owner-distribution", flag]);
             assert_eq!(step.world_id, "sim-owner-distribution-001");

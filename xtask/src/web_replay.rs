@@ -11,6 +11,12 @@ use fdcare_core::ids::Digest32;
 use crate::e2e::{Expect, JsonValue, PathPat, format_json, parse_json};
 use crate::workspace::sha256_hex;
 
+pub(crate) const ENGINE: (&str, &str, Option<&str>) = (
+    "engine_sha256",
+    "web/wasm/pkg/engine.wasm",
+    Some("b00d0b2b52898a44c4739f3c398f15abac135c0e5e14d965cca1c96a89f3f00a"),
+);
+
 pub(crate) struct Replay {
     pub probe: &'static str,
     pub result: &'static str,

@@ -4,10 +4,10 @@
 //! Covers every acceptance criterion of `fdc-program-upi.1.84`:
 //! 1. `e2e:wp-06-m0` runs through the compiled `xtask` + `fdcare` binaries against the pinned Sim
 //!    world (`sim-wp06-m0-001`, seed `6`), writes a schema-valid v1 JSONL log to
-//!    `target/test-logs/wp-06-m0.jsonl`, and verifies all 45 steps pass (BD-305 -> BD-025 ->
+//!    `target/test-logs/wp-06-m0.jsonl`, and verifies all 46 steps pass (BD-305 -> BD-025 ->
 //!    BD-030 -> BD-026 -> BD-027 composed handoffs, live `fdcare why 101/498`, all 36 refusal codes
 //!    `100..=109`, `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`, `257`, `490`,
-//!    `491`, `493..=498`, unwired M0 `refclass show` -> `524`, reserved act -> `524`, Real -> `325`).
+//!    `491`, `493..=498`, above-milestone `gym status` -> `524`, reserved act -> `524`, Real -> `325`).
 //! 2. Running twice produces byte-identical JSONL logs after `zero_timing_fields`, and
 //!    `xtask e2e --replay wp-06-m0` matches `summary.log_digest` bit-for-bit.
 //! 3. Missing-output self-test:
@@ -192,6 +192,8 @@ fn cli_e2e_wp06_m0_passes_and_writes_complete_jsonl_log() {
         assert_eq!(rec.seed, 6);
         assert_eq!(rec.envelope_digest.len(), 64);
     }
+
+    assert_eq!(steps[43].command, ["fdcare", "gym", "status", "--json"]);
 
     // Verify all 5 covered beads produced their real on-disk handoff evidence paths.
     assert!(steps[0].evidence_paths.iter().any(|p| p == "wp06/bd305-ids-count.json"));
