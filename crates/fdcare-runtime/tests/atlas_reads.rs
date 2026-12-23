@@ -677,8 +677,9 @@ fn both_layers_and_their_lineage_nodes_open_by_their_pins() {
     let mut source = fixture.source.clone();
     source.source = SourceId::mint("synthetic-geometry").unwrap();
     source.lineage.odbl = OdblClass::DerivativeDatabase;
+    // A source's rights name the root of its own lineage (235 otherwise).
     source.rights = SourceRights::odbl_t1_sa(
-        Digest32::blake3(b"geometry"),
+        source.lineage.digest(),
         Digest32::blake3(b"terms"),
         Digest32::blake3(b"attribution"),
     );
