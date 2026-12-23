@@ -2,7 +2,7 @@
 [Open and verify](#open-the-current-edition) · [Sites](#ways-to-investigate) · [Counties](#reading-the-county-histories) · [Listings](#compare-named-services) · [Winter](#winter-lab) · [Workforce](#workforce-and-payroll) · [Straight-line paths](#service-paths) · [Road access](#road-access) · [Service journeys](#service-journeys) · [Dates](#how-do-the-service-dates-change-access) · [Daily slots](#who-can-fit-into-the-same-dates) · [Two services](#how-many-appointments-can-both-services-share) · [Evidence](#evidence-and-rebuild)
 ## Open the current edition
 
-With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · 3eb63dc3b1b7afbcb805** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 18 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
+With the research drive mounted, open `/Volumes/USBNVME16TB/franken_deathcare/L-ODBL/CURRENT/index.html` in a current desktop browser. Look for **CURRENT · 4e039ce52a6763167629** and open [**Service journeys**](#service-journeys) for two-leg road trips and disruption tests. Select **Field guide** from either page for a searchable copy of this document with 18 worked examples. You can also open `guide.html` beside `index.html`. After an update open a fresh tab from `CURRENT`. Only this folder selects the national atlas. All three pages work offline without a server, account or installation. For an inspection or a population road test, choose `roads.fdc` from this same folder.
 
 The atlas represents observations across 50 states and DC. A record can describe a feature, credential, organization or regulatory lead. Several can describe one property. An apparently empty area can have missing evidence. The strongest uses are locating records to investigate, comparing inventories and testing the sensitivity of geographic assumptions.
 
@@ -15,7 +15,7 @@ Run from the repository root. This index identifies the Service journeys edition
 ```sh
 base=/Volumes/USBNVME16TB/franken_deathcare
 current="$base/L-ODBL/CURRENT"
-index=9efb0ab0dc0fde18af592c6bb267d24dd4bc8257d6589fc362f9001553cd8782
+index=6b156ae95dafaa86ba609a850bfb2c9be6743b5a713d7a93bc56eb5aa56aa2d8
 printf '%s  %s\n' "$index" "$current/index.json" | shasum -a 256 -c - &&
   (cd "$current" && jq -er '.provenance.journeys as $j | "\(.html_sha256)  index.html", "\($j.html_sha256)  journeys.html", "\($j.road_file_sha256)  roads.fdc"' index.json | shasum -a 256 -c -)
 ```
@@ -1238,7 +1238,7 @@ Use `--end cemetery --other-end ov_explicit` for the OSM comparison. The invento
 
 For a saved road test, reselect `roads.fdc` and press **Test roads**. A study that uses the exclusions for recovery will wait for this check. Click **Test recovery** to compute a new allocation with the restored settings. The link omits file access, results, untested edits inside the road inspector, open dialogs, scroll and zoom positions and annual charts. The reader rejects an incompatible edition, unknown fields, invalid removals and centers outside the requested scope. If a saved view fails, open the verified `CURRENT/index.html` and re-evaluate the assumptions against the current evidence. Never strip the edition check from a link.
 
-The date, slot and two-service panels have their own **Save view** controls. Editing or running the dated experiment also includes its settings in the main save action. Use **Reset dates & slots** to remove them from the next link. To reproduce a saved result choose **Replay the calendar**, **Test daily slots** or **Test both services**. Reattach any local allocation file for the two-service trial. If the saved inputs specify a road test, reconnect the file and rerun the road test first. The reader refuses to substitute original roads for an unverified exclusion.
+The date, slot and two-service panels each have a **Save view** button. The calendar and daily slot links omit the service mix. The two-service link keeps both inventories and the shares you chose. **Save this trial** always uses the settings for the result on screen, even if you save a different panel first. Saving a link leaves a running calculation alone. The main **Save view** includes the dated settings you edit, restore or run. Use **Reset dates & slots** to leave them out. Reopen the link and choose **Replay the calendar**, **Test daily slots** or **Test both services** to calculate results. Reattach any local allocation file for the two-service trial. If the link specifies road exclusions, reconnect the file and rerun the road test first. The reader refuses to substitute original roads for an unverified exclusion.
 
 ### Reproduce a service journey
 
@@ -1407,18 +1407,18 @@ The distance engine needs only the base layers of its atlas input. For a reconst
 
 ### Verify the journey evidence
 
-The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `3eb63dc3b1b7afbcb805`.
+The [opening check](#verify-before-using) verifies the index first, then reads the three file digests from that verified index. Look for four successful checks. These four files contain the data and both research chapters for edition `4e039ce52a6763167629`.
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
-| `index.json` | 48,349 | `9efb0ab0dc0fde18af592c6bb267d24dd4bc8257d6589fc362f9001553cd8782` |
-| `index.html` | 245,411,425 | `89b9ec025a53c7edf9fd743b25ae16ae22d5c21f0fc151978fa4709d79273968` |
-| `journeys.html` | 217,559,002 | `901e15f3d1a8e5506b09da6390b1f4a3a03bf6878bdcc2520f2ed670b9591dcf` |
+| `index.json` | 48,349 | `6b156ae95dafaa86ba609a850bfb2c9be6743b5a713d7a93bc56eb5aa56aa2d8` |
+| `index.html` | 245,411,425 | `389b1daddf035ae6daba013b2eb766e372ac50fa34ab9beca486fbe46c6679db` |
+| `journeys.html` | 217,559,243 | `504834ea2ec6772f86fbd3bee066c34f56591256cbd67d521ae112503ac84417` |
 | `roads.fdc` | 2,789,154,611 | `e6f1ac6d80d2dce3679e9f491ce340f3cdc31b3ea1fc9ac6caeaf5db33e99821` |
 
 To reproduce the previous calendar studies in their original edition, use `run-20261220082150/Archive/L-ODBL/installed-958329b86e9e6a7ba690-before-354846a1b124fc73dbda/`. Verify its own `index.json` against `3645926a04acfdb0df72957caee1bb1f16f055f4f2fc4253cb76d11f3074e83b` and follow the checks in that folder’s guide. Each edition has its own study links.
 
-For a saved two-service link from `354846a1b124fc73dbda`, use `run-20261220082150/Archive/L-ODBL/installed-354846a1b124fc73dbda-before-3eb63dc3b1b7afbcb805/`. Check its `index.json` against `d0adbb987addd97bc36299e702c2223cf39c5261da22ce39d1cae393d4d0354b`. Replace only the directory before `journeys.html` in the link. Keep the part starting with `#` intact. On narrow screens, open the archived `guide.html` directly.
+For a saved two-service link from `354846a1b124fc73dbda`, use `run-20261220082150/Archive/L-ODBL/installed-354846a1b124fc73dbda-before-4e039ce52a6763167629/`. Check its `index.json` against `d0adbb987addd97bc36299e702c2223cf39c5261da22ce39d1cae393d4d0354b`. Replace only the directory before `journeys.html` in the link. Keep the part starting with `#` intact. On narrow screens, open the archived `guide.html` directly.
 
 Start with the four verified files under `CURRENT` and the variables in [Verify the road evidence](#verify-the-road-evidence). The journey tables, street graph and example geometry are reproducible inputs to the same two-page edition. The map, layer order, eligibility masks, dimensions and checksums are part of its identity. Treat every join by observation ID as specific to this capture.
 

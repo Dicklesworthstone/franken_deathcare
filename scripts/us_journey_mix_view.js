@@ -123,7 +123,7 @@ const mixView=(()=>{
     title.append(one("div",pool+" intake · "+shortDate(d.days[0].day)+" – "+shortDate(d.days.at(-1).day)+
       " · seed "+input.intake.seed,"kicker"),
       one("h2",displaced?fmt(v.recovered)+" of "+fmt(displaced)+" displaced arrivals fit this schedule":"No intact bookings disrupted"));
-    head.append(title,action("Save this trial",savedView.present));
+    head.append(title,action("Save this trial",()=>savedView.presentTiming("mix")));
     const cards=one("div",null,"card metrics");
     cards.id="mixCards";
     cards.append(statistic("Recovered together",maximum(v),v.gap?"A feasible count and an upper bound":"Verified maximum"),

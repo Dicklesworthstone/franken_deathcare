@@ -1,8 +1,8 @@
 // Local arrival-calendar controls. A saved view carries only the rules, never computed
 // availability, a graph handle or a claim that real services were offered.
 const timingView=(()=>{
-  let token=0,active=false,calendar=null,allocation=null,inspect=null,running="",position;
-  let mixed=false,trial=null;
+  let token=0,calendar=null,allocation=null,inspect=null,running="",position;
+  let activePart=null,trial=null;
   const names={first_only:"First wait alone",second_only:"Second wait alone",either_alone:"Either wait suffices",
     both_required:"Both waits required",lost:"Still out of reach",scheduled_lost:"Scheduled loss",
     lost_open:"Keep unknowns",lost_known:"Withhold unknowns",unknown_sensitive:"Missing data matter",
@@ -44,7 +44,7 @@ const timingView=(()=>{
     for(const id of ["timeCenter","timeCounties","timeCards","timeDelays","waitReasons","annualDetails"])$(id).replaceChildren();
   }
   function reset(){
-    clear();active=mixed=false;mixView.reset();
+    clear();activePart=null;mixView.reset();
     $("timingForm").reset();$("intakeForm").reset();
     $("timingPanel").open=false;$("timeMore").open=false;$("timeSearch").value="";
     if(world)describe();
@@ -70,25 +70,26 @@ const timingView=(()=>{
     if($(key+"Dates").hidden||$(key+"Span").value==="all")return null;
     return [$(key+"Start").value,$(key+"Stop").value];
   }
-  function read(){
+  function read(part){
     const input={arrival:$("arrival").value,lag:+$("lag").value,first_wait:+$("firstWait").value,
       second_wait:+$("secondWait").value,weekdays_only:$("weekdays").value||null,site_window:span("site"),
       road_window:span("road"),roads:$("timingRoads").value==="closed",
       intake:{days:+$("intakeDays").value,seed:+$("slotSeed").value,growth:+$("slotGrowth").value,
         reserve:+$("slotReserve").value,national:$("slotPool").value==="national",replays:+$("slotRuns").value}};
-    if(mixed)input.mix=mixView.read(world.r);
+    if(part==="mix")input.mix=mixView.read(world.r);
     return canonical(input,world.r,roadTest.snapshot());
   }
-  function snapshot(){
-    if(!active)return null;
+  // A panel can save its own inputs without changing the main view or a running trial.
+  function snapshot(part=activePart){
+    if(part===null)return null;
     try{
       if(!$("timingForm").checkValidity()||!$("intakeForm").checkValidity()){
         $("timingPanel").open=true;
         if($("timingForm").reportValidity())$("intakeForm").reportValidity();
         return undefined;
       }
-      if(mixed&&!$("mixForm").reportValidity())return undefined;
-      return read();
+      if(part==="mix"&&!$("mixForm").reportValidity())return undefined;
+      return read(part);
     }catch(e){
       $("timingPanel").open=true;
       message("time",e.message,true);$("timeStatus").scrollIntoView({block:"center"});
@@ -97,7 +98,7 @@ const timingView=(()=>{
   }
   function restore(x){
     const z=x.intake;
-    active=true;
+    activePart=x.mix?"mix":"time";
     for(const [key,value] of Object.entries({arrival:x.arrival,lag:x.lag,firstWait:x.first_wait,secondWait:x.second_wait,
       weekdays:x.weekdays_only??"",timingRoads:x.roads?"closed":"open",intakeDays:z.days,slotSeed:z.seed,
       slotGrowth:z.growth,slotReserve:z.reserve,slotPool:z.national?"national":"area",slotRuns:z.replays}))$(key).value=value;
@@ -105,12 +106,11 @@ const timingView=(()=>{
       $(key+"Span").value=pair?"some":"all";
       if(pair){$(key+"Start").value=pair[0];$(key+"Stop").value=pair[1]}
     }
-    mixed=!!x.mix;
-    if(mixed)mixView.describe(world.r,x.mix);
+    if(x.mix)mixView.describe(world.r,x.mix);
     $("timingPanel").open=true;describe();
-    check(JSON.stringify(read())===JSON.stringify(x),"Invalid saved calendar settings.");
+    check(JSON.stringify(read(activePart))===JSON.stringify(x),"Invalid saved calendar settings.");
     message("time",x.roads?"Reconnect roads.fdc and test the saved ways before replaying.":"Saved dates restored. Replay to calculate results.");
-    if(mixed)message("mix","Saved service assumptions restored. Rerun both services to calculate recovery.");
+    if(x.mix)message("mix","Saved service assumptions restored. Rerun both services to calculate recovery.");
   }
   function describe(){
     if(!world)return;
@@ -366,7 +366,7 @@ const timingView=(()=>{
     const title=one("div",null,"fill");
     title.append(one("div",scope+" intake · "+shortDate(days[0].day)+" – "+shortDate(days.at(-1).day)+
       " · seed "+input.intake.seed,"kicker"),one("h2",fmt(v.recovered)+" of "+fmt(p.displaced)+" displaced arrivals fit"));
-    head.append(title,action("Save this trial",savedView.present));
+    head.append(title,action("Save this trial",()=>savedView.presentTiming("slot")));
     const cards=one("div",null,"card metrics");
     cards.id="slotCards";
     cards.append(statistic("Synthetic arrivals",p.arrivals,fmt(p.covered)+" had an intact booking"),
@@ -429,19 +429,18 @@ const timingView=(()=>{
     if(!$("timingForm").reportValidity()||part!=="time"&&!$("intakeForm").reportValidity()||
         part==="mix"&&!$("mixForm").reportValidity())return;
     const slots=part!=="time",w=world;
-    mixed=part==="mix";
-    active=true;
+    activePart=part;
     clear(slots);
     const attempt=token;
     lock(part);
     const valid=()=>check(token===attempt&&world===w&&!pending,"The experiment changed.");
     const tick=async text=>{valid();message(part,text);await pause();valid()};
     try{
-      const input=read(),patch=input.roads?roadTest.report()?.patch:null;
+      const input=read(part),patch=input.roads?roadTest.report()?.patch:null;
       check(!input.roads||patch,"Reconnect roads.fdc and run Test roads for these exclusions first.");
       await tick("Checking service dates…");
       const c=appointments.prepare(w,input,patch);
-      if(mixed){
+      if(part==="mix"){
         const output=await serviceMix.analyze(c,patch,$("mixFile").files[0],tick,valid);
         valid();mixView.summary(output,input,grid);trial=output;
       }else if(slots){
@@ -483,9 +482,12 @@ const timingView=(()=>{
     for(const [id,key] of [["timingForm","time"],["intakeForm","slot"],["mixForm","mix"]]){
       const form=$(id);
       form.onsubmit=e=>{e.preventDefault();test(key)};
-      form.oninput=()=>{active=true;if(key==="mix")mixed=true;savedView.clear();clear(key!=="time");describe()};
+      form.oninput=()=>{
+        if(activePart===null||key==="mix")activePart=key;
+        savedView.clear();clear(key!=="time");describe();
+      };
       $(key+"Cancel").onclick=()=>{clear(key!=="time");message(key,"Canceled. No result was retained for this run.")};
-      $(key+"Save").onclick=()=>{active=true;mixed=key==="mix";savedView.present()};
+      $(key+"Save").onclick=()=>savedView.presentTiming(key);
     }
     $("timeRange").oninput=e=>select(+e.target.value);
     $("timeChart").onclick=e=>{

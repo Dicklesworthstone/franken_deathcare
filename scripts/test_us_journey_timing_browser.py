@@ -11,6 +11,11 @@ def digest(value):
     return site.digest(site.encoded(value))
 
 
+def saved_view(url):
+    view, = parse_qs(urlsplit(url).fragment, strict_parsing=True)["view"]
+    return site.decode(view)
+
+
 def compare_calendar(p, expected):
     actual = p.evaluate("timingView.report()")
     yield "input area", p.evaluate("world.r.area"), expected["settings"]["area"]
@@ -218,6 +223,12 @@ def _exercise(p, folder, cases):
     p.click("#slotProof details>summary")
     yield "narrow service ledger", width(), True
     link = save("slotSave")
+    separate = saved_view(save("mixSave"))
+    yield "two-service save includes both inventories", separate["timing"]["mix"], dict(
+        cremation="ov_explicit", cemetery="ov_cemetery", shift=0, remainder=1000)
+    yield "two-service save preserves main slot link", digest(save("saveView")), digest(link)
+    trial = save('slotResult button:has-text("Save this trial")')
+    yield "two-service save preserves visible slot trial", digest(trial), digest(link)
     open_page(link)
     yield "slot settings restored", p.evaluate("timingView.snapshot().intake"), dict(
         days=7, seed=1, growth=25, reserve=0, national=True, replays=1)

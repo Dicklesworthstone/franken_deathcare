@@ -8,13 +8,16 @@ const savedView=(()=>{
       reach:circleRisk.metric(measure)?circleRisk.radius():null,rule:current.recipe,reference,...(timing?{timing}:{})};
   }
   function present(){
+    presentTiming();
+  }
+  function presentTiming(part){
     if(!ready())return;
     if(!$("growth").checkValidity()||!$("reserve").checkValidity()){
       $("capacity").open=true;
       if($("growth").reportValidity())$("reserve").reportValidity();
       return;
     }
-    const timing=timingView.snapshot();
+    const timing=timingView.snapshot(part);
     if(timing===undefined)return;
     const current=comparison.capture(),obj=snapshot(focus.p[0],$("measure").value,current,comparison.reference(),
       roadTest.snapshot(),recovery.snapshot(),timing);
@@ -122,5 +125,5 @@ const savedView=(()=>{
       $("savedStatus").hidden=false;
     }
   }
-  return {init,mark,clear,present};
+  return {init,mark,clear,present,presentTiming};
 })();

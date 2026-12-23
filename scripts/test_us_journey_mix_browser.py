@@ -4,11 +4,11 @@ import json
 import os
 from pathlib import Path
 import unittest
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 import uuid
 
 import us_sites as site
-from test_us_journey_timing_browser import digest
+from test_us_journey_timing_browser import digest, saved_view
 
 
 def replay(folder, cases):
@@ -95,8 +95,8 @@ def _exercise(p, folder, cases):
         for name, actual, expected in _compare(result, cases[label]):
             yield label+" "+name, actual, expected
 
-    def save():
-        p.click("#mixSave")
+    def save(button="#mixSave"):
+        p.click(button)
         url = p.input_value("#savedUrl")
         p.click("#savedClose")
         return url
@@ -119,6 +119,10 @@ def _exercise(p, folder, cases):
 
     open_page(chapter)
     panel()
+    first = saved_view(save())
+    main = saved_view(save("#saveView"))
+    yield "explicit save leaves untouched main view alone", [
+        first["timing"]["mix"], "timing" in main], [cases["winter"]["mix"], False]
     yield from run("winter", "winter", "#mixExample")
     yield "historical source", "29-2" in p.text_content("#mixSource"), True
     yield "joint and solo counts", all(k in p.inner_text("#mixCards") for k in ("2,794", "3,488", "694")), True
@@ -152,9 +156,16 @@ def _exercise(p, folder, cases):
         }""")
         yield name+" last cell reachable", accessible, True
     saved = save()
-    obj = json.loads(parse_qs(urlsplit(saved).fragment)["view"][0])
+    obj = saved_view(saved)
     yield "only rules travel", obj["timing"]["mix"], cases["winter"]["mix"]
     yield "no results in link", set(obj["timing"]).isdisjoint({"proof", "file", "counts", "paths", "prices"}), True
+    for button in ("timeSave", "slotSave"):
+        other = saved_view(save("#"+button))
+        yield button+" keeps only the single-service settings", other["timing"], {
+            k: v for k, v in obj["timing"].items() if k != "mix"}
+        yield button+" preserves the main two-service link", digest(save("#saveView")), digest(saved)
+        trial = save('#mixResult button:has-text("Save this trial")')
+        yield button+" preserves the visible trial link", digest(trial), digest(saved)
     p.locator("#mixShared a").first.click()
     p.locator("#record h2").first.wait_for()
     yield "shared date opens its source", p.evaluate("()=>catalog[focus][0]"), (
@@ -166,6 +177,21 @@ def _exercise(p, folder, cases):
         p.input_value("#mixOther"), p.input_value("#mixFile")], [False, "2025-01-21", "ov_cemetery", ""]
     yield "canonical saved link", digest(save()), digest(saved)
     yield from run("winter", "winter")
+    # Dispatch both clicks before the next animation frame resumes the experiment.
+    busy, opened, url = p.evaluate("""()=>{
+        $("mixRun").click();
+        $("timeSave").click();
+        const state=[$("timingPanel").getAttribute("aria-busy"),$("savePanel").open,$("savedUrl").value];
+        $("savedClose").click();
+        return state;
+    }""")
+    yield "save calendar while computing both services", [
+        busy, opened, "mix" in saved_view(url)["timing"]], ["true", True, False]
+    p.locator('#timingPanel[aria-busy=false]').wait_for()
+    yield "save leaves the running calculation unchanged", p.evaluate("""()=>[
+        !$("mixResult").hidden, $("slotResult").hidden, $("mixStatus").textContent,
+        timingView.trial()?.both.recovered, timingView.allocation()===null
+    ]"""), [True, True, "", cases["winter"]["both"]["recovered"], True]
     # The same valid journeys can come with a weaker certificate. Charging
     # every group covers all paths but does not prove the reported maximum.
     loose = deepcopy(cases["winter"])
@@ -208,6 +234,7 @@ def _exercise(p, folder, cases):
     yield from run("partial")
     yield "unassigned visible", "4,011 unassigned" in p.inner_text("#mixBreakdown"), True
     original = cases["partial"]
+    custom = save()
     upload(cases["winter"])
     yield "foreign settings", refused("different edition or experiment"), True
     altered = deepcopy(original)
@@ -216,6 +243,10 @@ def _exercise(p, folder, cases):
     upload(altered)
     yield from run("partial", "file")
     yield "link omits selected file", "trial.json" not in save(), True
+    save("#timeSave")
+    trial = save('#mixResult button:has-text("Save this trial")')
+    yield "trial retains custom shares", saved_view(trial)["timing"]["mix"], original["mix"]
+    yield "local report leaves trial link unchanged", digest(trial), digest(custom)
     p.set_viewport_size({"width": 1460, "height": 1150})
     for label, fragment in (("changed quantity", "available room"), ("wrong endpoint", "group or service"),
                             ("incomplete upper bound", "missing from the upper bound")):
