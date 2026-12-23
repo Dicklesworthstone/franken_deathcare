@@ -138,20 +138,25 @@ export default async function mount(root: HTMLElement) {
   const paint = () => {
     queued ||= requestAnimationFrame((now) => {
       queued = 0;
+      // Until the first answer is in there are no lights to draw: the canvas stays clear over the picture the page
+      // arrived with, which shows that answer.
+      if (!outcome) return;
       nation.paint(canvas, now);
       if (nation.moving) paint();
     });
   };
   // The first map is made a step a frame: on a phone slowed four times it held one frame for 260 to 320 ms, and now
   // its longest is 110 to 140. The canvas, sized but not drawn on, lets the picture the page arrived with show through
-  // meanwhile. Every size after that is drawn at once: sizing a canvas clears it, and the picture under it has faded.
+  // meanwhile, and until the first answer is drawn: a map drawn before it, without its lights, covered that picture
+  // for a tenth of a second. Every size after that answer is drawn at once: sizing a canvas clears it, and the picture
+  // under it has faded.
   let size: [w: number, h: number, ratio: number] | undefined;
   let built = false;
   fit(canvas, (w, h, ratio) => {
     size = [w, h, ratio];
     if (!built) return;
     nation.resize(w, h, ratio, w < 600 ? 4 : 14);
-    nation.paint(canvas);
+    if (outcome) nation.paint(canvas);
   });
   for (let made: typeof size; size && made !== size; ) {
     made = size;
@@ -162,7 +167,6 @@ export default async function mount(root: HTMLElement) {
     // The stations nearest each point of the weather, which the first answer's paint would find in its own frame.
     await afterFrame();
     nation.prepare(kind);
-    nation.paint(canvas);
   }
 
   /* ---------- Asking ---------- */
