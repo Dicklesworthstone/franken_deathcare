@@ -1,0 +1,3 @@
+# Bun jobs start in web/, so mirror the two generated directories in ../.rchignore.
+/.preview/
+/out/
