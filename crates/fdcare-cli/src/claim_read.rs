@@ -17,11 +17,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use fdcare_claim::guards::guard_uu;
 use fdcare_claim::{
     AbsenceClass, Additivity, AoaStatus, AssertionSource, Bound, Claim, ClaimDecodeError, Color,
     EpistemicStatus, EvidenceClass, ExtBy, ForecastLedger, IntervalKind, KnowledgeState, Producer,
-    Representation,
-    SensitivityTier, SupportUnit, TemporalSupport, UuTerm, WeightKind,
+    Representation, SensitivityTier, SupportUnit, TemporalSupport, UuTerm, WeightKind,
 };
 use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
 use fdcare_core::ids::{ClaimId, SubjectId, WorldRef};
@@ -572,6 +572,42 @@ fn uu_json(uu: Option<&UuTerm>) -> (JsonValue, Option<String>) {
     }
 }
 
+/// This assesses only G-UU. Inspecting a committed claim neither selects
+/// a decision registry nor turns the read verb into a decision boundary.
+fn uu_assessment(c: &Claim, term: &JsonValue, detail: Option<&str>) -> (bool, JsonValue, String) {
+    const POLICY: &str = "OPEN-CLAIM-2 (FlipMargin only)";
+    let kind = term.as_str().unwrap_or("no term");
+    let result = guard_uu(c, None);
+    let mut fields = vec![
+        ("policy", s(POLICY)),
+        ("term", s(kind)),
+        ("decision_registry", JsonValue::Null),
+    ];
+    let mut line = format!("G-UU · {POLICY} · {kind}");
+    if let Err(e) = &result {
+        fields.extend([
+            ("code", s(format!("FDCARE-REF-{}", e.code()))),
+            ("exit", int(u64::from(e.exit_code()))),
+            ("reason", s(e.detail())),
+            ("fix", s(e.fix())),
+        ]);
+        let _ = write!(
+            line,
+            " · not decision-facing (FDCARE-REF-{}, exit {}) · {} · {}",
+            e.code(),
+            e.exit_code(),
+            e.detail(),
+            e.fix()
+        );
+    } else {
+        line.push_str(" · decision-facing under G-UU");
+    }
+    if let Some(value) = detail {
+        let _ = write!(line, "\nuu evidence {value:?}");
+    }
+    (result.is_ok(), object(fields), line)
+}
+
 fn validity_json(c: &Claim) -> JsonValue {
     let v = c.validity();
     object(vec![
@@ -786,6 +822,7 @@ fn show(row: &VerbRow, parsed: &ParsedArgs, read: Read) -> Result<Done, Refuse> 
         state_str(c.state()),
     );
     if card {
+        let (admitted, guard, explanation) = uu_assessment(c, &uu_kind, uu_text.as_deref());
         builder = builder.data_extension(
             "card",
             object(vec![
@@ -798,17 +835,14 @@ fn show(row: &VerbRow, parsed: &ParsedArgs, read: Read) -> Result<Done, Refuse> 
                 } else {
                     JsonValue::Null
                 }),
-                ("decision_facing", JsonValue::Bool(c.uu().is_some())),
+                ("decision_facing", JsonValue::Bool(admitted)),
+                ("decision_guard", guard),
             ]),
         );
         let _ = writeln!(
             text,
-            "card: {range} · {} · flip margin: {}",
+            "card: {range} · {}\n{explanation}",
             evidence_str(c.evidence()),
-            match (c.uu(), &uu_text) {
-                (Some(UuTerm::FlipMargin { .. }), Some(m)) => m.as_str(),
-                _ => "none (not decision-facing)",
-            }
         );
     }
     let json = seal(builder)?;
@@ -973,6 +1007,7 @@ fn why(row: &VerbRow, read: Read) -> Result<Done, Refuse> {
         )
     };
     let (uu_kind, uu_text) = uu_json(c.uu());
+    let (admitted, guard, explanation) = uu_assessment(c, &uu_kind, uu_text.as_deref());
     let mut builder = ok_envelope(row, &read)
         .data_extension("evidence", s(evidence_str(c.evidence())))
         .data_extension("color", s(color_str(c.color())))
@@ -983,8 +1018,12 @@ fn why(row: &VerbRow, read: Read) -> Result<Done, Refuse> {
         .data_extension("weakest_input", weakest)
         .data_extension("sets_value", sets_value)
         .data_extension("uu", uu_kind)
-        .data_extension("decision_facing", JsonValue::Bool(c.uu().is_some()))
+        .data_extension("decision_facing", JsonValue::Bool(admitted))
         .data_extension("validity_edge", validity_json(c));
+    // The frozen positive envelope already names FlipMargin and its evidence.
+    if !admitted {
+        builder = builder.data_extension("decision_guard", guard);
+    }
     if let Some(text) = &uu_text {
         builder = builder.untrusted_text("uu_text", text.clone());
     }
@@ -1021,14 +1060,13 @@ fn why(row: &VerbRow, read: Read) -> Result<Done, Refuse> {
     }
     let json = seal(builder)?;
     let text = format!(
-        "claim {id}\nclass {} · colour {} · state {}\nvalid {} .. {} ({})\nuu {}\n",
+        "claim {id}\nclass {} · colour {} · state {}\nvalid {} .. {} ({})\n{explanation}\n",
         evidence_str(c.evidence()),
         color_str(c.color()),
         state_str(c.state()),
         utc(c.validity().valid_from),
         utc(c.validity().valid_to),
         aoa_str(c.validity().aoa),
-        uu_text.as_deref().unwrap_or("none (not decision-facing)"),
     );
     Ok(Done {
         json,

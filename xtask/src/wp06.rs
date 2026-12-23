@@ -138,6 +138,24 @@ use crate::e2e::log::{JsonValue, parse_json};
 /// Default pinned Sim world id for `e2e:wp-06-m0`.
 pub const WP06_DEFAULT_WORLD_ID: &str = "sim-wp06-m0-001";
 
+// Isolated GB-32 algebra control, never loaded by a product command.
+pub(crate) const GB32_CONTROL: &str = "\
+schema_version = 1\n\
+[[refclass]]\n\
+id = \"REFCLASS-CREMATORY-BUILD\"\n\
+domain = \"capex\"\n\
+population = \"us-ca-crematory-installs\"\n\
+n = 38\n\
+period = \"2010-2025\"\n\
+inclusion_rule = \"permitted-retort-installations\"\n\
+similarity_justification = \"same permitting regime\"\n\
+status = \"verified\"\n\
+epsilon_bps = 2500\n\
+ref_mean_multiplier_bps = 12800\n\
+ref_std_multiplier_bps = 3500\n\
+source_document = \"deathcare-capex-refclass-2026\"\n\
+source_e_ids = \"E001\"\n";
+
 /// Default pinned Sim seed for `e2e:wp-06-m0`.
 pub const WP06_DEFAULT_SEED: u64 = 6;
 
@@ -264,7 +282,16 @@ pub fn execute_wp06_subcommand_in_sandbox(
         "neg-refusal-248" => step_neg_claim_refusal(ClaimRefusalCode::NonCanonicalScalar),
         "neg-refusal-257" => step_neg_claim_refusal(ClaimRefusalCode::ExcludedSourceT3),
         "neg-refusal-490" => step_neg_claim_refusal(ClaimRefusalCode::NoClaimWording),
-        "neg-refusal-491" => step_neg_claim_refusal(ClaimRefusalCode::UnbudgetedUnknowns),
+        "neg-refusal-491" => {
+            let result = step_neg_claim_refusal(ClaimRefusalCode::UnbudgetedUnknowns);
+            if result.0 == 7
+                && let Err(e) =
+                    write_artifact(&world_dir.join("wp06/uu-491.json"), result.1.as_bytes())
+            {
+                return (8, String::new(), format!("{e}\n"));
+            }
+            result
+        }
         "neg-refusal-493" => step_neg_claim_refusal(ClaimRefusalCode::IndeterminateRenderedAsNumber),
         "neg-refusal-494" => step_neg_claim_refusal(ClaimRefusalCode::NakedNumber),
         "neg-refusal-495" => step_neg_claim_refusal(ClaimRefusalCode::CategoryAsNumber),
@@ -1473,23 +1500,7 @@ fn step_bd027_claims_l05(
         && exp_components.len() == 6;
 
     // GB-32 deathcare RefClassRegistry blend.
-    let rc_toml = "\
-schema_version = 1\n\
-[[refclass]]\n\
-id = \"REFCLASS-CREMATORY-BUILD\"\n\
-domain = \"capex\"\n\
-population = \"us-ca-crematory-installs\"\n\
-n = 38\n\
-period = \"2010-2025\"\n\
-inclusion_rule = \"permitted-retort-installations\"\n\
-similarity_justification = \"same permitting regime\"\n\
-status = \"verified\"\n\
-epsilon_bps = 2500\n\
-ref_mean_multiplier_bps = 12800\n\
-ref_std_multiplier_bps = 3500\n\
-source_document = \"deathcare-capex-refclass-2026\"\n\
-source_e_ids = \"E001\"\n";
-    let rc_reg = RefClassRegistry::parse(rc_toml).expect("rc_reg");
+    let rc_reg = RefClassRegistry::parse(GB32_CONTROL).expect("rc_reg");
     let rc = EpsilonContamination::from_registry(&rc_reg, "REFCLASS-CREMATORY-BUILD", None).expect("rc");
     let (mu, _sd) = rc.blend_moments(1000.0, 100.0).expect("blend");
     let gb32_ok = rc.status() == Some(RefClassStatus::Verified) && (mu - 1070.0).abs() < 1e-12;
@@ -1935,6 +1946,7 @@ fn step_neg_claim_refusal(target: ClaimRefusalCode) -> (i32, String, String) {
         None,
     );
 
+    let mut fields = Vec::new();
     let err: ClaimRefusal = match target {
         ClaimRefusalCode::NoClaimInDomain => {
             guard_in_validity_domain(&base, DcInstant::from_secs(1_800_000_000).expect("late"))
@@ -2129,13 +2141,66 @@ fn step_neg_claim_refusal(target: ClaimRefusalCode) -> (i32, String, String) {
             inp.source_kind = LeafEvidenceSource::UncalibratedModel;
             inp.epistemic = EpistemicStatus::UnmodelledBudget;
             inp.uu = None;
-            let c = Claim::derive_leaf(inp).expect("c");
-            // Positive control with UuTerm also verified inline.
-            let _uu_ok = UuTerm::ReferenceClass {
+            let missing = Claim::derive_leaf(inp.clone()).expect("missing UU term");
+            let err = guard_uu(&missing, None).expect_err("491 without a term");
+            let registry = RefClassRegistry::parse(GB32_CONTROL).expect("isolated GB-32");
+            inp.uu = Some(UuTerm::ReferenceClass {
                 refclass: RefClassId::parse("REFCLASS-CREMATORY-BUILD").expect("rc"),
-                epsilon_bps: 1500,
+                epsilon_bps: 2500,
+            });
+            let weighted = Claim::derive_leaf(inp).expect("GB-32 control");
+            let admitted = guard_uu(&weighted, Some(&registry));
+            let Err(absent) = guard_uu(&weighted, None) else {
+                return (
+                    8,
+                    String::new(),
+                    "G-UU admitted a weight without a registry\n".into(),
+                );
             };
-            guard_uu(&c, None).expect_err("491")
+            if admitted.is_err()
+                || absent.refusal_code() != target
+                || absent.exit_code() != target.exit_code()
+                || absent.fix() != target.fix()
+            {
+                return (
+                    8,
+                    String::new(),
+                    format!("G-UU with registry {admitted:?}, without {absent}\n"),
+                );
+            }
+            fields.extend([
+                ("role", JsonFieldVal::Str("xtask".into())),
+                (
+                    "claim_id",
+                    JsonFieldVal::Str(weighted.id().as_digest().to_hex()),
+                ),
+                (
+                    "guard_source_blake3",
+                    JsonFieldVal::Str(
+                        Digest32::blake3(include_bytes!("../../crates/fdcare-claim/src/uu.rs"))
+                            .to_hex(),
+                    ),
+                ),
+                (
+                    "registry_blake3",
+                    JsonFieldVal::Str(Digest32::blake3(GB32_CONTROL.as_bytes()).to_hex()),
+                ),
+                ("with_registry", JsonFieldVal::Bool(admitted.is_ok())),
+                (
+                    "without_registry",
+                    JsonFieldVal::Int(i128::from(absent.code())),
+                ),
+                (
+                    "without_registry_exit",
+                    JsonFieldVal::Int(i128::from(absent.exit_code())),
+                ),
+                (
+                    "without_registry_fix",
+                    JsonFieldVal::Str(absent.fix().to_owned()),
+                ),
+                ("missing_term", JsonFieldVal::Int(i128::from(err.code()))),
+            ]);
+            err
         }
         ClaimRefusalCode::IndeterminateRenderedAsNumber => {
             let mut inp = base_in;
@@ -2212,14 +2277,11 @@ fn step_neg_claim_refusal(target: ClaimRefusalCode) -> (i32, String, String) {
         reason: NotCalibReason::UniqueEvent,
     };
 
-    catalog_refusal_json(
-        target.code(),
-        &format!("{err}"),
-        &[
-            ("guard", JsonFieldVal::Str(err.guard().to_owned())),
-            ("claim_refusal_fix", JsonFieldVal::Str(err.fix().to_owned())),
-        ],
-    )
+    fields.extend([
+        ("guard", JsonFieldVal::Str(err.guard().to_owned())),
+        ("claim_refusal_fix", JsonFieldVal::Str(err.fix().to_owned())),
+    ]);
+    catalog_refusal_json(target.code(), &format!("{err}"), &fields)
 }
 
 // ============================================================================
@@ -3268,6 +3330,7 @@ mod tests {
             ("neg-refusal-207", 3, "FDCARE-REF-207"),
             ("neg-refusal-238", 8, "FDCARE-REF-238"),
             ("neg-refusal-248", 3, "FDCARE-REF-248"),
+            ("neg-refusal-491", 7, "FDCARE-REF-491"),
             ("neg-refusal-498", 7, "FDCARE-REF-498"),
         ] {
             let (rc, out, err) = execute_wp06_subcommand_in_sandbox(
@@ -3283,6 +3346,16 @@ mod tests {
             if cmd == "neg-refusal-255" {
                 assert!(out.contains("\"wonder_intervals_refused\":2"));
                 assert!(out.contains("\"general_round_trip\":true"));
+            }
+            if cmd == "neg-refusal-491" {
+                assert_eq!(
+                    fs::read_to_string(tmp.join("wp06/uu-491.json")).unwrap(),
+                    out
+                );
+                assert!(out.contains("\"with_registry\":true"));
+                assert!(out.contains("\"without_registry\":491"));
+                assert!(out.contains("\"without_registry_exit\":7"));
+                assert!(out.contains("\"missing_term\":491"));
             }
         }
 

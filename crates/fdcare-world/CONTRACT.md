@@ -44,9 +44,11 @@
     and applies the same checks (235 when it was opened under another catalog). Public core data
     excludes ODbL, tenant and restricted claims. Known factual observations require
     measured/derived evidence; assumed values cannot be relabelled as observations.
-  - Remaining space (INV-ATLAS-7). `inventory` is unknown or not observable unless the site's
-    `archetype` attribute is a known category of that scheme; then it is an interval whose claim
-    names its reference class (706 otherwise). A known `inventory` refuses 262, and so does any state
+  - Remaining space (INV-ATLAS-7). A Sim inventory estimate requires an interval and a known
+    `archetype` category. `ClaimResolver::inventory_registry` must supply evidence for that
+    claim matching the class ID, cemetery-inventory domain, archetype population and positive
+    basis-point weight. A bare claim map supplies none (706). This descriptive evidence grants
+    no decision authority. A known `inventory` refuses 262, and so does any state
     of `columbarium-capacity` or `mausoleum-capacity` but `NotObservable`.
   - Vintages append and remain readable; repeating identical bytes is idempotent and
     replacing a vintage refuses 701. Separate ODbL artifacts bind a core digest and

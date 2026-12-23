@@ -1,0 +1,15 @@
+schema_version = 1
+[[refclass]]
+id = "REFCLASS-SYNTHETIC-DENSITY"
+domain = "cemetery-inventory"
+population = "lawn"
+n = 1
+period = "synthetic-skeleton-v1"
+inclusion_rule = "S-2 in the seven-site Sim example, with 500 to 1500 places"
+similarity_justification = "Only the simulated lawn example uses this interval. No empirical density estimate."
+status = "unverified"
+epsilon_bps = 500
+ref_mean_multiplier_bps = 10000
+ref_std_multiplier_bps = 0
+source_document = "crates/fdcare-runtime/lab/atlas.rs"
+source_e_ids = "S-2"

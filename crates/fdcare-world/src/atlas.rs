@@ -12,7 +12,7 @@ use std::fmt;
 use fdcare_claim::guards::{RenderSink, guard_consumer_sink_forbidden};
 use fdcare_claim::{
     Bound, Claim, CodeClass, EvidenceClass, IntervalKind, KnowledgeState, MeasurandFamily,
-    Producer, Representation, SensitivityTier, SupportUnit, UuTerm,
+    Producer, RefClassRegistry, Representation, SensitivityTier, SupportUnit, UuTerm,
 };
 use fdcare_core::ids::{
     ClaimId, Digest32, ScenarioId, SiteId, SourceId, VintageRef, WorldKind, WorldRef,
@@ -81,6 +81,12 @@ impl From<AssetbaseError> for AtlasError {
 /// A resolver returning the wrong claim for an ID is rejected before insertion.
 pub trait ClaimResolver {
     fn resolve(&self, id: ClaimId) -> Option<&Claim>;
+
+    /// Descriptive evidence authenticated for this inventory claim only.
+    /// A bare claim map supplies no model. This never authorizes a decision.
+    fn inventory_registry(&self, _id: ClaimId) -> Option<&RefClassRegistry> {
+        None
+    }
 }
 
 impl ClaimResolver for BTreeMap<ClaimId, Claim> {
@@ -295,7 +301,7 @@ impl Atlas {
                     ));
                 }
             }
-            check_space(site, &claims)?;
+            check_space(site, &claims, resolver)?;
         }
         if let Some(existing) = self.snapshots.get(&vintage) {
             if existing.core.digest() != core.digest() {
@@ -731,7 +737,11 @@ const OPERATOR_SPACE: [&str; 2] = ["columbarium-capacity", "mausoleum-capacity"]
 /// INV-ATLAS-7. No public source says how much space a cemetery has left. A number for it stands
 /// only at a site that evidence classes into an archetype, and then as an interval that names the
 /// reference class it is taken from.
-fn check_space(site: &CoreSiteRecord, claims: &BTreeMap<ClaimId, Claim>) -> Result<(), AtlasError> {
+fn check_space(
+    site: &CoreSiteRecord,
+    claims: &BTreeMap<ClaimId, Claim>,
+    resolver: &impl ClaimResolver,
+) -> Result<(), AtlasError> {
     let held = |name: &str| {
         site.attrs
             .get(name)
@@ -755,17 +765,29 @@ fn check_space(site: &CoreSiteRecord, claims: &BTreeMap<ClaimId, Claim>) -> Resu
             262,
             "no public source observes remaining inventory",
         )),
-        KnowledgeState::Estimated
-            if !matches!(inventory.uu(), Some(UuTerm::ReferenceClass { .. }))
-                || !held("archetype").is_some_and(|claim| {
-                    claim.state() == KnowledgeState::Known
-                        && matches!(claim.repr(), Representation::Category(code)
-                            if code.scheme == "archetype")
-                }) =>
-        {
+        KnowledgeState::Estimated => {
+            if inventory.world().kind() == WorldKind::Sim
+                && matches!(inventory.repr(), Representation::Interval { .. })
+                && let Some(archetype) = held("archetype")
+                && archetype.state() == KnowledgeState::Known
+                && let Representation::Category(code) = archetype.repr()
+                && code.scheme == "archetype"
+                && let Some(UuTerm::ReferenceClass {
+                    refclass,
+                    epsilon_bps,
+                }) = inventory.uu()
+                && (1..=10_000).contains(epsilon_bps)
+                && let Some(registry) = resolver.inventory_registry(inventory.id())
+                && let Some(row) = registry.get(refclass)
+                && row.domain == "cemetery-inventory"
+                && row.population == code.code
+                && row.epsilon_bps == *epsilon_bps
+            {
+                return Ok(());
+            }
             Err(AtlasError::new(
                 706,
-                "an inventory interval needs an evidenced archetype and its reference class",
+                "an inventory interval needs an evidenced archetype and its matching reference class",
             ))
         }
         _ => Ok(()),

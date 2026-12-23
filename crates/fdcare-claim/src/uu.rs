@@ -6,7 +6,7 @@
 //!   `crate::lift::refclass::RefClassRegistry`.
 //! - **No UU form carries money** (`ADR-CLAIM-04`, re-patterned from mining's priced `UuTerm`).
 
-use crate::lift::refclass::{RefClassId, RefClassRegistry};
+use crate::lift::refclass::{RefClassId, RefClassRegistry, RefClassStatus};
 use crate::refusal::{ClaimRefusal, ClaimRefusalCode};
 use crate::support::encode_str;
 
@@ -29,8 +29,9 @@ pub enum UuTerm {
 }
 
 impl UuTerm {
-    /// Validate internal well-formedness of this UU term (and refclass registration if
-    /// `registry` is supplied). Refuses `491 UnbudgetedUnknowns` (exit `7`) on any violation.
+    /// Structural check for historical terms. An optional registry can also
+    /// check the spelling against its entries. Use [Self::check_decision_facing]
+    /// for G-UU. Decoding a historical term never establishes admission.
     pub fn validate(&self, registry: Option<&RefClassRegistry>) -> Result<(), ClaimRefusal> {
         match self {
             Self::ReferenceClass {
@@ -93,9 +94,9 @@ impl UuTerm {
         }
     }
 
-    /// `G-UU` guard (`INV-CLAIM-2`, refusal `491`, exit `7`): validate that a decision-facing
-    /// claim carries one admissible UU term (rejects `None`, rejects `NotDecisionRelevant`, and
-    /// verifies every `ReferenceClass` cites a registered `RefClassId`).
+    /// G-UU (491, exit 7). OPEN-CLAIM-2 defaults to a flip margin. Only
+    /// an explicitly supplied decision registry can authorize a reference
+    /// weight for an isolated control. Never pass an inspection catalog.
     pub fn check_decision_facing(
         uu: Option<&Self>,
         registry: Option<&RefClassRegistry>,
@@ -107,14 +108,45 @@ impl UuTerm {
                 "decision-facing claim missing mandatory UuTerm (INV-CLAIM-2)",
             ));
         };
-        if matches!(term, Self::NotDecisionRelevant { .. }) {
-            return Err(ClaimRefusal::with_field(
-                ClaimRefusalCode::UnbudgetedUnknowns,
+        term.validate(registry)?;
+        let refuse = |field, detail: &str| {
+            ClaimRefusal::with_field(ClaimRefusalCode::UnbudgetedUnknowns, field, detail)
+        };
+        match term {
+            Self::FlipMargin { .. } => Ok(()),
+            Self::NotDecisionRelevant { .. } => Err(refuse(
                 "uu",
-                "NotDecisionRelevant is inadmissible on a decision-facing claim (INV-CLAIM-2)",
-            ));
+                "NotDecisionRelevant cannot support a decision (INV-CLAIM-2)",
+            )),
+            Self::CatchAll { .. } => Err(refuse(
+                "uu",
+                "OPEN-CLAIM-2 has no admitted catch-all policy",
+            )),
+            Self::ReferenceClass {
+                refclass,
+                epsilon_bps,
+            } => {
+                let row = registry.and_then(|set| set.get(refclass)).ok_or_else(|| {
+                    refuse(
+                        "uu.refclass",
+                        "a reference weight requires a decision registry",
+                    )
+                })?;
+                if row.status != RefClassStatus::Verified {
+                    return Err(refuse(
+                        "uu.refclass",
+                        "unreviewed evidence is for inspection only",
+                    ));
+                }
+                if row.epsilon_bps != *epsilon_bps {
+                    return Err(refuse(
+                        "uu.epsilon_bps",
+                        "weight differs from the authorized class",
+                    ));
+                }
+                Ok(())
+            }
         }
-        term.validate(registry)
     }
 
     pub fn encode_canonical(&self, out: &mut Vec<u8>) {
@@ -140,6 +172,92 @@ impl UuTerm {
                 out.push(3);
                 encode_str(justification, out);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTROL: &str = r#"
+schema_version = 1
+[[refclass]]
+id = "REFCLASS-CONTROL"
+domain = "sim"
+population = "isolated"
+n = 1
+period = "control"
+inclusion_rule = "single case"
+similarity_justification = "same simulated case"
+status = "verified"
+epsilon_bps = 500
+ref_mean_multiplier_bps = 10000
+ref_std_multiplier_bps = 0
+source_document = "uu.rs"
+source_e_ids = "CONTROL"
+"#;
+
+    fn rejected(term: Option<&UuTerm>, registry: Option<&RefClassRegistry>) {
+        let err = UuTerm::check_decision_facing(term, registry).unwrap_err();
+        assert_eq!((err.code(), err.exit_code(), err.guard()), (491, 7, "G-UU"));
+        assert_eq!(err.fix(), ClaimRefusalCode::UnbudgetedUnknowns.fix());
+        assert!(!err.fix().is_empty());
+    }
+
+    #[test]
+    fn structural_terms_are_inspectable_but_only_a_margin_passes_by_default() {
+        rejected(None, None);
+        for term in [
+            UuTerm::NotDecisionRelevant {
+                justification: "context only".into(),
+            },
+            UuTerm::CatchAll {
+                h0_bps: 20,
+                floor_bps: 10,
+            },
+        ] {
+            term.validate(None).unwrap();
+            rejected(Some(&term), None);
+            rejected(
+                Some(&term),
+                Some(&RefClassRegistry::parse(CONTROL).unwrap()),
+            );
+        }
+        rejected(
+            Some(&UuTerm::FlipMargin {
+                margin_description: "  ".into(),
+            }),
+            None,
+        );
+        let margin = UuTerm::FlipMargin {
+            margin_description: "flips at two extra calls".into(),
+        };
+        UuTerm::check_decision_facing(Some(&margin), None).unwrap();
+    }
+
+    #[test]
+    fn a_reference_weight_requires_the_exact_admitted_row() {
+        let allowed = RefClassRegistry::parse(CONTROL).unwrap();
+        let inspection =
+            RefClassRegistry::parse(&CONTROL.replace("verified", "unverified")).unwrap();
+        let reference = |id, epsilon_bps| UuTerm::ReferenceClass {
+            refclass: RefClassId::parse(id).unwrap(),
+            epsilon_bps,
+        };
+        let term = reference("REFCLASS-CONTROL", 500);
+        term.validate(None).unwrap();
+        term.validate(Some(&inspection)).unwrap();
+        UuTerm::check_decision_facing(Some(&term), Some(&allowed)).unwrap();
+        rejected(Some(&term), None);
+        rejected(Some(&term), Some(&RefClassRegistry::default()));
+        rejected(Some(&term), Some(&inspection));
+        rejected(Some(&reference("REFCLASS-OTHER", 500)), Some(&allowed));
+        for epsilon in [0, 499, 501, 10_001, u16::MAX] {
+            rejected(
+                Some(&reference("REFCLASS-CONTROL", epsilon)),
+                Some(&allowed),
+            );
         }
     }
 }

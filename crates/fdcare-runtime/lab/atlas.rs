@@ -48,6 +48,9 @@ use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
 const WORLD: &str = "sim:W-atlas-skeleton";
 const TENANT: &str = "operator-atlas";
 const VINTAGE: &str = "synthetic-skeleton-v1";
+const SITE_WITNESS: &[u8] = b"synthetic site-register evidence";
+// This model is scoped to the seven-site Sim example. It is never a live registry.
+const PLACES_WITNESS: &[u8] = include_bytes!("atlas_inventory.toml");
 /// Capture and evidence instant. Reads observe one hour later, after the short validities expire.
 const CAPTURED: i64 = 1_700_000_000;
 const OBSERVED: i64 = CAPTURED + 3_600;
@@ -426,6 +429,7 @@ fn seed(
     registries: &Path,
     planned: &[Planned],
     refused: &[(&str, usize, &str, Truth)],
+    witness: &[u8],
 ) -> Result<String, String> {
     if dir.join("ledger").exists() {
         return Err("partition already provisioned in this directory".into());
@@ -499,7 +503,7 @@ fn seed(
             AppendRequest {
                 world: WorldKind::Sim,
                 kind: RecordKind::Witness,
-                body_bytes: b"synthetic site-register evidence".to_vec(),
+                body_bytes: witness.to_vec(),
                 deps: vec![],
                 recorded: recorded.clone(),
                 metadata: MetadataContract::non_personal(),
@@ -508,8 +512,7 @@ fn seed(
             &mut NoopTraceSink,
         )
         .map_err(err)?
-        .record
-        .seq;
+        .record;
     writer.close(&mut store).map_err(err)?;
     let mut writer = LedgerWriter::open(
         &mut store,
@@ -522,12 +525,16 @@ fn seed(
     let mut sites = Vec::new();
     let mut claims = 0_u64;
     let mut commit = |id: SiteId, attribute: &str, truth: &Truth, source: &CatalogSource| {
-        let claim = Claim::derive_leaf(leaf(id, attribute, truth, source, &world)?).map_err(err)?;
+        let mut input = leaf(id, attribute, truth, source, &world)?;
+        if matches!(truth, Truth::Classed(..)) {
+            input.provenance.input_set_digest = Some(evidence.body);
+        }
+        let claim = Claim::derive_leaf(input).map_err(err)?;
         commit_claim(
             &mut store,
             &mut writer,
             &claim,
-            vec![(CellId::Site, evidence)],
+            vec![(CellId::Site, evidence.seq)],
             recorded.clone(),
             &mut NoopTraceSink,
         )
@@ -822,15 +829,20 @@ fn report(result: Result<String, String>) -> i32 {
 pub fn run_seed(args: &[String]) -> i32 {
     let parsed = match args {
         [dir, registries, sites] if sites == "places" => {
-            Some((dir, registries, places(), &REFUSED[..]))
+            Some((dir, registries, places(), &REFUSED[..], PLACES_WITNESS))
         }
-        [dir, registries, sites] => sites
-            .parse()
-            .ok()
-            .map(|sites| (dir, registries, national(sites), &REFUSED[..0])),
+        [dir, registries, sites] => sites.parse().ok().map(|sites| {
+            (
+                dir,
+                registries,
+                national(sites),
+                &REFUSED[..0],
+                SITE_WITNESS,
+            )
+        }),
         _ => None,
     };
-    let Some((dir, registries, planned, refused)) = parsed else {
+    let Some((dir, registries, planned, refused, witness)) = parsed else {
         eprintln!("Usage: fdcare-lab --atlas-seed <dir> <registries> <sites|places>");
         return 2;
     };
@@ -839,6 +851,7 @@ pub fn run_seed(args: &[String]) -> i32 {
         Path::new(registries),
         &planned,
         refused,
+        witness,
     ))
 }
 
@@ -885,10 +898,28 @@ mod tests {
     #[test]
     fn the_places_open_and_each_altered_copy_is_refused_for_its_own_reason() {
         let (dir, registries) = scratch("places");
-        seed(&dir, &registries, &places(), &REFUSED).unwrap_or_else(|e| panic!("seed: {e}"));
+        seed(&dir, &registries, &places(), &REFUSED, PLACES_WITNESS)
+            .unwrap_or_else(|e| panic!("seed: {e}"));
         let open = |root: &Path, pin: &Path| open(&dir, &registries, root, pin);
         let (atlas, vintage) = open(&dir.join("artifacts"), &dir.join("manifest.txt")).unwrap();
         assert_eq!(atlas.sites(&vintage).unwrap().len(), places().len());
+        let report = atlas
+            .render_attribute(
+                &vintage,
+                SiteId::mint(2),
+                "inventory",
+                instant(CAPTURED).unwrap(),
+                RenderSink::AgentEnvelope,
+            )
+            .unwrap();
+        assert_eq!(
+            report.value,
+            AttributeValue::Interval {
+                lo: Bound::Finite(500.0),
+                hi: Bound::Finite(1_500.0),
+                kind: IntervalKind::Credible { level_bps: 9_000 },
+            }
+        );
         for ((case, ..), code) in REFUSED.iter().zip([262, 706, 262, 262]) {
             let root = dir.join("refused").join(case);
             let Err(refusal) = open(&root, &root.join("manifest.txt")) else {
@@ -902,9 +933,32 @@ mod tests {
     }
 
     #[test]
+    fn a_witness_without_the_cited_inventory_model_cannot_back_the_interval() {
+        let unrelated = std::str::from_utf8(PLACES_WITNESS)
+            .unwrap()
+            .replace("REFCLASS-SYNTHETIC-DENSITY", "REFCLASS-UNRELATED");
+        for (name, witness) in [
+            ("no-model", SITE_WITNESS),
+            ("unrelated", unrelated.as_bytes()),
+        ] {
+            let (dir, registries) = scratch(name);
+            seed(&dir, &registries, &places(), &[], witness).unwrap();
+            let Err(error) = open(
+                &dir,
+                &registries,
+                &dir.join("artifacts"),
+                &dir.join("manifest.txt"),
+            ) else {
+                panic!("{name} authorized an interval");
+            };
+            assert!(error.starts_with("FDCARE-REF-706:"), "{error}");
+        }
+    }
+
+    #[test]
     fn a_small_skeleton_seeds_loads_and_renders_through_the_shipped_reader() {
         let (dir, registries) = scratch("national");
-        let seed = || seed(&dir, &registries, &national(56), &[]);
+        let seed = || seed(&dir, &registries, &national(56), &[], SITE_WITNESS);
         let summary = seed().unwrap_or_else(|e| panic!("seed: {e}"));
         assert!(summary.contains("\"sites\":56"), "{summary}");
         assert!(seed().is_err(), "a second seed refuses");

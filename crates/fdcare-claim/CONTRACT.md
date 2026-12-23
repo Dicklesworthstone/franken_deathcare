@@ -55,6 +55,11 @@
     `Additivity`, `ExtBy`, `WeightKind`, `QtySpec`,
   - `AbsenceClass` (`A0`–`A4` with A2 90-day / register-event decay),
   - `UuTerm` (strictly non-monetary; zero `Money` fields).
+    Historical decoding and `validate` preserve the four structural terms. G-UU
+    (`guard_uu`, 491/7) admits only a nonempty flip margin by default under
+    OPEN-CLAIM-2. An isolated Sim control can explicitly supply a decision
+    registry. Its verified row must match both the ID and the weight in
+    1..=10,000 basis points. Inspection and disclosure have no such authority.
 - **Guards (`guards`):** All 11 §7.5 guards (`g_ev`, `g_sup`, `g_time`, `g_abs`, `g_cal`, `g_uu`, `g_ext`, `g_ref`,
   `g_act`, `g_exec`, `g_scn`), `enforce_consumer_sink_barrier` (`INV-CLAIM-5`), `evaluate_temperature_bound_nl16`,
   and `guard_register_state_transition` (NL-18).

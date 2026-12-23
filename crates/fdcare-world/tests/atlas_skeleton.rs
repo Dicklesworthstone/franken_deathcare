@@ -7,8 +7,8 @@ use fdcare_claim::lift::epistemic::KuKind;
 use fdcare_claim::{
     AbsenceClass, Additivity, AoaStatus, Bound, Claim, ClaimConfidentiality, CodeClass,
     EpistemicStatus, ExtBy, IntervalKind, KnowledgeState, LeafClaimInput, LeafEvidenceSource,
-    MeasurandFamily, Producer, ProvenanceNode, QtySpec, RefClassId, Representation,
-    SensitivityTier, Support, SupportUnit, TemporalSupport, UuTerm, Validity,
+    MeasurandFamily, Producer, ProvenanceNode, QtySpec, RefClassId, RefClassRegistry,
+    Representation, SensitivityTier, Support, SupportUnit, TemporalSupport, UuTerm, Validity,
 };
 use fdcare_core::ids::{
     ClaimId, Digest32, MeasurandId, ScenarioId, SiteId, SourceId, SubjectId, VintageRef,
@@ -517,6 +517,37 @@ fn assumptions_and_numeric_operating_status_cannot_be_laundered_as_observations(
 
 #[test]
 fn remaining_space_is_a_number_only_for_a_site_classed_by_evidence() {
+    const MODEL: &str = r#"
+schema_version = 1
+[[refclass]]
+id = "REFCLASS-SYNTHETIC-DENSITY"
+domain = "cemetery-inventory"
+population = "lawn"
+n = 1
+period = "synthetic-v1"
+inclusion_rule = "single simulated cemetery"
+similarity_justification = "one lawn archetype"
+status = "unverified"
+epsilon_bps = 500
+ref_mean_multiplier_bps = 10000
+ref_std_multiplier_bps = 0
+source_document = "atlas_skeleton.rs"
+source_e_ids = "S-1"
+"#;
+    struct Evidence<'a> {
+        claims: &'a BTreeMap<ClaimId, Claim>,
+        inventory: Option<ClaimId>,
+        model: Option<&'a RefClassRegistry>,
+    }
+    impl ClaimResolver for Evidence<'_> {
+        fn resolve(&self, id: ClaimId) -> Option<&Claim> {
+            self.claims.get(&id)
+        }
+
+        fn inventory_registry(&self, id: ClaimId) -> Option<&RefClassRegistry> {
+            self.model.filter(|_| Some(id) == self.inventory)
+        }
+    }
     #[derive(Clone, Copy)]
     enum Value {
         Known,
@@ -561,7 +592,7 @@ fn remaining_space_is_a_number_only_for_a_site_classed_by_evidence() {
         }
         Claim::derive_leaf(input).unwrap()
     };
-    let import = |attributes: &[(&str, Value)]| {
+    let import_with = |attributes: &[(&str, Value)], model: Option<&RefClassRegistry>| {
         let mut fixture = Fixture::new("synthetic-v1", 1);
         let mut sites = fixture.core.sites().to_vec();
         for (attribute, value) in attributes {
@@ -571,6 +602,7 @@ fn remaining_space_is_a_number_only_for_a_site_classed_by_evidence() {
             sites[0].attrs.insert((*attribute).into(), reference);
             fixture.claims.insert(claim.id(), claim);
         }
+        let inventory = sites[0].attrs.get("inventory").map(|r| r.claim);
         fixture.core = AssetbaseCore::build(sites, &fixture.catalog, producer()).unwrap();
         let mut atlas = Atlas::new(world()).unwrap();
         atlas
@@ -580,11 +612,17 @@ fn remaining_space_is_a_number_only_for_a_site_classed_by_evidence() {
                 fixture.core.digest(),
                 fixture.core.content(),
                 &fixture.catalog,
-                &fixture.claims,
+                &Evidence {
+                    claims: &fixture.claims,
+                    inventory,
+                    model,
+                },
             )
             .map(|_| atlas)
             .map_err(|refusal| (refusal.code(), refusal.exit_code()))
     };
+    let registry = RefClassRegistry::parse(MODEL).unwrap();
+    let import = |attributes: &[(&str, Value)]| import_with(attributes, Some(&registry));
     let archetype = ("archetype", Category("archetype"));
     let rendered = |atlas: &Atlas, attribute: &str| {
         let at = instant(1_700_000_000);
@@ -615,6 +653,21 @@ fn remaining_space_is_a_number_only_for_a_site_classed_by_evidence() {
         rendered(&atlas, "inventory"),
         AttributeValue::Interval { .. }
     ));
+    let classified = [archetype, ("inventory", Classed)];
+    assert_eq!(import_with(&classified, None).err(), Some((706, 3)));
+    for (from, to) in [
+        ("REFCLASS-SYNTHETIC-DENSITY", "REFCLASS-UNRELATED"),
+        ("cemetery-inventory", "construction"),
+        ("lawn", "woodland"),
+        ("epsilon_bps = 500", "epsilon_bps = 501"),
+    ] {
+        let other = RefClassRegistry::parse(&MODEL.replace(from, to)).unwrap();
+        assert_eq!(
+            import_with(&classified, Some(&other)).err(),
+            Some((706, 3)),
+            "{to}"
+        );
+    }
 
     for (attributes, code) in [
         (&[("inventory", Known)][..], 262),

@@ -407,6 +407,11 @@ carries a forecast).
 - `fdcare claim why <id> --json`: the rule that set the class (ADR-CLAIM-05 for leaves, NL-2 for derived),
   colour (NL-1) and state, the weakest input, the input that sets the value, UU and validity edge; next
   actions name the tape lane whose newer capture would move the claim.
+  Both the card and explanation compute `decision_facing` with G-UU under OPEN-CLAIM-2
+  (FlipMargin only). A successful inspection can report a separate `decision_guard`
+  with the term, policy, absent decision registry, 491, exit 7, reason and fix.
+  The frozen positive explanation retains `uu=FlipMargin` and its untrusted text.
+  This field addresses the uncertainty term alone. Other decision gates still apply.
 - `fdcare claim trace <id> --json`: the parent DAG (id, depth, class, colour, transform, producer,
   record and its dependencies) and the deduplicated sources joined to `registries/sources.toml`
   (embedded, or `FDCARE_REGISTRIES_DIR`).

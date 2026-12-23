@@ -11,11 +11,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use fdcare_claim::{
+    Claim, ClaimRefusalCode, LeafClaimInput, LeafEvidenceSource, RefClassId, UuTerm,
+};
 use fdcare_cli::envelope::{Envelope, JsonObject, JsonValue, VerifyOptions};
 use fdcare_core::ids::{Digest32, TenantId, WorldKind};
 use fdcare_core::registry::{Milestone, load_sources, parse_toml};
 use fdcare_core::time::DcInstant;
-use fdcare_ledger::claims::{SeededRole, WeekOneClaims, seed_week_1_claims};
+use fdcare_ledger::claims::{
+    ClaimLedgerView, SeededRole, WeekOneClaims, commit_claim, seed_week_1_claims,
+};
 use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerWriter, NoopTraceSink};
 use fdcare_ledger::tape::{TapeRegistry, populate_section_10_4_week_1_tape};
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
@@ -66,6 +71,10 @@ fn sandbox() -> PathBuf {
 /// Provision `sim:W-claims`: the real week-1 tape, an empty case cell, and the claims the ledger
 /// seed derives from that tape.
 fn provision() -> World {
+    provision_with_store().0
+}
+
+fn provision_with_store() -> (World, FilesystemStore) {
     let dir = sandbox();
     let selector = WorldSelector::parse("sim:W-claims").unwrap();
     let catalog = WorldCatalog::new(vec![
@@ -120,25 +129,26 @@ fn provision() -> World {
         &mut NoopTraceSink,
     )
     .unwrap();
-    drop(store);
-    World { dir, claims }
+    (World { dir, claims }, store)
 }
 
-/// Run the binary with an explicit environment and verify the sealed envelope it prints.
-fn call(world: &World, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
-    let out = Command::new(env!("CARGO_BIN_EXE_fdcare"))
-        .env_clear()
+fn command(world: &World, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fdcare"));
+    cmd.env_clear()
         .args(args)
-        .arg("--json")
         .env("FDCARE_WORLD", "sim:W-claims")
         .env("FDCARE_WORLD_CATALOG", world.dir.join("catalog.toml"))
         .env("FDCARE_STORE_ROOT", world.dir.join("ledger"))
         .env("FDCARE_STORE_KEYS", world.dir.join("keys.toml"))
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", world.dir.join("claim-reads.jsonl"))
-        .env("SOURCE_DATE_EPOCH", EPOCH)
-        .output()
-        .unwrap();
+        .env("SOURCE_DATE_EPOCH", EPOCH);
+    cmd
+}
+
+/// Run the binary with an explicit environment and verify the sealed envelope it prints.
+fn call(world: &World, args: &[&str], exit: i32) -> (Vec<u8>, Envelope) {
+    let out = command(world, args).arg("--json").output().unwrap();
     let stdout = std::str::from_utf8(&out.stdout).unwrap();
     assert_eq!(
         out.status.code(),
@@ -215,6 +225,158 @@ fn assert_goldens(produced: &[(&str, &[u8], &[u8])]) {
             dir.join(name).display()
         );
     }
+}
+
+#[test]
+fn cards_and_explanations_distinguish_inspection_from_uu_admission() {
+    let (world, mut store) = provision_with_store();
+    let cells = [CellId::Tape, CellId::Case, CellId::Claim];
+    let open = |store: &mut FilesystemStore| {
+        ClaimLedgerView::open(store, WorldKind::Sim, &cells, &mut NoopTraceSink).unwrap()
+    };
+    let view = open(&mut store);
+    let id = world.claims.first(SeededRole::Leaf).unwrap().id;
+    let leaf = view.read(&store, id).unwrap();
+    let record = view.record(id).unwrap();
+    let mut writer = LedgerWriter::open(
+        &mut store,
+        WorldKind::Sim,
+        CellId::Claim,
+        1,
+        &mut NoopTraceSink,
+    )
+    .unwrap();
+    let mut cases = vec![(id, "no term", None)];
+    for (name, term) in [
+        (
+            "FlipMargin",
+            UuTerm::FlipMargin {
+                margin_description: "another capture changes the age".into(),
+            },
+        ),
+        (
+            "ReferenceClass",
+            UuTerm::ReferenceClass {
+                refclass: RefClassId::parse("REFCLASS-HISTORICAL").unwrap(),
+                epsilon_bps: 400,
+            },
+        ),
+        (
+            "CatchAll",
+            UuTerm::CatchAll {
+                h0_bps: 110,
+                floor_bps: 100,
+            },
+        ),
+        (
+            "NotDecisionRelevant",
+            UuTerm::NotDecisionRelevant {
+                justification: "archived evidence".into(),
+            },
+        ),
+    ] {
+        // Hold the actual week-one tape record and its dependencies fixed.
+        let claim = Claim::derive_leaf(LeafClaimInput {
+            world: leaf.world().clone(),
+            subject: leaf.subject(),
+            measurand: leaf.measurand().clone(),
+            family: leaf.family().clone(),
+            qty: leaf.qty().clone(),
+            support: leaf.support().clone(),
+            additivity: leaf.additivity().clone(),
+            repr: leaf.repr().clone(),
+            epistemic: *leaf.epistemic(),
+            source_kind: LeafEvidenceSource::AuthenticatedRegisterLog,
+            absence: None,
+            uu: Some(term.clone()),
+            validity: leaf.validity().clone(),
+            provenance: leaf.provenance().clone(),
+            confidentiality: leaf.confidentiality().clone(),
+            producer: leaf.producer().clone(),
+            forecast: None,
+            time: leaf.time().clone(),
+            determinism: leaf.determinism(),
+            supersedes: None,
+        })
+        .unwrap();
+        commit_claim(
+            &mut store,
+            &mut writer,
+            &claim,
+            record.deps.clone(),
+            record.recorded.clone(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        cases.push((claim.id(), name, Some(term)));
+    }
+    writer.close(&mut store).unwrap();
+    let view = open(&mut store);
+    for (id, _, expected) in &cases {
+        assert_eq!(view.read(&store, *id).unwrap().uu(), expected.as_ref());
+    }
+    drop(store);
+    let before = partition_bytes(&world.dir.join("ledger"));
+    for (id, name, term) in cases {
+        let id = id.as_digest().to_hex();
+        let admitted = name == "FlipMargin";
+        let show = ["claim", "show", &id, "--card"];
+        let explain = ["claim", "why", &id];
+        let (_, card) = call(&world, &show, 0);
+        let (_, why) = call(&world, &explain, 0);
+        assert!(card.refusal().is_none() && why.refusal().is_none());
+        let c = obj(card.data(), "card");
+        let guard = obj(c, "decision_guard");
+        assert_eq!(text(guard, "policy"), "OPEN-CLAIM-2 (FlipMargin only)");
+        assert_eq!(text(guard, "term"), name);
+        assert_eq!(guard.get("decision_registry"), Some(&JsonValue::Null));
+        for data in [c, why.data()] {
+            assert_eq!(
+                data.get("decision_facing").and_then(JsonValue::as_bool),
+                Some(admitted)
+            );
+        }
+        assert_eq!(card.data().get("uu"), why.data().get("uu"));
+        assert_eq!(
+            card.untrusted().get("uu_text"),
+            why.untrusted().get("uu_text")
+        );
+        assert_eq!(card.untrusted().get("uu_text").is_some(), term.is_some());
+        if admitted {
+            assert!(guard.get("code").is_none());
+            assert_eq!(text(why.data(), "uu"), "FlipMargin");
+        } else {
+            assert_eq!(guard, obj(why.data(), "decision_guard"));
+            assert_eq!(text(guard, "code"), "FDCARE-REF-491");
+            assert_eq!(text(guard, "exit"), "7");
+            assert_eq!(
+                text(guard, "fix"),
+                ClaimRefusalCode::UnbudgetedUnknowns.fix()
+            );
+            assert!(!text(guard, "reason").is_empty());
+        }
+        for args in [&show[..], &explain[..]] {
+            let output = command(&world, args).output().unwrap();
+            assert!(output.status.success(), "{args:?} {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                stdout.contains(text(guard, "policy")) && stdout.contains(name),
+                "{stdout}"
+            );
+            assert_eq!(
+                stdout.contains("decision-facing under G-UU"),
+                admitted,
+                "{stdout}"
+            );
+            assert_eq!(stdout.contains("FDCARE-REF-491"), !admitted, "{stdout}");
+            if !admitted {
+                assert!(
+                    stdout.contains(text(guard, "reason")) && stdout.contains(text(guard, "fix"))
+                );
+            }
+        }
+    }
+    assert_eq!(before, partition_bytes(&world.dir.join("ledger")));
 }
 
 #[test]

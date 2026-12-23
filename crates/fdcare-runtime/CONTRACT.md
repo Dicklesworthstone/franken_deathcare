@@ -58,6 +58,11 @@
   rights and evidence checks. The pin may name one core or the list of a vintage's parts; every
   part is read and verified first, and one missing or changed part refuses the whole (235). Outputs
   include the atlas and its exact anchor, manifest, content and catalog digests. This adds no persisted format or authority.
+  - A classed Sim inventory interval must cite the matching `CELL-SITE` witness by direct
+    dependency, sequence, recorded time and input digest. Only that record at the same
+    anchor supplies its descriptive reference model. Reads verify CAS bytes bounded at
+    64 KiB per witness and 256 MiB combined. Missing or mismatched models leave the
+    interval unsupported (706). The lab's unverified seven-site example stays in its partition.
   - Reads reject writable handles (346), missing/uncommitted/corrupt artifacts or claims (235),
     malformed or oversized inputs (251), and an absent or mismatched producer (514); other
     ledger and atlas refusals retain their code. Symlinked paths, traversal and changed file

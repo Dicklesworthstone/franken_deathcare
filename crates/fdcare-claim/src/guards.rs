@@ -39,9 +39,11 @@ pub fn guard_consumer_sink_forbidden(sink: RenderSink) -> Result<(), ClaimRefusa
     Ok(())
 }
 
-/// `G-UU` (`INV-CLAIM-2`, refusal `491`, exit `7`): decision-facing claim requires one admissible `UuTerm`.
+/// G-UU (491, exit 7). The default is FlipMargin only. An isolated
+/// decision registry is an explicit Sim control, never a browsing catalog.
 pub fn guard_uu(claim: &Claim, registry: Option<&RefClassRegistry>) -> Result<(), ClaimRefusal> {
-    UuTerm::check_decision_facing(claim.uu(), registry)
+    let permitted = registry.filter(|_| claim.world().kind() == fdcare_core::ids::WorldKind::Sim);
+    UuTerm::check_decision_facing(claim.uu(), permitted)
 }
 
 /// `G-EXEC` (refusal `493`, exit `7`; `201` if `NotObservable` when a number is demanded):

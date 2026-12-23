@@ -259,6 +259,36 @@ fn cli_e2e_wp06_m0_passes_and_writes_complete_jsonl_log() {
     }
 
     // Inspect the serialized assertions, independently of the script's golden digests.
+    let uu = &steps[36];
+    assert!(uu.evidence_paths.iter().any(|p| p == "wp06/uu-491.json"));
+    let guard = fs::read(repo_root().join("crates/fdcare-claim/src/uu.rs")).expect("read G-UU");
+    for (path, expected) in [
+        (
+            "/guard_source_blake3",
+            JsonValue::str(Digest32::blake3(&guard).to_hex()),
+        ),
+        ("/guard", JsonValue::str("G-UU")),
+        ("/with_registry", JsonValue::Bool(true)),
+        ("/without_registry", JsonValue::Int(491)),
+        ("/without_registry_exit", JsonValue::Int(7)),
+        (
+            "/without_registry_fix",
+            JsonValue::str(fdcare_claim::refusal::ClaimRefusalCode::UnbudgetedUnknowns.fix()),
+        ),
+        ("/missing_term", JsonValue::Int(491)),
+    ] {
+        assert!(
+            uu.assertions.iter().any(|a| {
+                a.ok && a.expect == a.observed
+                    && a.observed.as_object().is_some_and(|obj| {
+                        obj.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                            && obj.get("value") == Some(&expected)
+                    })
+            }),
+            "G-UU evidence for {path}"
+        );
+    }
+
     let source = fs::read(repo_root().join("crates/fdcare-core/src/count.rs"))
         .expect("read S0 count source");
     let bounds = [0_u64.to_le_bytes(), 10_u64.to_le_bytes()].concat();

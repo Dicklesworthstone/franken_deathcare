@@ -5798,6 +5798,41 @@ pub fn wp06_m0_e2e_script() -> Script {
         )
     };
 
+    let mut uu_refusal = neg_step(
+        "neg-refusal-491-unbudgeted-unknowns",
+        "neg-refusal-491",
+        7,
+        491,
+    );
+    let source = include_bytes!("../../../crates/fdcare-claim/src/uu.rs");
+    let registry = crate::wp06::GB32_CONTROL.as_bytes();
+    let fix = fdcare_claim::refusal::ClaimRefusalCode::UnbudgetedUnknowns.fix();
+    for (path, value) in [
+        ("/role", JsonValue::str("xtask")),
+        ("/guard", JsonValue::str("G-UU")),
+        (
+            "/guard_source_blake3",
+            JsonValue::str(fdcare_core::ids::Digest32::blake3(source).to_hex()),
+        ),
+        (
+            "/registry_blake3",
+            JsonValue::str(fdcare_core::ids::Digest32::blake3(registry).to_hex()),
+        ),
+        ("/with_registry", JsonValue::Bool(true)),
+        ("/without_registry", JsonValue::Int(491)),
+        ("/without_registry_exit", JsonValue::Int(7)),
+        ("/without_registry_fix", JsonValue::str(fix)),
+        ("/missing_term", JsonValue::Int(491)),
+    ] {
+        uu_refusal.expect = uu_refusal
+            .expect
+            .with_json_path(path, value)
+            .expect("WP06 UU control path");
+    }
+    uu_refusal.expect = uu_refusal
+        .expect
+        .with_evidence(PathPat::Exact("wp06/uu-491.json".into()));
+
     let mut count_refusal = neg_step(
         "neg-refusal-255-wonder-suppression-violation",
         "neg-refusal-255",
@@ -5952,7 +5987,7 @@ pub fn wp06_m0_e2e_script() -> Script {
             neg_step("neg-refusal-248-non-canonical-scalar", "neg-refusal-248", 3, 248),
             neg_step("neg-refusal-257-excluded-source-t3", "neg-refusal-257", 7, 257),
             neg_step("neg-refusal-490-no-claim-wording", "neg-refusal-490", 7, 490),
-            neg_step("neg-refusal-491-unbudgeted-unknowns", "neg-refusal-491", 7, 491),
+            uu_refusal,
             neg_step("neg-refusal-493-indeterminate-rendered-as-number", "neg-refusal-493", 7, 493),
             neg_step("neg-refusal-494-naked-number", "neg-refusal-494", 7, 494),
             neg_step("neg-refusal-495-category-as-number", "neg-refusal-495", 7, 495),

@@ -16,16 +16,18 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use fdcare_claim::envelope::parse_json_bounded;
-use fdcare_claim::ClaimDecodeError;
-use fdcare_core::ids::{ClaimId, Digest32, VintageRef};
+use fdcare_claim::{Claim, ClaimDecodeError, KnowledgeState, Producer, RefClassRegistry, UuTerm};
+use fdcare_core::ids::{ClaimId, Digest32, VintageRef, WorldKind};
 use fdcare_core::rights::assetbase::{
     AssetbaseCatalog, AssetbaseCore, AssetbaseError, CorePart, CoreSiteRecord, MAX_CONTENT_BYTES,
 };
+use fdcare_ledger::cas::{BoundedCasReadError, read_cas_verified_bounded};
 use fdcare_ledger::claims::{ClaimLedgerView, ClaimReadError};
-use fdcare_ledger::ledger::{Anchor, CellId, TraceSink};
-use fdcare_world::atlas::Atlas;
+use fdcare_ledger::ledger::{Anchor, CellId, LedgerReader, RecordKind, TraceSink};
+use fdcare_world::atlas::{Atlas, ClaimResolver};
 
 use crate::filesystem::FilesystemStore;
 
@@ -194,11 +196,21 @@ pub fn load_atlas(
         let size = claim.canonical_body_bytes().len();
         Ok((claim, size))
     })?;
+    let models = inventory_models(store, &view, core.sites(), &claims, sink)?;
     let mut atlas = Atlas::new(world).map_err(|error| {
-        AtlasReadError::new(error.code(), error.exit_code(), "atlas world is not admitted")
+        AtlasReadError::new(
+            error.code(),
+            error.exit_code(),
+            "atlas world is not admitted",
+        )
     })?;
     atlas
-        .import_opened(request.vintage, core, request.catalog, &claims)
+        .import_opened(
+            request.vintage,
+            core,
+            request.catalog,
+            &AtlasEvidence { claims, models },
+        )
         .map_err(|error| {
             AtlasReadError::new(
                 error.code(),
@@ -213,6 +225,95 @@ pub fn load_atlas(
         content,
         catalog: request.catalog.digest(),
     })
+}
+
+struct AtlasEvidence {
+    claims: BTreeMap<ClaimId, Claim>,
+    models: BTreeMap<ClaimId, Arc<RefClassRegistry>>,
+}
+
+impl ClaimResolver for AtlasEvidence {
+    fn resolve(&self, id: ClaimId) -> Option<&Claim> {
+        self.claims.get(&id)
+    }
+
+    fn inventory_registry(&self, id: ClaimId) -> Option<&RefClassRegistry> {
+        self.models.get(&id).map(Arc::as_ref)
+    }
+}
+
+/// An interval can cite a Sim model only through its own CELL-SITE witness
+/// at this anchor. Missing or unrelated evidence leaves the interval without
+/// a model (706). Corrupt authenticated bytes fail the read itself.
+fn inventory_models(
+    store: &mut FilesystemStore,
+    view: &ClaimLedgerView,
+    sites: &[CoreSiteRecord],
+    claims: &BTreeMap<ClaimId, Claim>,
+    sink: &mut dyn TraceSink,
+) -> Result<BTreeMap<ClaimId, Arc<RefClassRegistry>>, AtlasReadError> {
+    let mut models = BTreeMap::new();
+    let kind = store.identity().world().kind();
+    if kind != WorldKind::Sim || !view.is_register(CellId::Site) {
+        return Ok(models);
+    }
+    let mut cited = BTreeMap::<_, Vec<_>>::new();
+    for reference in sites.iter().filter_map(|site| site.attrs.get("inventory")) {
+        let id = reference.claim;
+        let claim = &claims[&id];
+        let at = &claim.time().recorded;
+        if claim.state() == KnowledgeState::Estimated
+            && matches!(claim.uu(), Some(UuTerm::ReferenceClass { .. }))
+            && matches!(claim.producer(), Producer::Register(r) if r.as_str() == CellId::Site.canonical_id())
+            && at.cell_id == CellId::Site.canonical_id()
+            && let Some(digest) = claim.provenance().input_set_digest
+            && view
+                .record(id)
+                .is_some_and(|r| r.deps.contains(&(CellId::Site, at.seq)))
+        {
+            cited
+                .entry((at.seq, at.recorded_at.as_micros(), digest))
+                .or_default()
+                .push(id);
+        }
+    }
+    if cited.is_empty() {
+        return Ok(models);
+    }
+    let records = LedgerReader::new(kind)
+        .read_at_anchor(store, CellId::Site, view.anchor(), sink)
+        .map_err(|e| {
+            AtlasReadError::new(
+                e.code(),
+                e.exit_code(),
+                "atlas site witness failed verification",
+            )
+        })?;
+    let mut remaining = MAX_ATLAS_CLAIM_BYTES;
+    for row in records {
+        let Some(ids) = cited.remove(&(row.seq, row.recorded.instant_us, row.body)) else {
+            continue;
+        };
+        if row.kind != RecordKind::Witness {
+            continue;
+        }
+        let bytes = read_cas_verified_bounded(store, kind, CellId::Site, row.body, 64 * 1024, 1)
+            .map_err(|e| match e {
+                BoundedCasReadError::LimitExceeded => malformed(),
+                BoundedCasReadError::Ledger(_) => corrupt(),
+            })?;
+        remaining = remaining.checked_sub(bytes.len()).ok_or_else(malformed)?;
+        if let Some(model) = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|s| RefClassRegistry::parse(s).ok())
+        {
+            let model = Arc::new(model);
+            for id in ids {
+                models.insert(id, Arc::clone(&model));
+            }
+        }
+    }
+    Ok(models)
 }
 
 /// Read every claim the sites name once, with its size. The sites stand in artifacts of `counts`

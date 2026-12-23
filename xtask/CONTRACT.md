@@ -185,6 +185,10 @@
     the General round-trip. A missing or changed count source fails the step. Child processes use
     the selected checkout with the parent's `CARGO_MANIFEST_DIR` removed. This check covers the count
     module alone and grants no ingest admission.
+    The `491` probe passes one Sim claim through G-UU with the isolated GB-32
+    registry, removes only the registry and checks 491/7 and its fix. It also
+    checks a missing term. The log binds source and registry digests and records
+    the claim ID and both outcomes in `wp06/uu-491.json`.
   - `e2e:forecast-register` also checks gym triage after live Sim registration. The
     historical clock must give an unavailable forecast source with `248`. At the
     cutoff from the registration receipt, triage must offer both unresolved scores.
