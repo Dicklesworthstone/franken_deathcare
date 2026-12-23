@@ -266,11 +266,11 @@ fn check_fix(env: &Envelope, catalog: &RefusalCatalog) -> Result<(), Error> {
         .map_err(|e| Error::contract_violation("refusal", e.to_string()))?;
     // The data and register readers redirect a missing source or digest mismatch to
     // 'why <code>': 'ledger verify' checks a cell, not what they read, and a planned
-    // command is no live fix.
+    // command is no live fix. 'public reproduce' reads the issuer mirror, not a cell.
     let redirected = matches!(r.code.as_u16(), 235 | 250)
         && matches!(
             env.verb().split(' ').next(),
-            Some("ask" | "atlas" | "data" | "demand")
+            Some("ask" | "atlas" | "data" | "demand" | "public")
         );
     let mut projected = EnvelopeRefusal::from_core_refusal(&expected);
     if redirected {
