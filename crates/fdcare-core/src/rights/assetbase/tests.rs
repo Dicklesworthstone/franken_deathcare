@@ -393,6 +393,71 @@ fn odbl_round_trip_keeps_geometry_separate_and_pins_exact_core() {
     );
 }
 
+/// The node is computed again from the rows and the catalog, so no other can stand in for it.
+#[test]
+fn a_recorded_lineage_node_has_to_be_the_artifacts_own() {
+    let catalog = catalog();
+    let core = |id| AssetbaseCore::build(vec![site(id)], &catalog, producer()).unwrap();
+    let (one, two) = (core(1), core(2));
+    let rows = vec![(SiteId::mint(1), geometry())];
+    let layer = AssetbaseOdbl::build(&one, rows, &catalog, producer()).unwrap();
+    let source = |id: &str| {
+        let source = SourceId::mint(id).unwrap();
+        (
+            catalog.source(&source).unwrap().manifest,
+            InputRole::ValueSource,
+        )
+    };
+    let own = |content: &[u8]| (Digest32::blake3(content), InputRole::Rendering);
+    for (provenance, contract, mut inputs, lane, class) in [
+        (
+            one.provenance(),
+            one.contract(),
+            vec![source("source-core"), own(one.content())],
+            LicenceLane::CoreT0T1,
+            OdblClass::NotDerived,
+        ),
+        (
+            layer.provenance(),
+            layer.contract(),
+            vec![
+                source("source-geometry"),
+                own(layer.content()),
+                (one.digest(), InputRole::KeyOnlyJoin),
+            ],
+            LicenceLane::OdblT1Sa,
+            OdblClass::DerivativeDatabase,
+        ),
+    ] {
+        inputs.sort();
+        let node = provenance.lineage();
+        assert_eq!(node.inputs, inputs);
+        assert_eq!(node.digest(), contract.lineage);
+        assert_eq!((provenance.lane(), node.odbl), (lane, class));
+        assert_eq!(provenance.label().has_share_alike(), class != OdblClass::NotDerived);
+        assert_eq!(provenance.check_recorded(Some(node)).unwrap(), class);
+        let refused = |node: Option<&LineageNode>| {
+            provenance.check_recorded(node).unwrap_err().code_u16()
+        };
+        assert_eq!(refused(None), 266);
+        assert_eq!(refused(Some(two.provenance().lineage())), 266);
+        assert_eq!(
+            refused(Some(&LineageNode {
+                odbl: OdblClass::CollectiveComponent,
+                ..node.clone()
+            })),
+            266
+        );
+        assert_eq!(
+            refused(Some(&LineageNode {
+                transform: Digest32::blake3(b"another transform"),
+                ..node.clone()
+            })),
+            266
+        );
+    }
+}
+
 #[test]
 fn odbl_rejects_absent_site_coordinate_overflow_and_unattributed_rights() {
     let catalog = catalog();

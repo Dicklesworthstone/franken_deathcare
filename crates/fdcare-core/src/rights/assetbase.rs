@@ -23,8 +23,10 @@ use super::{
 
 mod codec;
 mod parts;
+mod provenance;
 
 pub use parts::{CorePart, MAX_PARTS, PARTS_HEADER};
+pub use provenance::ArtifactProvenance;
 
 pub const CORE_FORMAT: &str = "FMT-ASSETBASE-CORE-1";
 pub const ODBL_FORMAT: &str = "FMT-ASSETBASE-ODBL-1";
@@ -505,6 +507,7 @@ struct ArtifactManifest {
     core: Option<Digest32>,
     count: usize,
     contract: CrossingContract,
+    provenance: ArtifactProvenance,
 }
 
 fn make_manifest(
@@ -516,45 +519,24 @@ fn make_manifest(
     producer: Digest32,
     source_ids: BTreeSet<SourceId>,
 ) -> Result<ArtifactManifest, AssetbaseError> {
-    let mut rights: Option<SourceRights> = None;
-    let mut manifests = BTreeSet::new();
-    for source_id in source_ids {
-        let source = catalog.source(&source_id)?;
-        rights = Some(match rights {
-            Some(previous) => previous.join(&source.rights),
-            None => source.rights.clone(),
-        });
-        manifests.insert(source.manifest);
-    }
-    let rights = rights.ok_or_else(invalid)?;
-    let mut rights_bytes = Vec::new();
-    rights.encode_canonical(&mut rights_bytes);
-    let manifests: Vec<_> = manifests.into_iter().collect();
-    let content_digest = Digest32::blake3(content);
-    let mut inputs: Vec<_> = manifests
+    let sources = source_ids
         .iter()
-        .map(|digest| (*digest, InputRole::ValueSource))
-        .collect();
-    inputs.push((content_digest, InputRole::Rendering));
-    if let Some(core_digest) = core {
-        inputs.push((core_digest, InputRole::KeyOnlyJoin));
-    }
-    inputs.sort();
-    inputs.dedup();
-    let lineage = LineageNode {
-        inputs,
-        transform: Digest32::blake3(format.as_bytes()),
-        odbl: if core.is_none() {
-            OdblClass::NotDerived
-        } else {
-            OdblClass::DerivativeDatabase
-        },
-    };
+        .map(|source| catalog.source(source))
+        .collect::<Result<Vec<_>, _>>()?;
+    let content_digest = Digest32::blake3(content);
+    let provenance = ArtifactProvenance::new(format, content_digest, core, sources)?;
+    let mut rights_bytes = Vec::new();
+    provenance.rights().encode_canonical(&mut rights_bytes);
     let contract = CrossingContract {
         schema: Digest32::blake3(format.as_bytes()),
         rights: Digest32::blake3(&rights_bytes),
-        lineage: lineage.digest(),
-        manifests,
+        lineage: provenance.lineage().digest(),
+        manifests: provenance
+            .inputs()
+            .iter()
+            .filter(|input| input.role == InputRole::ValueSource)
+            .map(|input| input.digest)
+            .collect(),
         determinism: DeterminismClass::Exact,
         producer,
         uncertainty: UncertaintyForm::Mixed,
@@ -567,6 +549,7 @@ fn make_manifest(
         core,
         count,
         contract,
+        provenance,
     })
 }
 
@@ -686,6 +669,10 @@ impl AssetbaseCore {
     #[must_use]
     pub fn contract(&self) -> &CrossingContract {
         &self.manifest.contract
+    }
+    #[must_use]
+    pub fn provenance(&self) -> &ArtifactProvenance {
+        &self.manifest.provenance
     }
 }
 
@@ -827,6 +814,10 @@ impl AssetbaseOdbl {
     #[must_use]
     pub fn contract(&self) -> &CrossingContract {
         &self.manifest.contract
+    }
+    #[must_use]
+    pub fn provenance(&self) -> &ArtifactProvenance {
+        &self.manifest.provenance
     }
 }
 

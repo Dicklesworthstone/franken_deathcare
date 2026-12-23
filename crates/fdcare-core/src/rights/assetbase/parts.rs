@@ -34,6 +34,11 @@ impl CorePart {
         &self.content
     }
 
+    #[must_use]
+    pub fn provenance(&self) -> &ArtifactProvenance {
+        &self.manifest.provenance
+    }
+
     /// How many of the list's sites, in order, this part holds.
     #[must_use]
     pub fn site_count(&self) -> usize {

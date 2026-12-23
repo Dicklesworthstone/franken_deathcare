@@ -203,6 +203,10 @@
       list; 514 different producers; 701 one site in two parts. `join` refuses
       parts of different source vintages 252; in a list such a part is already another catalog's, 235. A part that is
       not there is the caller's own refusal. An ODbL layer joins the whole vintage by the list's digest.
+      `provenance()` of a core, a part or a layer is its `ArtifactProvenance`: the `FMT-LINEAGE-1` node its contract
+      names by digest, every input with its licence standing, the joined rights and the lane, computed from the rows and
+      the pinned catalog on writing and again on opening. `check_recorded` holds a node read from a store to it: 266 when
+      there is none, or when it names other inputs, roles, another class or another transform.
       Opening rehashes manifest, content and catalog, reconstructs the complete `CrossingContract`, and rejects
       noncanonical metadata. Catalog access, terms, rights and lineage are pinned; ODbL geometry is separately
       bound to one core digest and joins only through typed opaque site IDs. Refusals include 235 (digest mismatch),
