@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::refusal::RefusalCatalog;
 use fdcare_core::rights::assetbase::{
-    AssetbaseCatalog, AssetbaseCore, CatalogSource, SiteKindTag, read_core_rows,
+    ArtifactProvenance, AssetbaseCatalog, AssetbaseCore, CatalogSource, SiteKindTag, read_core_rows,
 };
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
 use fdcare_core::rights::{AccessState, FreshnessState, LicenceLane, SourceRights};
 use fdcare_core::time::{CivilDate, DcInstant};
 
-use super::{FOLDERS, STAGING, execute_subcommand as check_crossings};
+use super::{CORE_LINEAGE, FOLDERS, ODBL_LINEAGE, STAGING, execute_subcommand as check_crossings};
 use crate::day1_manifest::rewrite_cross_header;
 use crate::demand::{tree_digest, write};
 use crate::e2e::log::{JsonValue, parse_json};
@@ -40,7 +40,7 @@ const OSM: (&str, &str) = ("4.03", "synthetic-osm-2026");
 const CLAIMS: [&str; 4] = ["location-17", "capacity-17", "location-42", "operator-42"];
 
 /// One change to a sound set of crossings, and the refusal it must meet.
-const CASES: [(&str, u16); 27] = [
+const CASES: [(&str, u16); 30] = [
     ("crossing-internal-source-as-core", 265),
     ("crossing-row-changed", 251),
     ("crossing-rights-forged", 251),
@@ -63,6 +63,9 @@ const CASES: [(&str, u16); 27] = [
     ("core-source-unlisted", 250),
     ("core-part-gone", 250),
     ("core-parts-reordered", 251),
+    ("core-lineage-gone", 266),
+    ("core-lineage-of-another", 266),
+    ("odbl-lineage-changed", 235),
     ("odbl-core-gone", 250),
     ("odbl-foreign-site", 254),
     ("odbl-file-in-core", 517),
@@ -198,6 +201,23 @@ fn publish(dir: &Path, content: (&str, &str), manifest: &[u8], rows: &[u8]) -> R
     write(
         &atlas.join(format!("{lane}/manifests/{}.json", name(manifest))),
         manifest,
+    )
+}
+
+/// The same, with the lineage node the writer files beside the artifact.
+fn file(
+    dir: &Path,
+    content: (&str, &str),
+    manifest: &[u8],
+    rows: &[u8],
+    provenance: &ArtifactProvenance,
+) -> Result<(), String> {
+    publish(dir, content, manifest, rows)?;
+    let lane = content.0.split('/').next().unwrap_or_default();
+    let node = provenance.lineage();
+    write(
+        &dir.join(format!("atlas/{lane}/lineage/{}.bin", node.digest())),
+        &node.to_canonical_bytes(),
     )
 }
 
@@ -428,7 +448,13 @@ fn change(case: &str, dir: &Path) -> Result<(), String> {
         let sites = read_core_rows(rows().as_bytes(), &sources).map_err(err)?;
         let built = AssetbaseCore::build(sites, &sources, producer).map_err(err)?;
         aside(dir, &only(&atlas.join("core/manifests"))?)?;
-        publish(dir, core, &built.manifest_bytes(), built.content())
+        file(
+            dir,
+            core,
+            &built.manifest_bytes(),
+            built.content(),
+            built.provenance(),
+        )
     };
     // Beside the core, the same two sites as a vintage in two parts.
     let divide = || -> Result<AssetbaseCore, String> {
@@ -443,9 +469,21 @@ fn change(case: &str, dir: &Path) -> Result<(), String> {
             .map_err(err)?;
         let list = AssetbaseCore::join(parts, &sources).map_err(err)?;
         for part in list.parts() {
-            publish(dir, core, &part.manifest_bytes(), part.content())?;
+            file(
+                dir,
+                core,
+                &part.manifest_bytes(),
+                part.content(),
+                part.provenance(),
+            )?;
         }
-        publish(dir, core, &list.manifest_bytes(), list.content())?;
+        file(
+            dir,
+            core,
+            &list.manifest_bytes(),
+            list.content(),
+            list.provenance(),
+        )?;
         Ok(list)
     };
     let edit =
@@ -557,6 +595,23 @@ fn change(case: &str, dir: &Path) -> Result<(), String> {
                 &Digest32::blake3(turned.as_bytes()).to_hex(),
             )?;
             publish(dir, core, manifest.as_bytes(), turned.as_bytes())
+        }
+        "core-lineage-gone" => aside(dir, &only(&atlas.join(CORE_LINEAGE))?).map(drop),
+        // A sound node, under its own digest, in the place of the one that is missing.
+        "core-lineage-of-another" => {
+            aside(dir, &only(&atlas.join(CORE_LINEAGE))?)?;
+            let other = only(&atlas.join(ODBL_LINEAGE))?;
+            let name = other.file_name().ok_or("an unnamed file")?;
+            write(
+                &atlas.join(CORE_LINEAGE).join(name),
+                &fs::read(&other).map_err(err)?,
+            )
+        }
+        "odbl-lineage-changed" => {
+            let path = only(&atlas.join(ODBL_LINEAGE))?;
+            let mut bytes = fs::read(&path).map_err(err)?;
+            *bytes.last_mut().ok_or("an empty node")? ^= 1;
+            write(&path, &bytes)
         }
         "odbl-core-gone" => aside(dir, &only(&atlas.join("core/manifests"))?).map(drop),
         "odbl-foreign-site" => reseal(dir, odbl, |rows| swap(rows, "SiteId:17", "SiteId:99"), same),
@@ -768,7 +823,8 @@ pub fn e2e_script() -> Script {
             Expect::ok(),
             &[
                 ("/ok", yes()),
-                ("/atlas/unreferenced", n(1)),
+                // The rows and the lineage node, both without the manifest that names them.
+                ("/atlas/unreferenced", n(2)),
                 ("/atlas/unfinished", n(1)),
             ],
         ),
@@ -789,7 +845,7 @@ pub fn e2e_script() -> Script {
     steps.push(phase("unchanged", Expect::ok(), &[("/unchanged", yes())]));
     Script {
         name: "m0-crossings".to_owned(),
-        description: "The compiled ingest binary captures snapshots and writes both atlas layers; main opens them against the airlock row and the source registry. Twenty-seven copies, each with one change and otherwise fitting digests, refuse by their own code".to_owned(),
+        description: "The compiled ingest binary captures snapshots and writes both atlas layers; main opens them against the airlock row and the source registry. Thirty copies, each with one change and otherwise fitting digests, refuse by their own code".to_owned(),
         world_id: "sim-m0-crossings-001".to_owned(),
         seed: SEED,
         steps,
@@ -849,11 +905,25 @@ mod tests {
         let sources = catalog(&dir.join("core.jsonl")).unwrap();
         let sites = read_core_rows(rows().as_bytes(), &sources).unwrap();
         let core = AssetbaseCore::build(sites, &sources, producer()).unwrap();
-        publish(&dir, FOLDERS[0], &core.manifest_bytes(), core.content()).unwrap();
+        file(
+            &dir,
+            FOLDERS[0],
+            &core.manifest_bytes(),
+            core.content(),
+            core.provenance(),
+        )
+        .unwrap();
         let osm = catalog(&dir.join("osm.jsonl")).unwrap();
         let points = read_odbl_rows(geometry().as_bytes()).unwrap();
         let layer = AssetbaseOdbl::build(&core, points, &osm, producer()).unwrap();
-        publish(&dir, FOLDERS[2], &layer.manifest_bytes(), layer.content()).unwrap();
+        file(
+            &dir,
+            FOLDERS[2],
+            &layer.manifest_bytes(),
+            layer.content(),
+            layer.provenance(),
+        )
+        .unwrap();
         dir
     }
 
@@ -916,15 +986,15 @@ mod tests {
         assert_eq!((atlas.unreferenced, atlas.unfinished), (0, 0));
     }
 
-    /// A crash leaves whole content without a manifest, and a file never given a name. Neither is a
-    /// crossing, and neither blocks the ones that are.
+    /// A crash leaves rows and a lineage node without a manifest, and a file never given a name.
+    /// None is a crossing, and none blocks the ones that are.
     #[test]
     fn an_interrupted_write_is_counted_and_not_opened() {
         let dir = bench("interrupted");
         change("interrupted", &dir).unwrap();
         let atlas = check(&dir).unwrap().atlas.unwrap();
         assert_eq!((atlas.cores.len(), atlas.odbl.len()), (1, 0));
-        assert_eq!((atlas.unreferenced, atlas.unfinished), (1, 1));
+        assert_eq!((atlas.unreferenced, atlas.unfinished), (2, 1));
 
         // The content is still held to its name.
         let content = only(&dir.join("atlas/odbl/jsonl")).unwrap();

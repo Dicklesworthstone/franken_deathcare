@@ -371,7 +371,7 @@
     airlock row, a source's lane and admission from `registries/sources.toml`; every digest is taken again, down to
     the stored snapshots an atlas names. Any file of another kind refuses `517`. The scenario writes its crossings
     with the compiled binary, except the OpenStreetMap snapshot, which no command captures yet, then changes one
-    thing in each of 27 copies. It passes only while the airlock row admits the build of this tree. The stricter
+    thing in each of 30 copies. It passes only while the airlock row admits the build of this tree. The stricter
     rights a published atlas needs are checked by `fdcare atlas`, not here.
   - `cli_reads` (`xtask/src/cli_reads.rs`, BD-059/BD-060, `cli-reads-fixture`): `e2e:m0-ask-list` pages `ask list`
     against identities scanned from the registry text, through a later and a forged registry; `e2e:m0-firewall-cli`
@@ -385,6 +385,12 @@
     or missing source and a configured archive. The scored forecast is settled by the seed, through the library call
     behind the operator's command; `forecast resolve` itself is only seen to refuse `318`, because its permitted path
     needs an operator's own host.
+  - `reads_access` (`xtask/src/reads_access.rs`, bead 1.77, `reads-access-fixture`, `e2e:m0-reads-access`): the atlas,
+    demand and law fixtures in one sandbox. Its own phases follow the command a census prints to the rights of the
+    core it counted, and compare the sources, observation time and lineage node named there with the files on disk;
+    read the share-alike layer beside that core, which refuses release `267`; and read copies whose node is missing or
+    another artifact's (`266`), changed (`235`), or whose manifest claims the other lane (`265`). The rows are the
+    synthetic skeleton and the coordinates are made up. No release bundle exists at M0, so none is accepted here.
   - `wp09` (`xtask/src/wp09.rs`, bead 1.87, `wp09-fixture`, `e2e:wp-09-m0`): the atlas skeleton, its census and the
     demand importer in one sandbox, seven synthetic sites whose places meet the synthetic releases in every way they
     can. The steps of BD-043, BD-044 and BD-045 file what the next one reads; the phases of this module then ask for

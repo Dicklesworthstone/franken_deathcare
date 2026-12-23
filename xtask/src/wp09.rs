@@ -41,13 +41,13 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn list<'a>(value: &'a JsonValue, path: &[&str]) -> Result<&'a [JsonValue], String> {
+pub(crate) fn list<'a>(value: &'a JsonValue, path: &[&str]) -> Result<&'a [JsonValue], String> {
     at(value, path)
         .and_then(JsonValue::as_array)
         .ok_or_else(|| format!("missing {}", path.join(".")))
 }
 
-fn only<'a>(value: &'a JsonValue, path: &[&str]) -> Result<&'a JsonValue, String> {
+pub(crate) fn only<'a>(value: &'a JsonValue, path: &[&str]) -> Result<&'a JsonValue, String> {
     match list(value, path)? {
         [row] => Ok(row),
         rows => Err(format!("{} rows at {}, not 1", rows.len(), path.join("."))),
@@ -67,7 +67,7 @@ fn stated(answer: &JsonValue, id: &str) -> Result<String, String> {
 }
 
 /// The answer of a read that gave one, whether or not something in it is stale or missing.
-fn answered((exit, stdout, stderr): Output) -> Result<JsonValue, String> {
+pub(crate) fn answered((exit, stdout, stderr): Output) -> Result<JsonValue, String> {
     if !matches!(exit, 0 | 4) {
         return Err(format!("exit {exit}: {stdout}{stderr}"));
     }

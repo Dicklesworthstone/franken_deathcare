@@ -3473,13 +3473,13 @@ pub fn check_envelopes_e2e_script() -> Script {
         .and_then(|e| {
             e.with_json_path(
                 "/goldens_manifest_digest",
-                JsonValue::str("16792344cfde4b51da20a7f68179e6eb76ac4a114483c64118d1fedf09140715"),
+                JsonValue::str("d3978a646452e4177f1fdf659be6dc3d9c590462e1f2f710d3784c157f240a8b"),
             )
         })
         .and_then(|e| {
             e.with_json_path(
                 "/full_manifest_digest",
-                JsonValue::str("003b1f8eba62a2d71b83fa71d5476324bc70af3112d15deffbc5f7d43c3e81bd"),
+                JsonValue::str("65cbd6c5248ac97568e9f2940c7524b22f24365baf9e0cff0620fb1939686188"),
             )
         })
         .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))
@@ -7340,6 +7340,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::cli_reads::ask_script(),
         crate::cli_reads::firewall_script(),
         crate::linked_reads::e2e_script(),
+        crate::reads_access::e2e_script(),
         crate::wp09::e2e_script(),
         crate::trust_base::script(),
         crate::verb_behavior::e2e_script(),

@@ -5,7 +5,7 @@
 //! producer of the active airlock row. No file name, label or digest found in a file is believed:
 //! digests are taken again from the bytes, and `registries/sources.toml` says which sources are
 //! admitted and how wide a lane each may have. An atlas is accepted only with the snapshots it was
-//! built from.
+//! built from and the lineage node (`FMT-LINEAGE-1`) its contract names.
 //!
 //! Any other file in an atlas store refuses 517, the kinds of later milestones included. What the
 //! operator commands store without a producer (a WONDER or StatCan capture) is checked only where an
@@ -24,11 +24,11 @@ use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::refusal::RefusalCatalog;
 use fdcare_core::registry::{Milestone, SourceRow, load_sources, parse_toml};
 use fdcare_core::rights::assetbase::{
-    AssetbaseCatalog, AssetbaseCore, AssetbaseError, AssetbaseOdbl, CatalogSource,
-    MAX_CONTENT_BYTES,
+    ArtifactProvenance, AssetbaseCatalog, AssetbaseCore, AssetbaseError, AssetbaseOdbl,
+    CatalogSource, MAX_CONTENT_BYTES,
 };
 use fdcare_core::rights::source_manifest::SourceManifest;
-use fdcare_core::rights::{CrossingContract, LicenceLane, OdblClass};
+use fdcare_core::rights::{CrossingContract, LicenceLane, LineageNode, OdblClass};
 
 use crate::airlock_artifact::{
     ArtifactFailure, MAX_CAS_BLOB_BYTES, MAX_CROSSING_BYTES, MAX_MANIFEST_BYTES,
@@ -41,12 +41,16 @@ use crate::formats::validate_text_format_payload;
 const USAGE: &str = "Usage: xtask check-crossings --store DIR [--crossing FILE] [--atlas DIR --catalog FILE [--catalog FILE]...] [--closure-receipt FILE] [--json]\n";
 const CORE: &str = "core";
 const ODBL: &str = "odbl";
+const CORE_LINEAGE: &str = "core/lineage";
+const ODBL_LINEAGE: &str = "odbl/lineage";
 /// The folders of an atlas store, and the one kind of file each holds.
-const FOLDERS: [(&str, &str); 4] = [
+const FOLDERS: [(&str, &str); 6] = [
     ("core/csv", "csv"),
     ("core/manifests", "json"),
     ("odbl/jsonl", "jsonl"),
     ("odbl/manifests", "json"),
+    (CORE_LINEAGE, "bin"),
+    (ODBL_LINEAGE, "bin"),
 ];
 /// Where the writer stages a file before it has its name. Main never reads there.
 const STAGING: &str = ".pending";
@@ -110,7 +114,8 @@ pub struct Artifact {
 pub struct Atlas {
     pub cores: Vec<Artifact>,
     pub odbl: Vec<Artifact>,
-    /// Intact content whose manifest was never published: an interrupted write, finished by a retry.
+    /// Intact content and lineage nodes that no published manifest names: an interrupted write,
+    /// finished by a retry.
     pub unreferenced: usize,
     pub unfinished: usize,
 }
@@ -251,6 +256,7 @@ impl Reader<'_> {
         }
         let mut atlas = Atlas::default();
         let mut cores = BTreeMap::new();
+        let mut nodes = BTreeSet::new();
         let parts = files.artifacts(CORE, "csv", &catalogs)?;
         for part in &parts {
             // A vintage in parts is a core that lists others of this store.
@@ -279,6 +285,7 @@ impl Reader<'_> {
                 ));
             }
             self.wrote(part.digest, core.contract())?;
+            nodes.insert(files.recorded(part.digest, core.provenance())?);
             atlas.cores.push(Artifact {
                 digest: part.digest,
                 core: None,
@@ -296,6 +303,7 @@ impl Reader<'_> {
                 AssetbaseOdbl::open(&part.manifest, part.digest, &part.rows, part.catalog, core)
                     .map_err(|e| of(part.digest, e))?;
             self.wrote(part.digest, layer.contract())?;
+            nodes.insert(files.recorded(part.digest, layer.provenance())?);
             atlas.odbl.push(Artifact {
                 digest: part.digest,
                 core: Some(joined),
@@ -303,12 +311,14 @@ impl Reader<'_> {
                 sources: part.catalog.sources().len(),
             });
         }
+        // Two artifacts of the same rows name one node, so it is struck off only here.
+        files.found.retain(|key, _| !nodes.contains(key));
         for ((_, digest), path) in &files.found {
             if Digest32::blake3(&read_input(path, MAX_CONTENT_BYTES as u64, "atlas")?) != *digest {
                 return Err(refuse(
                     235,
                     digest,
-                    "content without a manifest has changed",
+                    "a file that no manifest names has changed",
                 ));
             }
         }
@@ -416,6 +426,35 @@ impl Files {
             self.found.remove(&(contents, rows));
         }
         Ok(parts)
+    }
+
+    /// Where the lineage node of an opened artifact stands, once it proves to be the artifact's own.
+    fn recorded(
+        &self,
+        artifact: Digest32,
+        provenance: &ArtifactProvenance,
+    ) -> Result<(&'static str, Digest32), Refusal> {
+        let folder = if provenance.lane() == LicenceLane::OdblT1Sa {
+            ODBL_LINEAGE
+        } else {
+            CORE_LINEAGE
+        };
+        let key = (folder, provenance.lineage().digest());
+        let node = match self.found.get(&key) {
+            None => None,
+            Some(path) => {
+                let bytes = read_input(path, MAX_MANIFEST_BYTES as u64, "atlas")?;
+                if Digest32::blake3(&bytes) != key.1 {
+                    return Err(refuse(235, artifact, "its lineage node has changed"));
+                }
+                let node = LineageNode::decode_canonical(&bytes);
+                Some(node.map_err(|_| refuse(251, artifact, "its lineage node is malformed"))?)
+            }
+        };
+        provenance
+            .check_recorded(node.as_ref())
+            .map_err(|refusal| refuse(refusal.code_u16(), artifact, refusal.detail))?;
+        Ok(key)
     }
 }
 

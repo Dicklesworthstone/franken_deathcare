@@ -54,7 +54,7 @@ pub const TRACE_LOG: &str = "m0-reads-law/fdcare-trace.jsonl";
 /// Exact aspect deleted in the planted missing-row coverage step.
 const DELETED_ASPECT: &str = "preneed_retention_deposit_cancellation";
 
-const USAGE: &str = "Usage: xtask m0-reads-law-fixture <seed|head-baseline|rules-show|rules-evaluate-08|rules-evaluate-09|rules-outside-sim-indeterminate|rules-replay-ceiling-524|rules-stale-114|rules-coverage|rules-coverage-delete-row|reserved-acts-docs|reserved-acts-verify|doctor-law-pack|unknown-topic-346|unknown-flag-346-and-fix|head-after|audit>\n";
+const USAGE: &str = "Usage: xtask m0-reads-law-fixture <seed|head-baseline|rules-show|rules-evaluate-08|rules-evaluate-09|rules-outside-sim-indeterminate|rules-replay-ceiling-524|rules-stale-114|rules-coverage|rules-coverage-delete-row|reserved-acts-docs|reserved-acts-verify|doctor-law-pack|unknown-topic-346|unknown-topic-and-fix|later-topic-524|unknown-flag-346-and-fix|head-after|audit>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -500,6 +500,37 @@ fn verify_reserved_acts_and_topics(root: &Path) -> Result<String, String> {
     ))
 }
 
+/// A misspelt topic refuses `346`, and the refusal's own command, run as printed, finds the edition.
+fn unknown_topic_and_fix(root: &Path, binary: &Path) -> Result<String, String> {
+    let misspelt = "rules show --jur US-TX --topic preneeed --date 2026-12-01";
+    let argv: Vec<String> = misspelt.split(' ').map(str::to_owned).collect();
+    let (exit, stdout, _) = invoke_fdcare(root, binary, &argv, None, None)?;
+    let refused = parse_json(stdout.trim()).map_err(err)?;
+    let field = |path: &[&str]| at(&refused, path).and_then(JsonValue::as_str);
+    if exit != 2 || field(&["refusal", "code"]) != Some("FDCARE-REF-346") {
+        return Err(format!("a misspelt topic answered {exit}: {stdout}"));
+    }
+    let fix = ["refusal", "fix_cmd"];
+    let verb = field(&[fix[0], fix[1], "verb"]).ok_or("the refusal names no command")?;
+    let mut followed: Vec<String> = verb.split(' ').map(str::to_owned).collect();
+    for word in at(&refused, &[fix[0], fix[1], "argv"])
+        .and_then(JsonValue::as_array)
+        .ok_or("the command has no arguments")?
+    {
+        followed.push(word.as_str().ok_or("an argument is not text")?.to_owned());
+    }
+    let (exit, stdout, stderr) = invoke_fdcare(root, binary, &followed, None, None)?;
+    let shown = parse_json(stdout.trim()).map_err(err)?;
+    let edition = at(&shown, &["data", "rules", "edition"]).and_then(JsonValue::as_str);
+    let (0, Some(edition)) = (exit, edition) else {
+        return Err(format!("{followed:?} answered {exit}: {stdout}{stderr}"));
+    };
+    Ok(format!(
+        "{{\"ok\":true,\"refused_with\":346,\"followed\":\"{}\",\"edition\":\"{edition}\"}}\n",
+        json_escape(&followed.join(" ")),
+    ))
+}
+
 /// Mistyped flag (`--jurs US-TX`) refuses `FDCARE-REF-346` (exit `2`) with a runnable `fix_cmd`
 /// that executes with exit `0` (`fdc-n7lk` + `BD-308`).
 fn unknown_flag_and_runnable_fix(root: &Path, binary: &Path) -> Result<(i32, String, String), String> {
@@ -615,6 +646,10 @@ pub fn execute_in_sandbox(
         "unknown-flag-346-and-fix" => fdcare_bin
             .ok_or_else(|| "the real fdcare binary is required (FDCARE_BIN)".to_owned())
             .and_then(|bin| unknown_flag_and_runnable_fix(&root, bin)),
+        "unknown-topic-and-fix" => fdcare_bin
+            .ok_or_else(|| "the real fdcare binary is required (FDCARE_BIN)".to_owned())
+            .and_then(|bin| unknown_topic_and_fix(&root, bin))
+            .map(ok),
         "audit" => audit(&root).map(ok),
         _ => run_cli_phase(&root, phase, fdcare_bin),
     };
@@ -708,6 +743,13 @@ fn run_cli_phase(
         ),
         "doctor-law-pack" => (
             vec!["doctor".into(), "--component".into(), "law_pack".into()],
+            None,
+        ),
+        "later-topic-524" => (
+            "rules show --jur US-TX --topic ftc-civil-penalty"
+                .split(' ')
+                .map(str::to_owned)
+                .collect(),
             None,
         ),
         "unknown-topic-346" => (

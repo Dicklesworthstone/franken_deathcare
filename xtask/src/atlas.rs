@@ -32,7 +32,7 @@ const CYCLE: u64 = 168;
 const NATIONAL: u64 = 1_000;
 const RENDERS: u64 = 10_000;
 const RENDER_SEED: &str = "43";
-const USAGE: &str = "Usage: xtask atlas-fixture <seed|seed-national|seed-places|renders|lint|node-known|node-unknown|neg-naked-number|neg-planted-scenario|neg-osm-id|neg-odbl-value|neg-manifest-byte|gaps|gaps-replay|gaps-state|gaps-access|gaps-expired|data-gaps|data-gaps-geo|neg-gaps-row|neg-gaps-cursor|search-state|search-kind|rules|unchanged>\n";
+const USAGE: &str = "Usage: xtask atlas-fixture <seed|seed-national|seed-places|renders|lint|node-known|node-unknown|neg-naked-number|neg-planted-scenario|neg-osm-id|neg-odbl-value|neg-manifest-byte|gaps|gaps-replay|gaps-state|gaps-access|gaps-every-access|gaps-expired|data-gaps|data-gaps-geo|neg-gaps-row|neg-gaps-cursor|search-state|search-kind|rules|unchanged>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -280,9 +280,11 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// `INV-ATLAS-4` over every published core artifact, and a positive control for each refusal.
+/// `INV-ATLAS-4` over every published core artifact, and a positive control for each refusal. The
+/// third file of an artifact, its lineage node, is digests and roles in binary.
 fn lint(dir: &Path) -> Result<String, String> {
-    let files = files_under(&dir.join("artifacts/core"))?;
+    let mut files = files_under(&dir.join("artifacts/core/manifests"))?;
+    files.extend(files_under(&dir.join("artifacts/core/csv"))?);
     let mut bytes = 0;
     for path in &files {
         let content = fs::read(path).map_err(err)?;
@@ -339,6 +341,16 @@ fn lab(repo_root: &Path, args: &[&std::ffi::OsStr]) -> Result<(i32, String, Stri
     ))
 }
 
+/// What the program printed, and its exit status.
+pub(crate) fn answer(command: &mut Command) -> Result<(i32, String, String), String> {
+    let out = command.output().map_err(err)?;
+    Ok((
+        out.status.code().unwrap_or(5),
+        String::from_utf8(out.stdout).map_err(err)?,
+        String::from_utf8(out.stderr).map_err(err)?,
+    ))
+}
+
 pub(crate) struct Reader<'a> {
     pub(crate) root: &'a Path,
     pub(crate) dir: PathBuf,
@@ -346,18 +358,16 @@ pub(crate) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    pub(crate) fn call(
-        &self,
-        args: &[&str],
-        epoch: &str,
-        artifacts: &Path,
-        manifest: &str,
-    ) -> Result<(i32, String, String), String> {
+    /// The compiled program over the seeded partition and atlas. A caller sets a variable again to
+    /// have it read something else.
+    pub(crate) fn command(&self, args: &[&str], epoch: &str) -> Result<Command, String> {
+        let manifest = fs::read_to_string(self.dir.join("manifest.txt")).map_err(err)?;
         let binary = self.binary.canonicalize().map_err(err)?;
         if binary.file_stem().and_then(|stem| stem.to_str()) != Some("fdcare") {
             return Err("refusing to invoke a binary other than fdcare".into());
         }
-        let out = Command::new(binary)
+        let mut command = Command::new(binary);
+        command
             .env_clear()
             .current_dir(self.root)
             .args(args)
@@ -369,23 +379,34 @@ impl Reader<'_> {
             .env("FDCARE_TENANT", TENANT)
             .env("FDCARE_TRACE_LOG", self.dir.join("fdcare-trace.jsonl"))
             .envs([crate::e2e::run::TRACE_KEY])
-            .env("FDCARE_ATLAS_ROOT", artifacts)
-            .env("FDCARE_ATLAS_MANIFEST", manifest)
+            .env("FDCARE_ATLAS_ROOT", self.dir.join("artifacts"))
+            .env("FDCARE_ATLAS_MANIFEST", manifest.trim())
             .env("FDCARE_ATLAS_VINTAGE", VINTAGE)
             .env("FDCARE_ATLAS_SOURCES", self.dir.join("sources.jsonl"))
-            .env("SOURCE_DATE_EPOCH", epoch)
-            .output()
-            .map_err(err)?;
-        Ok((
-            out.status.code().unwrap_or(5),
-            String::from_utf8(out.stdout).map_err(err)?,
-            String::from_utf8(out.stderr).map_err(err)?,
-        ))
+            .env(
+                "FDCARE_ATLAS_ODBL_SOURCES",
+                self.dir.join("odbl-sources.jsonl"),
+            )
+            .env("SOURCE_DATE_EPOCH", epoch);
+        Ok(command)
+    }
+
+    pub(crate) fn call(
+        &self,
+        args: &[&str],
+        epoch: &str,
+        artifacts: &Path,
+        manifest: &str,
+    ) -> Result<(i32, String, String), String> {
+        let mut command = self.command(args, epoch)?;
+        command
+            .env("FDCARE_ATLAS_ROOT", artifacts)
+            .env("FDCARE_ATLAS_MANIFEST", manifest);
+        answer(&mut command)
     }
 
     pub(crate) fn read(&self, args: &[&str], epoch: &str) -> Result<(i32, String, String), String> {
-        let manifest = fs::read_to_string(self.dir.join("manifest.txt")).map_err(err)?;
-        self.call(args, epoch, &self.dir.join("artifacts"), manifest.trim())
+        answer(&mut self.command(args, epoch)?)
     }
 
     /// Follow every page of one census query and return its raw pages, rows and census digest.
@@ -553,6 +574,19 @@ const STATES: [(&str, &str); 9] = [
     ("not_applicable", "NotApplicable"),
 ];
 
+/// Every value `--access` takes. A forbidden source is asked for by its policy.
+const ACCESS: [&str; 9] = [
+    "BulkDownload",
+    "PublicIndividualDocument",
+    "PublicOnRequest",
+    "OperatorControlled",
+    "Licensed",
+    "RestrictedPartner",
+    "NotCollected",
+    "UnknownAvailability",
+    "Forbidden:synthetic-policy",
+];
+
 /// The second census: count the generating rule's rows directly.
 /// `expired` means the observation instant lies past every validity window.
 fn expected_census(truth: &TruthTable, expired: bool) -> Cells {
@@ -613,15 +647,19 @@ fn printed_census(rows: &[JsonValue]) -> Result<Cells, String> {
     Ok(cells)
 }
 
-fn census_report(expected: &Cells, census: &Census) -> Result<(bool, String), String> {
-    let printed = printed_census(&census.rows)?;
-    let differing = expected
+fn differing_cells(expected: &Cells, printed: &Cells) -> usize {
+    expected
         .keys()
         .chain(printed.keys())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter(|key| expected.get(*key) != printed.get(*key))
-        .count();
+        .count()
+}
+
+fn census_report(expected: &Cells, census: &Census) -> Result<(bool, String), String> {
+    let printed = printed_census(&census.rows)?;
+    let differing = differing_cells(expected, &printed);
     let count = |cells: &Cells| {
         cells
             .values()
@@ -639,6 +677,32 @@ fn census_report(expected: &Cells, census: &Census) -> Result<(bool, String), St
             count(expected),
             census.pages.len(),
             census.digest,
+        ),
+    ))
+}
+
+/// `atlas gaps --access` for every state there is, against the generating rule. A state no source of
+/// the skeleton has lists nothing, and `Forbidden` is one of them: no such source enters an atlas.
+fn every_access(reader: &Reader<'_>) -> Result<(bool, String), String> {
+    let expected = expected_census(&read_truth(&reader.dir)?, false);
+    let (mut differing, mut listed, mut empty) = (0, 0, Vec::new());
+    for state in ACCESS {
+        let printed = printed_census(&reader.census(&["--access", state], OBSERVED)?.rows)?;
+        let mut wanted = expected.clone();
+        wanted.retain(|_, cell| cell.access.contains_key(state));
+        differing += differing_cells(&wanted, &printed);
+        listed += printed.len();
+        if printed.is_empty() {
+            empty.push(format!("\"{state}\""));
+        }
+    }
+    let ok = differing == 0 && listed != 0;
+    Ok((
+        ok,
+        format!(
+            "{{\"ok\":{ok},\"states\":{},\"rows_listed\":{listed},\"differing_cells\":{differing},\"without_rows\":[{}]}}\n",
+            ACCESS.len(),
+            empty.join(","),
         ),
     ))
 }
@@ -892,6 +956,7 @@ fn run(
             let census = reader.census(&["--access", "PublicOnRequest"], OBSERVED)?;
             census_report(&expected, &census).map(verdict)
         }
+        "gaps-every-access" => every_access(&reader).map(verdict),
         "gaps-expired" => {
             let census = reader.census(&[], expired)?;
             if file("census.jsonl")?.contains(&census.digest) {

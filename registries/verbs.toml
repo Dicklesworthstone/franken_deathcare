@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "a4cea8a4325cf0f9a9e702f33ce2748294ecf8f5761bef284396eea9f9024872"
+digest = "13eb6f072de7e2e733551e3ee45c6b87b241efb7efa6fbd8692cdac4095ca616"
 
 [[verb]]
 id = "verb-doctor"
@@ -681,7 +681,7 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [101, 221, 226, 230, 232, 234, 235, 238, 244, 248, 250, 251, 252, 255, 257, 258, 259, 260, 265, 271, 308, 325, 345, 346, 494, 524, 526, 618, 726]
+refusals = [101, 108, 221, 226, 230, 232, 234, 235, 238, 244, 248, 250, 251, 252, 253, 254, 255, 257, 258, 259, 260, 265, 266, 267, 271, 308, 325, 345, 346, 494, 514, 524, 526, 618, 701, 726]
 exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
@@ -689,8 +689,8 @@ confirm_digest = false
 grant_flags = []
 args = []
 flags = ["--artifact", "--json", "--sink", "--world"]
-summary = "Inspect authenticated retained capture rights, provenance and destination label checks."
-examples = ["fdcare data rights show --artifact <tape-entry-id> --json", "fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json", "fdcare data rights show --artifact <tape-entry-id> --sink public_release --json"]
+summary = "Inspect the authenticated rights, provenance and destination label checks of a capture or atlas artifact."
+examples = ["fdcare data rights show --artifact <tape-entry-id> --json", "fdcare data rights show --artifact <tape-entry-id> --sink agent_context --json", "fdcare data rights show --artifact <tape-entry-id> --sink public_release --json", "fdcare data rights show --artifact atlas:<manifest-digest> --json"]
 mistakes = ["omitting --json when scripting `data rights show`"]
 dont = ["label checks do not authorize release or establish a verified derived view", "never pass raw personal data or target Real worlds (325)"]
 mcp = { cluster = "data", profile = "extended" }
