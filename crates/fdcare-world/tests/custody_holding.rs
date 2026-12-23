@@ -250,13 +250,13 @@ fn a_future_or_late_act_cannot_cancel_exposure() {
 #[test]
 fn the_schedule_counts_the_same_exposure_even_with_an_inflated_event_limit() {
     let [s0, mut s1, s2] = build_s0_s1_s2_schedules();
-    let check = |s| check_custody_schedule(s, &mut NoopCustodyTraceSink);
-    let clean = check(&s0);
+    let mut sink = NoopCustodyTraceSink;
+    let clean = check_custody_schedule(&s0, &mut sink);
     assert!(clean.passed);
     assert_eq!(clean.ex1_body_hours, 0);
-    let swap = check(&s2);
+    let swap = check_custody_schedule(&s2, &mut sink);
     assert!(!swap.passed && swap.refusal_codes.contains(&121));
-    let baseline = check(&s1);
+    let baseline = check_custody_schedule(&s1, &mut sink);
     assert_eq!(baseline.ex1_body_hours, 30);
     assert!(baseline.refusal_codes.contains(&122));
     let movement = s1
@@ -276,7 +276,7 @@ fn the_schedule_counts_the_same_exposure_even_with_an_inflated_event_limit() {
         })
         .unwrap();
     *movement = u32::MAX;
-    let forged = check(&s1);
+    let forged = check_custody_schedule(&s1, &mut sink);
     assert!(!forged.passed && forged.refusal_codes.contains(&122));
     assert_eq!(forged.ex1_body_hours, 30);
     assert_eq!(forged.daily_tuples, clean.daily_tuples);
