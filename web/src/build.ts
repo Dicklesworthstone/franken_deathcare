@@ -109,6 +109,9 @@ const js = `<script>${[
   `{const h=location.hash.slice(1),n=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0];`,
   `if(h&&(!n||n.type==="navigate")){let id="",gone=false;try{id=decodeURIComponent(h)}catch(e){}`,
   `R.classList.add("going","arriving");addEventListener("load",()=>R.classList.remove("arriving"));`,
+  // A chapter's picture is asked for from here, first, as on the chapter's own page. Left to its lazy loading, it was
+  // asked for only once the page was there: on a phone slowed four times it came 0.8 s after the chapter's words.
+  `if(${JSON.stringify(chapters.map((c) => c.id))}.includes(id)){const l=document.createElement("link");l.rel="preload";l.as="image";l.href="/media/scene/"+id+".webp";l.fetchPriority="high";document.head.append(l)}`,
   `const go=()=>{if(gone)return;const t=document.getElementById(id),parsed=document.readyState!=="loading";`,
   `if(!parsed&&!(t&&(t.closest("section")||t).nextElementSibling)){requestAnimationFrame(go);return}`,
   `gone=true;try{if(t){t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}finally{R.classList.remove("going")}};`,
