@@ -29,7 +29,7 @@ export const chapter: Chapter = {
   blurb: `Explore example cooler demand for ${grouped(countyCount)} US counties using Census deaths, CDC seasons and a queue model.`,
   alt: "The United States drawn as points of light, one per county. Choose a county for a cooler demand scenario.",
 };
-const art = `<div class="lights" data-fig="lights"><img src="/media/scene/atlas.webp" width="1600" height="1000" alt="" loading="lazy" decoding="async"><canvas class="still" aria-hidden="true"></canvas><canvas class="moving" aria-hidden="true"></canvas><div class="tip" hidden></div></div>`;
+const art = `<div class="lights" data-fig="lights"><img src="/media/scene/atlas.webp" width="1600" height="1004" alt="" loading="lazy" decoding="async"><canvas class="still" aria-hidden="true"></canvas><canvas class="moving" aria-hidden="true"></canvas><div class="tip" hidden></div></div>`;
 
 /* ---------- The planner's first answer ---------- */
 const at = (name: string) => census.fields.indexOf(name);

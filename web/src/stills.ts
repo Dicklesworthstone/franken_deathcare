@@ -227,6 +227,8 @@ export async function studio() {
     lights: (size: [number, number], box: [number, number, number], type?: string) => page.evaluate((o) => (window as unknown as Window_).lights(o), { size, box, points, type }),
     /** The national twin, on the coldest day unless told otherwise. */
     country: (o: Country, type?: string) => page.evaluate((v) => (window as unknown as Window_).country(v), { event: storm, ...o, type }),
+    /** The country's height on the lights' map for a width of 1. */
+    height: Math.max(...points.map((p) => p[1]!)),
     close: () => browser.close(),
   };
 }
@@ -235,7 +237,7 @@ if (import.meta.main) {
   const only = process.argv.slice(2);
   const out = resolve(root, "media/scene");
   mkdirSync(out, { recursive: true });
-  const { shoot, bench, lights, country, close } = await studio();
+  const { shoot, bench, lights, country, height, close } = await studio();
   const save = (name: string, url: string) => {
     const data = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
     writeFileSync(join(out, `${name}.webp`), data);
@@ -250,6 +252,13 @@ if (import.meta.main) {
     if (!only.length || only.includes(`bench-${id}-square`)) save(`bench-${id}-square`, await bench({ id, size: [1000, 1000], phone: true }));
   }
   for (const [name, o] of Object.entries(countries)) if (!only.length || only.includes(name)) save(name, await country(o));
-  if (!only.length || only.includes("atlas")) save("atlas", await lights([1600, 1000], [80, 45, 1440]));
+  if (!only.length || only.includes("atlas")) {
+    // The live map (figures/lights.ts) is centered and spans 97% of the box's width or 97% of its height, whichever
+    // is less, and this picture is shown under it with object-fit: contain. Shaped like the country with the same
+    // margin, the picture lies where the live map draws in a box of any shape, desktop's or a phone's.
+    const [w, wide] = [1600, 1600 * 0.97];
+    const h = Math.round(w * height);
+    save("atlas", await lights([w, h], [(w - wide) / 2, (h - wide * height) / 2, wide]));
+  }
   await close();
 }
