@@ -778,6 +778,17 @@ fn unit_json(unit: &ProjectedRemainsUnit, transfer: Option<&(DcInstant, Deadline
         ("observation_mismatches", int(unit.observation_mismatches)),
         ("authorization_records", int(unit.authorization_count)),
     ];
+    if let Some(breach) = unit.holding_breach {
+        fields.push(("holding_breach", object(vec![
+            ("since", s(instant(breach.started_at))),
+            ("due", s(instant(breach.due_at))),
+            ("observed_at", s(instant(breach.observed_at))),
+            ("limit_hours", int(breach.limit_hours)),
+            ("basis", s("provisional_sim_ambient")),
+            ("refusal", s("FDCARE-REF-122")),
+            ("blocking", JsonValue::Bool(true)),
+        ])));
+    }
     if let Some((given, deadline)) = transfer {
         fields.push((
             "pending_transfer",
@@ -819,6 +830,15 @@ fn holds_for<'a>(
         }
     }
     for u in &units {
+        if u.holding_breach.is_some() {
+            let id = format!("HOLDING-U-{}", u.unit.as_u64());
+            holds.insert(id.clone(), HoldItem {
+                kind: HoldKind::Interlock,
+                id,
+                predicate: "clock_breach".to_owned(),
+                clears_on: "no Sim clearance available".to_owned(),
+            });
+        }
         if let CustodyState::CustodyUnknown { investigation, .. } = &u.custody {
             let id = format!("D-{}", investigation.as_u64());
             holds.insert(
@@ -1089,6 +1109,10 @@ fn case_show(
                 instant(holding_clock_due(since))
             );
         }
+        if let Some(breach) = u.holding_breach {
+            let _ = write!(text, "  Sim holding deadline {} missed, observed {} (122, blocked)",
+                instant(breach.due_at), instant(breach.observed_at));
+        }
         text.push('\n');
     }
     for h in &holds {
@@ -1180,6 +1204,18 @@ fn ops_snapshot(
         .hwm(CellId::OperationJournal)
         .map(|(seq, _)| seq);
     let (clocks, running) = clocks_digest(proj);
+    let missed = proj.units.values().filter(|u| u.holding_breach.is_some()).count();
+    let mut clock_fields = vec![
+        ("digest", s(clocks.to_hex())),
+        ("running", count(running)),
+        ("default_limit_hours", int(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)),
+    ];
+    if missed > 0 {
+        clock_fields.push(("unresolved_holding_breaches", count(missed)));
+        clock_fields.push(("custody_digest_v3", s(
+            proj.cell_state_digest_v3(RegisterCellKind::Custody).to_hex()
+        )));
+    }
     let mut deadlines = holding_clock_deadlines(proj.units.values());
     let mut transfers = Vec::new();
     let capacities = site_capacities(proj);
@@ -1263,14 +1299,7 @@ fn ops_snapshot(
         ("projection_digest", s(reg.view.output_digest.to_hex())),
         ("state_digest", s(proj.state_digest().to_hex())),
         ("registers", registers),
-        (
-            "clocks",
-            object(vec![
-                ("digest", s(clocks.to_hex())),
-                ("running", count(running)),
-                ("default_limit_hours", int(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)),
-            ]),
-        ),
+        ("clocks", object(clock_fields)),
         (
             "reservations",
             object(vec![
@@ -1364,6 +1393,9 @@ fn ops_snapshot(
         proj.cases.len(),
         proj.units.len(),
     );
+    if missed > 0 {
+        let _ = writeln!(text, "unresolved Sim holding breaches {missed} (122, blocked)");
+    }
     text.push_str(&transfer_text);
     for case in shown_cases {
         let _ = writeln!(
