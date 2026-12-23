@@ -112,6 +112,65 @@ for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
   close.observe(el);
 }
 
+// Chapters off the screen are left out of the first layout (.skim, build.ts and home.css), at about a chapter's height,
+// and laid out here one at a time (.whole) while the page is still, nearest the screen first. What the screen shows
+// stays where it is as a chapter above it takes its own height.
+const skim = document.documentElement.classList.contains("skim");
+const parts = [...(document.querySelector("main")?.children ?? [])];
+/** Whether an element is in a chapter not laid out yet. Asked where it is, the browser would lay the chapter out then. */
+const aside = (el: Element) => skim && !!el.closest(".chapter:not(.whole)");
+/** Lays out the chapters among `group` not laid out yet, keeping what the screen shows in place. */
+const settle = (group: Element[]) => {
+  const fresh = group.filter((p) => p.classList.contains("chapter") && !p.classList.contains("whole"));
+  if (!fresh.length) return;
+  // The part at the top of the screen, or for a chapter being laid out its opener: the chapter's own box moves by its
+  // opener's margin as the chapter is laid out, the opener does not.
+  let shown = parts.find((p) => p.getBoundingClientRect().bottom > 0);
+  if (shown && fresh.includes(shown)) shown = shown.firstElementChild ?? shown;
+  const before = shown?.getBoundingClientRect().top ?? 0;
+  for (const p of fresh) p.classList.add("whole");
+  const moved = (shown?.getBoundingClientRect().top ?? 0) - before;
+  if (Math.abs(moved) > 0.5) scrollBy({ top: moved, behavior: "instant" });
+};
+if (skim) {
+  const gap = (p: Element) => {
+    const r = p.getBoundingClientRect();
+    return r.bottom < 0 ? -r.bottom : Math.max(0, r.top - innerHeight);
+  };
+  const lay = () => {
+    const left = parts.filter((p) => p.classList.contains("chapter") && !p.classList.contains("whole"));
+    if (!left.length) return;
+    if (performance.now() - scrolled < 150) {
+      setTimeout(lay, 150);
+      return;
+    }
+    // A busy page delivers its scroll events late: the frame decides, and the chapter is laid out just after it.
+    requestAnimationFrame(() => {
+      if (performance.now() - scrolled < 150) {
+        setTimeout(lay, 150);
+        return;
+      }
+      setTimeout(() => {
+        settle([left.reduce((a, b) => (gap(b) < gap(a) ? b : a))]);
+        requestIdleCallback(lay, { timeout: 500 });
+      }, 0);
+    });
+  };
+  requestAnimationFrame(() => setTimeout(lay, 0));
+}
+/** Lays out the chapters a link's move goes past and the one it leads into, and the one after, before the browser
+ *  works out where the move ends: a chapter coming in at its own height on the way would move the place it leads to. A
+ *  jump (reduced motion) goes past nothing. */
+const pave = (target: Element) => {
+  if (!skim) return;
+  const there = parts.findIndex((p) => p.contains(target));
+  if (there < 0) return;
+  const here = parts.findIndex((p) => p.getBoundingClientRect().bottom > 0);
+  const jump = matchMedia("(prefers-reduced-motion: reduce)").matches || here < 0;
+  const [from, to] = jump ? [there, there + 1] : [Math.min(here, there), Math.max(here, there + 1)];
+  settle(parts.slice(from, to + 1));
+};
+
 // Entrances come in as they reach the screen, watched from the page's head (build.ts) since before the page was parsed.
 // A link within the page glides there (site.css), half a second past chapters still waiting for their entrances, and
 // arrived with the place it leads to still hidden, coming in for most of a second after; on a busy phone the screen
@@ -141,7 +200,7 @@ const prepare = (target: Element) => {
   const top = target.getBoundingClientRect().top;
   for (const img of document.querySelectorAll("img")) {
     // A picture not laid out (in a part of the page that is hidden) has an empty box at the top of the screen.
-    if (!img.getBoundingClientRect().width || !within(img, top, top + innerHeight * 1.25)) continue;
+    if (aside(img) || !img.getBoundingClientRect().width || !within(img, top, top + innerHeight * 1.25)) continue;
     img.loading = "eager";
     void img.decode().catch(() => {});
   }
@@ -161,20 +220,24 @@ for (const kind of ["pointerdown", "focusin"]) {
 const entrances = (target: Element) => {
   const top = target.getBoundingClientRect().top;
   const end = top + innerHeight * 1.25;
-  for (const el of document.querySelectorAll(".reveal:not(.seen)")) if (within(el, Math.min(0, top), Math.max(innerHeight, end))) el.classList.add("seen");
+  for (const el of document.querySelectorAll(".reveal:not(.seen)")) if (!aside(el) && within(el, Math.min(0, top), Math.max(innerHeight, end))) el.classList.add("seen");
 };
 /** A press or click that will move this page: not one opening the link in another tab or window. */
 const plain = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 addEventListener("pointerdown", (event: PointerEvent) => {
   const chosen = event.pointerType === "mouse" || (event.target as Element | null)?.closest?.(".menu nav");
   const target = chosen && plain(event) ? destination(event) : null;
-  if (target) entrances(target);
+  if (!target) return;
+  pave(target);
+  entrances(target);
+  prepare(target);
 });
 addEventListener("click", (event: MouseEvent) => {
   // Not one handled already either. Entrances a press has started are passed over here.
   if (event.defaultPrevented || !plain(event)) return;
   const target = destination(event);
   if (!target) return;
+  pave(target);
   entrances(target);
   prepare(target);
 });

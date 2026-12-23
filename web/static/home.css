@@ -612,6 +612,19 @@
 .chapter {
   --accent: linear-gradient(100deg, color-mix(in srgb, var(--c) 48%, #fff) 0%, var(--c) 55%, color-mix(in srgb, var(--c) 78%, #ff9a5c) 100%);
 }
+/* A chapter not laid out yet (.skim, set in the page's head, build.ts) is left out of the layout while it is off the
+   screen, at about a chapter's height, until home.ts lays it out (.whole). Contained so, the page lays out and paints
+   as it does whole: every box in it lands in the same place, desktop and phone, and nothing reaches out of a chapter
+   to be cut off by it. */
+.skim main > .chapter:not(.whole) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4400px;
+}
+@media (max-width: 860px) {
+  .skim main > .chapter:not(.whole) {
+    contain-intrinsic-block-size: auto 5400px;
+  }
+}
 .opener {
   position: relative;
   isolation: isolate;

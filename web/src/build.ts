@@ -100,6 +100,13 @@ function share(name: string, alt: string): Shell["share"] {
 }
 const js = `<script>${[
   `const R=document.documentElement;R.classList.add("js");`,
+  // Chapters off the screen are left out of the first layout (.skim, home.css) and laid out one by one once the page
+  // is shown (home.ts). Laid out whole first, the home page painted nothing for 3.8 s on a phone slowed four times;
+  // skimmed, it painted at 1.6 s. Only on a fresh visit: a reload or a return puts the page back where it was, which
+  // needs every chapter at its own height. Only where the browser keeps what is on the screen in place when a part of
+  // the page above it changes height (overflow-anchor): elsewhere a chapter above would jump the page as it came in.
+  `{const n=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0];`,
+  `if(window.CSS&&CSS.supports("content-visibility","auto")&&CSS.supports("overflow-anchor","auto")&&(!n||n.type==="navigate"))R.classList.add("skim")}`,
   // A link to a place in the page followed from elsewhere (/#custody, as the address reads after the chapter menu is
   // used) opens the page there. The browser moves there itself as soon as it has the place, gliding (site.css): on a
   // phone slowed four times the top of the site showed for three seconds, then the page glided 24,000 px down to the
@@ -114,7 +121,7 @@ const js = `<script>${[
   `if(${JSON.stringify(chapters.map((c) => c.id))}.includes(id)){const l=document.createElement("link");l.rel="preload";l.as="image";l.href="/media/scene/"+id+".webp";l.fetchPriority="high";document.head.append(l)}`,
   `const go=()=>{if(gone)return;const t=document.getElementById(id),parsed=document.readyState!=="loading";`,
   `if(!parsed&&!(t&&(t.closest("section")||t).nextElementSibling)){requestAnimationFrame(go);return}`,
-  `gone=true;try{if(t){t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}finally{R.classList.remove("going")}};`,
+  `gone=true;try{if(t){t.closest(".chapter")?.classList.add("whole");t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}finally{R.classList.remove("going")}};`,
   `requestAnimationFrame(go);document.addEventListener("DOMContentLoaded",go)}}`,
   // Entrances (.reveal, home.css) come in as they reach the screen. They are watched from here, as the parser adds
   // them, a frame at a time until the page is parsed: watched from home.ts, a module that runs once the whole page is
@@ -123,11 +130,12 @@ const js = `<script>${[
   // script after its opener), or at the place a link leads to. The script that moves the page there says so (landed),
   // and the entrances on the screen start then: left to the watching, which takes three frames far apart while the
   // parser works, a chapter page's headline came in a third to most of a second after its picture on a phone slowed
-  // four times. The move has just worked out their styles, hidden, so they still fade in from the first frame.
+  // four times. The move has just worked out their styles, hidden, so they still fade in from the first frame. A
+  // chapter not laid out yet is passed over: asked where its entrances are, the browser would lay it out there and then.
   `if(window.IntersectionObserver){const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){io.unobserve(e.target);e.target.classList.add("seen")}},{rootMargin:"0px 0px -6% 0px",threshold:.02}),watched=new WeakSet,`,
   `look=()=>{const b=document.body;if(!b||R.classList.contains("going")||b.dataset.start&&!b.classList.contains("at"))return;for(const el of document.getElementsByClassName("reveal"))if(!watched.has(el)){watched.add(el);io.observe(el)}},`,
   `loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look);`,
-  `document.addEventListener("landed",()=>{for(const el of document.getElementsByClassName("reveal")){const r=el.getBoundingClientRect();if(r.height&&r.bottom>0&&r.top<innerHeight*.94)el.classList.add("seen")}})}`,
+  `document.addEventListener("landed",()=>{const s=R.classList.contains("skim");for(const el of document.getElementsByClassName("reveal")){if(s&&el.closest(".chapter:not(.whole)"))continue;const r=el.getBoundingClientRect();if(r.height&&r.bottom>0&&r.top<innerHeight*.94)el.classList.add("seen")}})}`,
 ].join("")}</script>`;
 const engineMeta = engineFiles.map(([name, path]) => `<meta name="wasm-${name}" content="${path}">`).join("");
 const head = `${js}${engineMeta}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
@@ -152,7 +160,7 @@ for (const c of chapters) {
   if (end < 0 || opener.includes("<section", 1) || !opener.includes(`id="${c.id}"`) || body.split(`id="${c.id}"`).length !== 2) {
     throw new Error(`chapter ${c.id}: expected one opener section holding the chapter's anchor`);
   }
-  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";const t=document.getElementById(${JSON.stringify(c.id)});if(t){t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}}finally{document.body.classList.add("at")}</script>`;
+  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";const t=document.getElementById(${JSON.stringify(c.id)});if(t){t.closest(".chapter")?.classList.add("whole");t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}}finally{document.body.classList.add("at")}</script>`;
   // The first picture the reader sees here is the chapter's own, not the opening scene's still far above it: that one
   // is fetched first and at once, the still after it (still eagerly, so scrolling up never finds the scene blank).
   const art = `/media/scene/${c.id}.webp`;
