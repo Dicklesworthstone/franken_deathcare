@@ -2280,6 +2280,8 @@ pub fn parse_toml(input: &str) -> Result<TomlDocument, RegistryError> {
 }
 
 struct Parser<'a> {
+    /// The document as text, to read one character of a string; `bytes` is the same document.
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     line: usize,
@@ -2288,6 +2290,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     const fn new(input: &'a str) -> Self {
         Self {
+            src: input,
             bytes: input.as_bytes(),
             pos: 0,
             line: 1,
@@ -2594,20 +2597,17 @@ impl<'a> Parser<'a> {
             }
             return Ok(());
         }
+        if b < 0x80 {
+            out.push(char::from(b));
+            return Ok(());
+        }
+        // One character, read from the text where it starts. Checking all the rest of the document
+        // as UTF-8 for each character made a read quadratic: 1.7 GB of checking for the 68 KB
+        // time-zone table, 27 GB for the verbs golden. The document is a `str`, so `get` refuses
+        // only a start inside a character, as that check did.
         let start = self.pos - 1;
-        let rest_bytes = self
-            .bytes
-            .get(start..)
-            .ok_or_else(|| RegistryError::Parse {
-                line: self.line,
-                message: "string slice out of bounds".to_owned(),
-            })?;
-        let rest = std::str::from_utf8(rest_bytes).map_err(|_| RegistryError::Parse {
-            line: self.line,
-            message: "invalid UTF-8 in basic string".to_owned(),
-        })?;
-        let Some(ch) = rest.chars().next() else {
-            return self.err("empty UTF-8 slice in basic string");
+        let Some(ch) = self.src.get(start..).and_then(|rest| rest.chars().next()) else {
+            return self.err("invalid UTF-8 in basic string");
         };
         for _ in 0..ch.len_utf8().saturating_sub(1) {
             self.bump();
@@ -2974,6 +2974,31 @@ mod tests {
         let doc = parse_toml("a = \"\"\"x \\\n\n\ny\"\"\"\nb = 1\nc = \"\n").unwrap_err();
         assert!(
             matches!(doc, RegistryError::Parse { line: 6, .. }),
+            "{doc:?}"
+        );
+    }
+
+    #[test]
+    fn a_basic_string_reads_characters_of_every_width_where_they_stand() {
+        let read = |text: &str| {
+            parse_toml(text).map(|doc| {
+                ["a", "b"].map(|key| doc.get(key).and_then(TomlValue::as_str).map(str::to_owned))
+            })
+        };
+        // One, two, three and four bytes, beside escapes, the widest last before the quotes; and a
+        // multi-line string across two lines, so that the line numbers of what follows still count.
+        let text =
+            "a = \"x\u{e9}\u{20ac}\\t\u{1f56f}\"\nb = \"\"\"\u{e9}\\u00e9\n\u{1f56f}\"\"\"\n";
+        assert_eq!(
+            read(text).unwrap(),
+            [
+                Some("x\u{e9}\u{20ac}\t\u{1f56f}".to_owned()),
+                Some("\u{e9}\u{e9}\n\u{1f56f}".to_owned())
+            ]
+        );
+        let doc = parse_toml(&format!("{text}c = \"\n")).unwrap_err();
+        assert!(
+            matches!(doc, RegistryError::Parse { line: 4, .. }),
             "{doc:?}"
         );
     }
