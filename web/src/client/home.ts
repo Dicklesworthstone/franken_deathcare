@@ -1,4 +1,4 @@
-/** The page's behaviour: entrances, the chapter marker, and figures that load as they come near. */
+/** The page's behaviour: entrances along a link's glide, the chapter marker, and figures that load as they come near. */
 
 import { figures } from "virtual:figures";
 
@@ -100,18 +100,7 @@ for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
   close.observe(el);
 }
 
-const shown = new IntersectionObserver(
-  (entries) => {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      shown.unobserve(e.target);
-      e.target.classList.add("seen");
-    }
-  },
-  { rootMargin: "0px 0px -6% 0px", threshold: 0.02 },
-);
-for (const el of document.querySelectorAll(".reveal")) shown.observe(el);
-
+// Entrances come in as they reach the screen, watched from the page's head (build.ts) since before the page was parsed.
 // A link within the page glides there (site.css), half a second past chapters still waiting for their entrances, and
 // arrived with the place it leads to still hidden, coming in for most of a second after; on a busy phone the screen
 // stayed nearly black meanwhile. As the link is followed, all the glide passes and a screen and a bit of the place it
@@ -129,11 +118,7 @@ addEventListener("click", (event: MouseEvent) => {
     const r = el.getBoundingClientRect();
     return r.bottom > from && r.top < to;
   };
-  for (const el of document.querySelectorAll(".reveal:not(.seen)")) {
-    if (!within(el, Math.min(0, top), Math.max(innerHeight, end))) continue;
-    shown.unobserve(el);
-    el.classList.add("seen");
-  }
+  for (const el of document.querySelectorAll(".reveal:not(.seen)")) if (within(el, Math.min(0, top), Math.max(innerHeight, end))) el.classList.add("seen");
   for (const img of document.querySelectorAll("img")) if (within(img, top, end)) void img.decode().catch(() => {});
 });
 

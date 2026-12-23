@@ -98,7 +98,11 @@ function share(name: string, alt: string): Shell["share"] {
   };
   return { src: file(name) ?? file("home") ?? "/media/share/home.jpg", wide: file(`${name}-wide`) ?? file("home-wide"), alt };
 }
-const js = `<script>document.documentElement.classList.add("js")</script>`;
+// Entrances (.reveal, home.css) come in as they reach the screen. They are watched from here, as the parser adds them,
+// a frame at a time until the page is parsed: watched from home.ts, a module that runs once the whole page is parsed,
+// a reader who scrolled in the first seconds on a phone slowed four times found the screen empty for four seconds. On
+// a chapter's page nothing counts as on screen until the page is shown at the chapter (the script after its opener).
+const js = `<script>document.documentElement.classList.add("js");if(window.IntersectionObserver){const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){io.unobserve(e.target);e.target.classList.add("seen")}},{rootMargin:"0px 0px -6% 0px",threshold:.02}),watched=new WeakSet,look=()=>{const b=document.body;if(!b||b.dataset.start&&!b.classList.contains("at"))return;for(const el of document.getElementsByClassName("reveal"))if(!watched.has(el)){watched.add(el);io.observe(el)}},loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look)}</script>`;
 const engineMeta = engineFiles.map(([name, path]) => `<meta name="wasm-${name}" content="${path}">`).join("");
 const head = `${js}${engineMeta}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ ...o, version: asset }));
@@ -122,10 +126,7 @@ for (const c of chapters) {
   if (end < 0 || opener.includes("<section", 1) || !opener.includes(`id="${c.id}"`) || body.split(`id="${c.id}"`).length !== 2) {
     throw new Error(`chapter ${c.id}: expected one opener section holding the chapter's anchor`);
   }
-  // The opener's entrances start here too, two frames on, so the first frame has them out and they come in as on the
-  // home page: left to home.ts, which runs once the whole page is parsed, the chapter's headline and text came in two
-  // seconds after its picture on a phone slowed four times. The script follows the opener, its previous sibling.
-  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";document.getElementById(${JSON.stringify(c.id)})?.scrollIntoView({block:"start",behavior:"instant"});const o=document.currentScript?.previousElementSibling;if(o)requestAnimationFrame(()=>requestAnimationFrame(()=>{for(const e of o.querySelectorAll(".reveal"))e.classList.add("seen")}))}}finally{document.body.classList.add("at")}</script>`;
+  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";document.getElementById(${JSON.stringify(c.id)})?.scrollIntoView({block:"start",behavior:"instant"})}}finally{document.body.classList.add("at")}</script>`;
   // The first picture the reader sees here is the chapter's own, not the opening scene's still far above it: that one
   // is fetched first and at once, the still after it (still eagerly, so scrolling up never finds the scene blank).
   const art = `/media/scene/${c.id}.webp`;
