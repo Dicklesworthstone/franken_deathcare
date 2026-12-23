@@ -497,9 +497,8 @@ fn capture(repo_root: &Path, of: &Document, document: &[u8]) -> Result<SourceMan
     manifest.content_sha256 = Sha256::digest(document);
     manifest.terms_sha256 = Sha256::digest(TERMS);
     manifest.rights.terms = TermsStatus::Confirmed(Digest32::blake3(TERMS));
-    manifest.capture_status = CaptureStatus::Captured {
-        url: url(of),
-        http_status: 200,
+    manifest.capture_status = CaptureStatus::Fixture {
+        fixture_id: format!("synthetic-{}", of.name),
         byte_len: document.len() as u64,
     };
     Ok(manifest)
@@ -611,10 +610,10 @@ impl Ingest {
     /// Have the binary find the cells of a template in a release.
     fn locate(
         &self,
+        of: &Document,
         manifest: &[u8],
         document: &[u8],
         template: &[u8],
-        filed: &str,
         as_of: &str,
     ) -> Result<Output, String> {
         self.call(&[
@@ -628,9 +627,11 @@ impl Ingest {
             "--template-digest",
             &Digest32::blake3(template).to_hex(),
             "--filed",
-            filed,
+            of.filed,
             "--as-of",
             as_of,
+            "--document-url",
+            &url(of),
         ])
     }
 

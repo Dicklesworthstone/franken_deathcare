@@ -406,7 +406,8 @@
     first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's
     `default_timeout_s`. That is a few runs of an unoptimized build on one machine, not a throughput figure.
   - `sci` (`xtask/src/sci.rs`, BD-006, `KAT-DC-19`, `sci-fixture`, `e2e:sci-rollforward`): SCI's published FY2025
-    amounts in a synthetic carrier document, retained, rolled forward and replayed by the `fdcare-ingest` binary. The
+    amounts in a synthetic carrier document, retained, rolled forward and replayed by the `fdcare-ingest` binary. Its
+    manifests say `Fixture`, and so does every mirror made from them. The
     10-K is not filed here, so the scenario is not an SEC reproduction and does not pass `GATE-PUB-01`.
     `sci::gate` (BD-040, `e2e:gate-pub-01`, phases `pub-*`) runs that gate's clauses over three such documents with
     79 published figures: extraction coverage, the issuer mirror, the eight identities, nine months of 2026 and
@@ -428,7 +429,8 @@
     the digest a witness accepts first. `outcome` prints the observations of the first filing that states the
     quarter. The scenario reads six synthetic releases, registers twelve forecasts under the local stand-in, settles
     them at scores worked out beforehand and takes a batch through the compiled `fdcare forecast register`. Its
-    numbers are made up and its witness is no evidence to anyone else, so clause (c) stays open. `fdcare forecast
+    numbers are made up and its witness is no evidence to anyone else, so clause (c) stays open. A plan for a Shadow
+    world refuses these releases (`308`), because they say that they are a test's. `fdcare forecast
     register` takes Sim worlds only, so a Shadow batch can be frozen and witnessed but not yet registered with it.
   - `day1_manifest` (`xtask/src/day1_manifest.rs`, `[H] BD-003`, `check-day1-manifest`), `pool_read`
     (`xtask/src/pool_read.rs`, `[H] BD-017`, `check-pool-read`), and `sealer_redteam`

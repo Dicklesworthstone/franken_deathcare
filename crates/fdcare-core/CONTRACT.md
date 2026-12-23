@@ -222,7 +222,9 @@
       base year and every row repeats it; `history` needs that year named. Refusals: 235 pinned file or rows changed;
       251 shape, version, unknown issuer, period after filing, repeated cell; 261 two bases in a series or a sum, or no
       base named; 144 an identity that does not foot or a residual that is not the one left; 250 no such history; 265
-      lane or rights other than public core. A mirror says what was read from a filing's bytes. It does not say who
+      lane or rights other than public core. Each filing carries its manifest's word on how it was obtained:
+      `Captured`, `OperatorProvided` or `Fixture`. `holds_fixtures` is for readers, which take figures from a test's
+      filings in Sim and Replay only. A mirror says what was read from a filing's bytes. It does not say who
       published them, and it converts, rounds and fills in nothing. Version 1 is the first, so version 0 refuses 251.
     - `rights::firewall` (BD-036; pure functions, no I/O): `Sensitivity` (App. F.4 `Public < Internal < Tenant <
       Vault`), `LaneLabel` (`SourceRights` + sensitivity + §7.4 tenant set (BD-223) + distribution riders; `join`

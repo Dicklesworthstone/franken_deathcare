@@ -20,8 +20,8 @@ use std::path::Path;
 use fdcare_core::ids::Digest32;
 use fdcare_core::rights::SourceRights;
 use fdcare_core::rights::issuer_mirror::{
-    Cell, Filing, Identity, IssuerMirror, MAX_CELLS, MAX_FILINGS, Parts, Published, Rounding,
-    Series, Unit,
+    Capture, Cell, Filing, Identity, IssuerMirror, MAX_CELLS, MAX_FILINGS, Parts, Published,
+    Rounding, Series, Unit,
 };
 use fdcare_core::rights::source_manifest::wire::{JsonValue, parse_json};
 
@@ -225,6 +225,8 @@ impl Gathered {
             filed: report.filed(),
             as_of: report.as_of(),
             stale: manifest.freshness.is_stale(),
+            capture: Capture::of(&manifest.capture_status)
+                .ok_or_else(|| invalid("a retained filing says it was never captured"))?,
             bundle,
             manifest: manifest.canonical_digest(),
             document: manifest.cas_blake3,

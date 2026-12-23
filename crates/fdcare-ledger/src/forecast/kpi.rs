@@ -101,6 +101,17 @@ impl From<SourceResolutionRefusal> for KpiRefusal {
     }
 }
 
+/// Made-up filings are for Sim and Replay. A forecast from them in Shadow would be taken for a real one.
+fn check_world(mirror: &IssuerMirror, world: WorldKind) -> Result<(), KpiRefusal> {
+    if mirror.holds_fixtures() && !matches!(world, WorldKind::Sim | WorldKind::Replay) {
+        return Err(KpiRefusal::new(
+            308,
+            format!("the mirror holds filings made up for a test, and the world is {world:?}"),
+        ));
+    }
+    Ok(())
+}
+
 fn invalid(detail: impl fmt::Display) -> KpiRefusal {
     KpiRefusal::new(248, detail.to_string())
 }
@@ -439,6 +450,7 @@ impl KpiVector {
         if plan.author.kind == PrincipalKind::Baseline {
             return Err(invalid("a reference cannot be the author of a vector"));
         }
+        check_world(mirror, plan.world)?;
         let latest = latest_filing(mirror, plan, last)?;
         let seen = format!(
             "figures of issuer {} filed through {}, mirror {}",
@@ -689,6 +701,7 @@ impl KpiVector {
     /// A later filing never stands in for it. Refuses 250 when no filing prints the quarter or the first
     /// one leaves an asked figure out, and 261 when it states the figure on another comparable base only.
     pub fn observations(&self, release: &IssuerMirror) -> Result<String, KpiRefusal> {
+        check_world(release, self.world)?;
         let parts = release.parts();
         let mine: BTreeMap<&str, _> = parts
             .series

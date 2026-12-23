@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::TermsStatus;
 use fdcare_core::rights::source_manifest::wire::{JsonValue, parse_json};
+use fdcare_ingest::issuer_mirror::{Capture, IssuerMirror};
 use fdcare_ingest::snapshot::{CaptureStatus, SourceManifest};
 
 const MANIFEST: &str = include_str!(
@@ -141,9 +142,8 @@ impl Bench {
         manifest.content_sha256 = Sha256::digest(page.as_bytes());
         manifest.terms_sha256 = Sha256::digest(TERMS.as_bytes());
         manifest.rights.terms = TermsStatus::Confirmed(Digest32::blake3(TERMS.as_bytes()));
-        manifest.capture_status = CaptureStatus::Captured {
-            url: URL.into(),
-            http_status: 200,
+        manifest.capture_status = CaptureStatus::Fixture {
+            fixture_id: "synthetic-locate".into(),
             byte_len: page.len() as u64,
         };
         let bench = Self {
@@ -173,22 +173,36 @@ impl Bench {
     }
 
     fn locate_pinned(&self, template: &str, pin: Digest32) -> Output {
+        self.locate_at(template, pin, "2026-11-30", Some(URL))
+    }
+
+    fn locate_at(&self, template: &str, pin: Digest32, as_of: &str, url: Option<&str>) -> Output {
         self.put("template", template);
-        self.run(
-            "edgar-locate",
-            &[
-                ("--manifest", "manifest"),
-                ("--data", "page"),
-                ("--template", "template"),
-                ("--template-digest", &pin.to_hex()),
-                ("--filed", "2026-10-28"),
-                ("--as-of", "2026-11-30"),
-            ],
-        )
+        let pin = pin.to_hex();
+        let mut flags = vec![
+            ("--manifest", "manifest"),
+            ("--data", "page"),
+            ("--template", "template"),
+            ("--template-digest", pin.as_str()),
+            ("--filed", "2026-10-28"),
+            ("--as-of", as_of),
+        ];
+        flags.extend(url.map(|url| ("--document-url", url)));
+        self.run("edgar-locate", &flags)
     }
 
     /// Retain what was located and read the figures back from the archive.
     fn figures(&self, recipe: &[u8]) -> Vec<(String, String)> {
+        self.kept(recipe, "2026-11-30")
+            .1
+            .lines()
+            .filter(|line| field(line, "record").as_deref() == Some("cell"))
+            .map(|line| (field(line, "id").unwrap(), field(line, "value").unwrap()))
+            .collect()
+    }
+
+    /// The bundle of a retained recipe, and what its replay says.
+    fn kept(&self, recipe: &[u8], as_of: &str) -> (String, String) {
         self.put("recipe", std::str::from_utf8(recipe).unwrap());
         let archive = self.root.join("archive").to_string_lossy().into_owned();
         let kept = self.run(
@@ -200,7 +214,7 @@ impl Bench {
                 ("--terms", "terms"),
                 ("--recipe", "recipe"),
                 ("--recipe-digest", &Digest32::blake3(recipe).to_hex()),
-                ("--as-of", "2026-11-30"),
+                ("--as-of", as_of),
             ],
         );
         assert_eq!(
@@ -216,12 +230,7 @@ impl Bench {
             &[("--root", &archive), ("--bundle", &bundle)],
         );
         assert_eq!(replay.status.code(), Some(0));
-        String::from_utf8(replay.stdout)
-            .unwrap()
-            .lines()
-            .filter(|line| field(line, "record").as_deref() == Some("cell"))
-            .map(|line| (field(line, "id").unwrap(), field(line, "value").unwrap()))
-            .collect()
+        (bundle, String::from_utf8(replay.stdout).unwrap())
     }
 }
 
@@ -500,4 +509,145 @@ fn a_template_is_held_to_its_pin_and_its_shape() {
             .code(),
         Some(2)
     );
+}
+
+impl Bench {
+    /// Have the binary write the manifest of the page, as for one an operator saved.
+    fn snapshot(&self, source: &str, more: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_fdcare-ingest"))
+            .current_dir(&self.root)
+            .args(["edgar-snapshot", "--source", source])
+            .args(["--data", "page", "--terms", "terms"])
+            .args(more)
+            .output()
+            .unwrap()
+    }
+}
+
+#[test]
+fn a_page_saved_by_hand_goes_all_the_way_to_the_mirror() {
+    let bench = Bench::new(&ordinary());
+    let saved = bench.snapshot("7.02", &["--terms-confirmed"]);
+    let line = String::from_utf8(saved.stdout).unwrap();
+    assert_eq!(
+        saved.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let manifest = SourceManifest::from_json_line(&line).unwrap();
+    assert_eq!(
+        manifest.capture_status,
+        CaptureStatus::OperatorProvided {
+            byte_len: ordinary().len() as u64
+        }
+    );
+    assert_eq!(manifest.cas_blake3, Digest32::blake3(ordinary().as_bytes()));
+    bench.put("manifest", &line);
+
+    let template = template(&WANTED, SUM);
+    let pin = Digest32::blake3(template.as_bytes());
+    let today = manifest.pull_date_utc.to_string();
+    // The manifest claims no address, so the reader has to be told one.
+    let untold = bench.locate_at(&template, pin, &today, None);
+    assert_eq!(refusal(&untold), (Some(8), "FDCARE-REF-251".into()));
+    let found = bench.locate_at(&template, pin, &today, Some(URL));
+    assert_eq!(
+        found.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&found.stderr)
+    );
+    let (bundle, replay) = bench.kept(&found.stdout, &today);
+    let header = replay.lines().next().unwrap();
+    assert_eq!(
+        field(header, "capture_status").as_deref(),
+        Some("OperatorProvided")
+    );
+    assert_eq!(field(header, "document_url").as_deref(), Some(URL));
+
+    let series: Vec<String> = WANTED
+        .iter()
+        .map(|(id, ..)| {
+            format!(
+                "{{\"id\":\"{id}\",\"measure\":\"{id}\",\"cells\":[{{\"bundle\":\"{bundle}\",\"cell\":\"{id}\"}}]}}"
+            )
+        })
+        .collect();
+    let recipe = format!(
+        "{{\"schema\":\"fdcare.issuer-mirror-recipe/1\",\"series\":[{}]}}",
+        series.join(",")
+    );
+    bench.put("series", &recipe);
+    let mirror = bench.run(
+        "edgar-mirror",
+        &[
+            ("--root", &bench.root.join("archive").to_string_lossy()),
+            ("--recipe", "series"),
+            (
+                "--recipe-digest",
+                &Digest32::blake3(recipe.as_bytes()).to_hex(),
+            ),
+        ],
+    );
+    assert_eq!(
+        mirror.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&mirror.stderr)
+    );
+    let mirror = IssuerMirror::open(&mirror.stdout, Digest32::blake3(&mirror.stdout)).unwrap();
+    assert_eq!(mirror.parts().cells.len(), WANTED.len());
+    assert_eq!(mirror.parts().filings[0].capture, Capture::OperatorProvided);
+    assert!(!mirror.holds_fixtures());
+}
+
+#[test]
+fn a_downloaded_page_brings_its_own_address() {
+    let bench = Bench::new(&ordinary());
+    let kept = fs::read_to_string(bench.root.join("manifest")).unwrap();
+    let mut manifest = SourceManifest::from_json_line(&kept).unwrap();
+    let mut downloaded = |http_status| {
+        manifest.capture_status = CaptureStatus::Captured {
+            url: URL.into(),
+            http_status,
+            byte_len: ordinary().len() as u64,
+        };
+        bench.put("manifest", &manifest.to_canonical_json());
+    };
+    let template = template(&WANTED, SUM);
+    let pin = Digest32::blake3(template.as_bytes());
+    let at = |url| bench.locate_at(&template, pin, "2026-11-30", url);
+
+    downloaded(200);
+    let found = at(None);
+    assert_eq!(found.status.code(), Some(0));
+    assert_eq!(at(Some(URL)).stdout, found.stdout);
+    let other = URL.replace("26000002", "26000003");
+    assert_eq!(
+        refusal(&at(Some(&other))),
+        (Some(8), "FDCARE-REF-251".into())
+    );
+    // An error page is no filing, whatever address is given for it.
+    downloaded(404);
+    assert_eq!(refusal(&at(Some(URL))), (Some(8), "FDCARE-REF-251".into()));
+}
+
+#[test]
+fn a_saved_page_needs_its_issuer_and_its_terms() {
+    let bench = Bench::new(&ordinary());
+    let confirmed = "--terms-confirmed";
+    let none: &[&str] = &[];
+    for unconfirmed in [none, &[confirmed, confirmed]] {
+        let out = bench.snapshot("7.02", unconfirmed);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+    }
+    let refused = |source: &str| refusal(&bench.snapshot(source, &[confirmed]));
+    assert_eq!(refused("7.04"), (Some(3), "FDCARE-REF-250".into()));
+    bench.put("page", &format!("{} 000-00-0000", ordinary()));
+    assert_eq!(refused("7.02"), (Some(7), "FDCARE-REF-258".into()));
+    bench.put("page", &ordinary());
+    bench.put("terms", "");
+    assert_eq!(refused("7.02"), (Some(8), "FDCARE-REF-251".into()));
 }

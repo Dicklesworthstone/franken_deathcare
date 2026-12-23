@@ -542,10 +542,11 @@ fn accession(url: &str) -> Result<String, SnapshotRefusal> {
         .filter(|digits| digits.len() == 18 && digits.bytes().all(|b| b.is_ascii_digit()))
         .map(|digits| format!("{}-{}-{}", &digits[..10], &digits[10..12], &digits[12..]))
         .filter(|accession| accession_valid(accession))
-        .ok_or_else(|| invalid("the manifest's address does not name a filing"))
+        .ok_or_else(|| invalid("the page's address does not name a filing"))
 }
 
 /// Find the template's cells in one filing. There is a recipe as soon as one cell is there.
+/// `document_url` is the address of a page whose manifest has none, because nobody downloaded it.
 pub fn locate_cells(
     manifest_bytes: &[u8],
     filing_bytes: &[u8],
@@ -553,6 +554,7 @@ pub fn locate_cells(
     expected_template_digest: Digest32,
     filed: CivilDate,
     as_of: CivilDate,
+    document_url: Option<&str>,
 ) -> Result<Located, SnapshotRefusal> {
     if filing_bytes.is_empty()
         || filing_bytes.len() > MAX_FILING_BYTES
@@ -593,7 +595,13 @@ pub fn locate_cells(
     if Digest32::blake3(filing_bytes) != manifest.cas_blake3 {
         return Err(digest_mismatch());
     }
-    let (cik, _, url) = manifest_profile(&manifest, filing_bytes, as_of)?;
+    let (cik, _, downloaded_from) = manifest_profile(&manifest, filing_bytes, as_of)?;
+    let url = match (downloaded_from, document_url) {
+        (Some(url), None) | (None, Some(url)) => url,
+        (Some(url), Some(given)) if url == given => url,
+        (Some(_), Some(_)) => return Err(invalid("the page was downloaded from another address")),
+        (None, None) => return Err(invalid("a page that was not downloaded needs its address")),
+    };
     let filing =
         std::str::from_utf8(filing_bytes).map_err(|_| invalid("the filing is not UTF-8 HTML"))?;
     let accession = accession(url)?;

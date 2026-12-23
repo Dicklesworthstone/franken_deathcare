@@ -4,7 +4,7 @@ use crate::ledger::{CellId, InMemoryFaultStore, NoopTraceSink};
 use crate::source_resolver::{SourceSnapshot, resolve_source_snapshot};
 use crate::tape::{StalenessMonitor, TapeRegistry};
 use fdcare_core::rights::SourceRights;
-use fdcare_core::rights::issuer_mirror::{Parts, Series};
+use fdcare_core::rights::issuer_mirror::{Capture, Parts, Series};
 use fdcare_core::rights::source_manifest::ManifestVersion;
 use fdcare_core::rights::vintage::{AccessState, FreshnessState, SourceManifest, source_policy};
 
@@ -47,6 +47,7 @@ impl Book {
             filed,
             as_of: filed,
             stale: false,
+            capture: Capture::Captured,
             bundle: digest(&format!("bundle:{accession}")),
             manifest: digest(&format!("manifest:{accession}")),
             document: digest(&format!("document:{accession}")),
@@ -668,6 +669,31 @@ fn a_late_batch_leaves_nothing_behind() {
         assert_eq!(refusal.code(), code, "{recorded} {bound:?}: {refusal}");
         assert_eq!(ledger.len(), 0, "{recorded} {bound:?}");
     }
+}
+
+#[test]
+fn made_up_filings_stay_out_of_shadow() {
+    let mut book = history();
+    book.0.filings[0].capture = Capture::Fixture;
+    let made_up = book.mirror();
+    let mut asked = plan(whole());
+    for (world, refusal) in [
+        (WorldKind::Sim, None),
+        (WorldKind::Replay, None),
+        (WorldKind::Shadow, Some(308)),
+        (WorldKind::Real, Some(308)),
+    ] {
+        asked.world = world;
+        let built = KpiVector::build(&made_up, &asked);
+        assert_eq!(built.err().map(|e| e.code()), refusal, "{world:?}");
+    }
+    // Neither is an outcome read from one.
+    let vector = build(|plan| plan.world = WorldKind::Shadow).unwrap();
+    assert_eq!(vector.observations(&made_up).unwrap_err().code(), 308);
+    assert_eq!(
+        vector.observations(&history().mirror()).unwrap_err().code(),
+        250
+    );
 }
 
 #[test]

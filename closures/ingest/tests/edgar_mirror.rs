@@ -13,7 +13,7 @@ use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::TermsStatus;
 use fdcare_core::rights::source_manifest::wire::parse_civil_date_iso;
 use fdcare_ingest::edgar::archive::{ReproductionInputs, retain_reproduction};
-use fdcare_ingest::issuer_mirror::{IssuerMirror, Unit};
+use fdcare_ingest::issuer_mirror::{Capture, IssuerMirror, Unit};
 use fdcare_ingest::snapshot::{CaptureStatus, SourceManifest};
 
 const MANIFEST: &str = include_str!(
@@ -119,9 +119,8 @@ impl Filing {
         manifest.content_sha256 = Sha256::digest(page.as_bytes());
         manifest.terms_sha256 = Sha256::digest(self.terms.as_bytes());
         manifest.rights.terms = TermsStatus::Confirmed(Digest32::blake3(self.terms.as_bytes()));
-        manifest.capture_status = CaptureStatus::Captured {
-            url: url.clone(),
-            http_status: 200,
+        manifest.capture_status = CaptureStatus::Fixture {
+            fixture_id: format!("synthetic-{}", self.accession),
             byte_len: page.len() as u64,
         };
         let residuals = self.conflict.map_or(String::new(), |(total, term)| {
@@ -253,6 +252,10 @@ fn two_filings_become_one_mirror_that_core_reads_back() {
     let mirror = IssuerMirror::open(&out.stdout, Digest32::blake3(&out.stdout)).unwrap();
     assert_eq!(mirror.parts().recipe, pin);
     assert_eq!(mirror.parts().cells.len(), FY2025.len() + FY2024.len());
+    // Both filings are this test's own, and the mirror says so.
+    assert!(mirror.holds_fixtures());
+    let kinds: Vec<Capture> = mirror.parts().filings.iter().map(|f| f.capture).collect();
+    assert_eq!(kinds, [Capture::Fixture; 2]);
     assert_eq!(
         mirror.contract().producer,
         fdcare_ingest::producer::closure_digest()

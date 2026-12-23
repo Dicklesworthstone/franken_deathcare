@@ -755,9 +755,12 @@ pub(super) fn run(phase: &str, main: &Ingest, repo_root: &Path) -> Result<Output
             let mut manifest = super::capture(repo_root, &NINE_MONTH_RELEASE, page.as_bytes())?;
             let seen = QUARTER_OVER_US + 40 * DAY_US;
             manifest.fetched = DcInstant::from_micros(seen);
-            if let CaptureStatus::Captured { url, .. } = &mut manifest.capture_status {
-                *url = url.replace("000008908926", "000008908927");
-            }
+            // It says it was downloaded, as the release would. A test's own label would not count.
+            manifest.capture_status = CaptureStatus::Captured {
+                url: super::url(&NINE_MONTH_RELEASE).replace("000008908926", "000008908927"),
+                http_status: 200,
+                byte_len: page.len() as u64,
+            };
             let captures = ingest.dir.join("late/7.02");
             fs::create_dir_all(&captures).map_err(err)?;
             fs::write(captures.join("q4.jsonl"), manifest.to_canonical_json()).map_err(err)?;
@@ -1022,7 +1025,7 @@ mod tests {
             super::super::capture(root(), &NINE_MONTH_RELEASE, page).expect("manifest");
         assert!(!may_hold_the_quarter(&manifest));
         manifest.fetched = DcInstant::from_micros(QUARTER_OVER_US);
-        // A filing numbered in 2026 is an earlier one, whenever it is fetched.
+        // A page made up for a test holds no results.
         assert!(!may_hold_the_quarter(&manifest));
         let mut at = |address: &str| {
             manifest.capture_status = CaptureStatus::Captured {
@@ -1032,6 +1035,10 @@ mod tests {
             };
             may_hold_the_quarter(&manifest)
         };
+        // A filing numbered in 2026 is an earlier one, whenever it is fetched.
+        assert!(!at(
+            "https://www.sec.gov/Archives/edgar/data/89089/000008908926000003/x.htm"
+        ));
         assert!(at(
             "https://www.sec.gov/Archives/edgar/data/89089/000008908927000003/x.htm"
         ));

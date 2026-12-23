@@ -54,7 +54,7 @@ use super::{
 use crate::anchor;
 use crate::e2e::{Expect, RefusalCode, Script, Step, parse_json};
 
-pub(super) const PHASES: [&str; 14] = [
+pub(super) const PHASES: [&str; 15] = [
     "kpi-releases",
     "kpi-freeze",
     "kpi-register",
@@ -69,6 +69,7 @@ pub(super) const PHASES: [&str; 14] = [
     "kpi-neg-edit",
     "kpi-neg-pooled",
     "kpi-neg-second",
+    "kpi-neg-shadow",
 ];
 const USAGE: &str = "Usage: xtask kpi-register freeze  --mirror FILE --mirror-digest BLAKE3 --plan FILE --out DIR
        xtask kpi-register outcome --mirror FILE --mirror-digest BLAKE3 --plan FILE --release FILE --release-digest BLAKE3
@@ -701,7 +702,8 @@ impl Release {
         let manifest = manifest.to_canonical_json().into_bytes();
         let template = self.template()?;
         let day = self.of.filed;
-        let (exit, recipe, report) = ingest.locate(&manifest, &document, &template, day, day)?;
+        let (exit, recipe, report) =
+            ingest.locate(&self.of, &manifest, &document, &template, day)?;
         if exit != 0 {
             return Err(format!(
                 "{}: edgar-locate exited {exit}: {report}",
@@ -1410,6 +1412,15 @@ fn negative(phase: &str, ingest: &Ingest) -> Result<Output, String> {
             let point = row(revenue, 2026, available(revenue), &["1085"; 7]);
             Ok(freeze(ingest, BEFORE, &instead(0, point)?)?.0)
         }
+        // The same releases in a world that is no test.
+        "kpi-neg-shadow" => {
+            let sim = String::from_utf8(anchored(rows())?).map_err(err)?;
+            let shadow = sim.replace("\"world\":\"sim\"", "\"world\":\"shadow\"");
+            if shadow == sim {
+                return Err("the plan names no Sim world".to_owned());
+            }
+            Ok(freeze(ingest, BEFORE, shadow.as_bytes())?.0)
+        }
         "kpi-neg-late" => {
             let day = CUTOFF_US + 41 * DAY_US;
             refused_and_empty(ingest, (day, day + HOUR_US), day + 2 * HOUR_US)
@@ -1645,7 +1656,7 @@ pub fn e2e_script() -> Script {
     let store = "forecast-register-fixture";
     Script {
         name: "kpi-register".to_owned(),
-        description: "The next quarter of one operator, forecast from four synthetic releases read by fdcare-ingest: five figures with seven references are frozen, witnessed by the local stand-in, registered once and settled by the first release of the quarter at the scores worked out beforehand, and a batch goes through fdcare forecast register. A late, overlapping, changed, pooled, spliced or pointlike forecast is refused, and so is a missing reference and a second release. The clause itself waits for real filings and an independent witness".to_owned(),
+        description: "The next quarter of one operator, forecast from four synthetic releases read by fdcare-ingest: five figures with seven references are frozen, witnessed by the local stand-in, registered once and settled by the first release of the quarter at the scores worked out beforehand, and a batch goes through fdcare forecast register. A late, overlapping, changed, pooled, spliced or pointlike forecast is refused, and so are a missing reference, a second release and these made-up filings in a Shadow world. The clause itself waits for real filings and an independent witness".to_owned(),
         world_id: "sim-kpi-register-001".to_owned(),
         seed: 42,
         steps: vec![
@@ -1716,6 +1727,7 @@ pub fn e2e_script() -> Script {
             refuse("kpi-neg-edit", 6, 230),
             refuse("kpi-neg-pooled", 3, 226),
             refuse("kpi-neg-second", 6, 230),
+            refuse("kpi-neg-shadow", 7, 308),
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,

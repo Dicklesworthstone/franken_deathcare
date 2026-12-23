@@ -252,8 +252,7 @@ pub(super) fn locate(
         .to_canonical_json()
         .into_bytes();
     let template = release::template(&NINE_MONTH_RELEASE, &cells)?;
-    let filed = NINE_MONTH_RELEASE.filed;
-    let out = ingest.locate(&manifest, &document, &template, filed, AS_OF)?;
+    let out = ingest.locate(&NINE_MONTH_RELEASE, &manifest, &document, &template, AS_OF)?;
     let filing = Filing {
         manifest,
         document,

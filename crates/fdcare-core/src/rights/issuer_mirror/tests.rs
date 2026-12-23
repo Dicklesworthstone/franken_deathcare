@@ -19,6 +19,7 @@ fn filing(accession: &str, filed: &str) -> Filing {
         filed: day(filed),
         as_of: day("2026-11-30"),
         stale: false,
+        capture: Capture::Captured,
         bundle: digest(&format!("bundle:{accession}")),
         manifest: digest(&format!("manifest:{accession}")),
         document: digest(&format!("document:{accession}")),
@@ -529,6 +530,8 @@ fn a_file_is_pinned_sealed_and_written_one_way() {
         ("\"row_count\":9", "\"row_count\":8"),
         ("\"producer\":\"", "\"producer\":\"0"),
         ("\"freshness\":\"Unknown\"", "\"freshness\":\"Fresh\""),
+        ("\"capture\":\"Captured\"", "\"capture\":\"Missing\""),
+        ("\"capture\":\"Captured\",", ""),
         ("\"unit\":\"count\"", "\"unit\":\"USD_trillions\""),
         ("\"rounding\":\"exact\"", "\"rounding\":\"about\""),
         ("\"sign\":1", "\"sign\":300"),
@@ -545,6 +548,45 @@ fn a_file_is_pinned_sealed_and_written_one_way() {
     assert_eq!(open("{}"), Err(251));
     assert_eq!(open(&text[..text.len() - 1]), Err(235));
     assert_eq!(open(&text.replace('\n', "\r\n")), Err(235));
+}
+
+#[test]
+fn a_mirror_says_how_each_filing_was_obtained() {
+    let statuses = [
+        CaptureStatus::Captured {
+            url: "https://www.sec.gov/x.htm".to_owned(),
+            http_status: 200,
+            byte_len: 1,
+        },
+        CaptureStatus::OperatorProvided { byte_len: 1 },
+        CaptureStatus::Fixture {
+            fixture_id: "x".to_owned(),
+            byte_len: 1,
+        },
+    ];
+    for status in &statuses {
+        let capture = Capture::of(status).expect("a capture");
+        // The word is the one the filing's own manifest uses.
+        assert_eq!(capture.as_str(), status.kind_str());
+        let mut one = parts();
+        one.filings[1].capture = capture;
+        let built = IssuerMirror::build(one, digest("producer")).expect("mirror");
+        let bytes = built.encode();
+        let read = IssuerMirror::open(&bytes, Digest32::blake3(&bytes)).expect("mirror");
+        let kept = |accession: &str| {
+            let of = |filing: &&Filing| filing.accession == accession;
+            read.parts().filings.iter().find(of).map(|f| f.capture)
+        };
+        assert_eq!(kept(TEN_K_2024), Some(capture));
+        assert_eq!(kept(TEN_K_2025), Some(Capture::Captured));
+        // One made-up filing is enough.
+        assert_eq!(read.holds_fixtures(), capture == Capture::Fixture);
+    }
+    let missing = CaptureStatus::Missing {
+        reason: "x".to_owned(),
+        operator_bead: None,
+    };
+    assert_eq!(Capture::of(&missing), None);
 }
 
 #[test]

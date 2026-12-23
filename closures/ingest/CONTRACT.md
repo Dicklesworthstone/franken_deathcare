@@ -615,6 +615,10 @@ The strict JSON recipe has schema `fdcare.edgar-reproduction/1` and requires the
 | `identities` | Published totals and signed expressions that must foot |
 | `residuals` | Separate signed expressions reported as `Conflicted`; never balancing inputs |
 
+A downloaded page has to come from `document_url`. A page an operator saved has no address in its manifest,
+so there the recipe is the only word on it. The report's `capture_status` is the manifest's: `Captured`,
+`OperatorProvided` or `Fixture`.
+
 Each cell requires `id`, `start`, `end`, `cell_blake3`, `context_start`, `context_end`, `context_blake3`,
 `unit`, `support`, `period_start`, `period_end`, and `comparable_base_year`. Byte ranges use inclusive starts
 and exclusive ends. Each range selects a complete explicit `td` or `th` within an HTML table row; numeric
@@ -662,12 +666,25 @@ The output explicitly marks these limits and never claims `GATE-PUB-01` passed. 
 fragments and exercise the real API and executable; they do not supply the still-required actual FY2025 or
 9M-2026 pinned-cell corpus. This command performs no capture, ledger write, publication or repair.
 
+## A filing page saved by hand (BD-040)
+
+`edgar-snapshot --source 7.02|7.03 --data PAGE --terms TERMS --terms-confirmed` writes the source manifest
+of a filing page to stdout and stores nothing. EDGAR's archive refuses automated clients that do not declare
+an organization, and a person can save the page instead. It has to be saved as "HTML only": a browser's
+complete page is rewritten and is not the document that was filed. The manifest says `OperatorProvided`. It
+claims no download, no address and no witness. Its time is the time the command ran, which is no earlier than
+the page was saved. The terms file is what was read and confirmed, and `edgar-retain` needs the same bytes. A
+page with personal data refuses `258`, a source other than the two `250`.
+
 ## Finding a filing's figures by label (BD-040)
 
-`edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE`
+`edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE
+[--document-url URL]`
 writes a reproduction recipe to stdout. The template (`fdcare.edgar-cell-template/1`, in the documentation of
 `edgar::locate`) names each figure by texts of its table, the row's label, the heading the row stands under and
 the headings of its column. It holds no amount, so it can be pinned before a filing exists. Extra keys refuse.
+`--document-url` is for a page that was not downloaded, and is refused when a downloaded one came from
+elsewhere.
 
 A figure is taken only when exactly one place answers. stderr has one JSON line for every cell of the template,
 in its order: `found` with the amount and unit, or `no_table`, `no_row`, `no_column`, `ambiguous`, `unreadable` or
@@ -777,6 +794,7 @@ stores nothing. The recipe has schema `fdcare.issuer-mirror-recipe/1` and a `ser
 `{"id","measure","cells":[{"bundle","cell"}]}`. It only groups cells. Each bundle it names is replayed
 from the original filing, and values, units, supports, periods, base years and identities come from
 that replay. Every cell of a named bundle has to be in exactly one series, so none is dropped quietly.
+Each filing keeps the `capture` of its manifest, so a mirror of a test's documents says that it is one.
 
 The codec is `fdcare_core::rights::issuer_mirror`, reachable here as `fdcare_ingest::issuer_mirror`. It
 adds every identity up again before a byte is written. Refusals: `261` when figures on two comparable

@@ -11,7 +11,9 @@
 //! All fields are required, unknown fields refuse, byte ends are exclusive. The
 //! `manifest_digest` is the manifest's canonical BLAKE3; `document_blake3` and
 //! `document_sha256` name the complete original filing. `issuer_cik`, `accession`,
-//! `filed`, `form`, and `document_url` describe one SCI or Carriage filing.
+//! `filed`, `form`, and `document_url` describe one SCI or Carriage filing. A downloaded
+//! page has to come from that address. For one an operator saved (see [`super::saved`]) the
+//! recipe is the only word on it, and the report gives the manifest's `capture_status`.
 //! `cells` contains entries shaped as follows (digest values below are labels):
 //!
 //! ```text
@@ -341,6 +343,7 @@ impl ReproductionReport {
         field(&mut out, "data_vintage", &self.manifest.data_vintage);
         field(&mut out, "capture_fetched_micros", &self.manifest.fetched.as_micros().to_string());
         field(&mut out, "capture_provenance", "operator_supplied_recipe_pinned");
+        field(&mut out, "capture_status", self.manifest.capture_status.kind_str());
         field(&mut out, "document_blake3", &self.manifest.cas_blake3.to_hex());
         field(&mut out, "document_sha256", &self.manifest.content_sha256.to_hex());
         field(&mut out, "terms_sha256", &self.manifest.terms_sha256.to_hex());
@@ -533,7 +536,8 @@ pub fn reproduce_filing(
     let filed = date(string(root, "filed")?)?;
     if !accession_valid(&accession) || integer(root, "issuer_cik")? != i64::from(cik)
         || !matches!(form.as_str(), "8-K" | "8-K/A" | "10-K" | "10-K/A" | "10-Q" | "10-Q/A")
-        || filed > captured_date || filed > as_of || document_url != endpoint
+        || filed > captured_date || filed > as_of
+        || endpoint.is_some_and(|endpoint| endpoint != document_url)
     { return Err(invalid("filing recipe issuer, accession, date or URL is inconsistent")); }
     let prefix = format!("https://www.sec.gov/Archives/edgar/data/{cik}/{}/", accession.replace('-', ""));
     let Some(filename) = document_url.strip_prefix(&prefix) else {

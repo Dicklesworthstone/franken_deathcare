@@ -13,6 +13,7 @@ pub mod locate;
 pub mod mirror;
 pub mod reproduce;
 pub mod rollforward;
+pub mod saved;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -280,8 +281,10 @@ fn canonical_json(value: &JsonValue, out: &mut String) {
     }
 }
 
+/// The issuer, the day of the capture and the address it was downloaded from. A page an operator
+/// handed in, or one made up for a test, has no address of its own.
 fn manifest_profile<'a>(manifest: &'a SourceManifest, data: &[u8], as_of: CivilDate)
-    -> Result<(u32, CivilDate, &'a str), SnapshotRefusal>
+    -> Result<(u32, CivilDate, Option<&'a str>), SnapshotRefusal>
 {
     let cik = match manifest.source_id.as_str() {
         "7.02" => 89_089,
@@ -320,11 +323,14 @@ fn manifest_profile<'a>(manifest: &'a SourceManifest, data: &[u8], as_of: CivilD
         return Err(invalid("companyconcept provenance pins are absent"));
     }
     let (url, byte_len) = match &manifest.capture_status {
-        CaptureStatus::Captured { url, http_status: 200, byte_len } => (url.as_str(), *byte_len),
+        CaptureStatus::Captured { url, http_status: 200, byte_len } => (Some(url.as_str()), *byte_len),
+        CaptureStatus::OperatorProvided { byte_len } | CaptureStatus::Fixture { byte_len, .. } => {
+            (None, *byte_len)
+        }
         CaptureStatus::Missing { .. } => return Err(SnapshotRefusal::source_missing(
             Some(manifest.source_id.clone()), "companyconcept source was not captured",
         )),
-        _ => return Err(invalid("companyconcept requires a retained successful HTTP capture")),
+        CaptureStatus::Captured { .. } => return Err(invalid("the download did not succeed")),
     };
     if u64::try_from(data.len()).ok() != Some(byte_len) {
         return Err(invalid("companyconcept capture byte count disagrees with its payload"));
@@ -363,6 +369,8 @@ pub fn read_companyconcept(
         .map_err(|_| invalid("companyconcept manifest must be UTF-8"))?;
     let manifest = SourceManifest::from_json_line(manifest_text)?;
     let (cik, captured_date, endpoint) = manifest_profile(&manifest, data, as_of)?;
+    let endpoint = endpoint
+        .ok_or_else(|| invalid("companyconcept requires a retained successful HTTP capture"))?;
     let document = parse_json(std::str::from_utf8(data)
         .map_err(|_| invalid("companyconcept JSON must be UTF-8"))?)
         .map_err(|_| invalid("companyconcept JSON is malformed or outside integer-profile limits"))?;

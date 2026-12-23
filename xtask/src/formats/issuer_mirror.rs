@@ -9,8 +9,8 @@
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::SourceRights;
 use fdcare_core::rights::issuer_mirror::{
-    self, Cell, Filing, Identity, IssuerMirror, Parts, Published, Rounding, SCHEMA_SIGNATURE,
-    Series, Unit,
+    self, Capture, Cell, Filing, Identity, IssuerMirror, Parts, Published, Rounding,
+    SCHEMA_SIGNATURE, Series, Unit,
 };
 use fdcare_core::rights::source_manifest::SnapshotRefusal;
 use fdcare_core::rights::source_manifest::wire::parse_civil_date_iso;
@@ -62,6 +62,7 @@ impl Draft {
             filed: day(filed)?,
             as_of: day("2026-11-30")?,
             stale: false,
+            capture: Capture::Captured,
             bundle: digest(&format!("bundle:{accession}")),
             manifest: digest(&format!("manifest:{accession}")),
             document: digest(&format!("document:{accession}")),
@@ -176,7 +177,7 @@ fn typical() -> Result<String, String> {
     let (thousands, millions) = (Unit::UsdThousands, Unit::UsdMillions);
     let sum = [("cemetery", 1), ("funeral", 1)];
 
-    draft.filing(FY2024, SCI, "10-K", "2025-02-13")?;
+    draft.filing(FY2024, SCI, "10-K", "2025-02-13")?.capture = Capture::OperatorProvided;
     draft.cell("total", on("revenue"), millions, None, last, "4186.4")?;
     draft.cell("funeral", on("funeral"), millions, None, last, "2324.2")?;
     draft.cell("cemetery", on("cemetery"), millions, None, last, "1862.2")?;
@@ -225,9 +226,9 @@ fn typical() -> Result<String, String> {
 
 fn boundary() -> Result<String, String> {
     let mut draft = Draft::default();
-    draft
-        .filing(AMENDED, CARRIAGE, "10-K/A", "2026-11-30")?
-        .stale = true;
+    let filing = draft.filing(AMENDED, CARRIAGE, "10-K/A", "2026-11-30")?;
+    filing.stale = true;
+    filing.capture = Capture::Fixture;
     let widest = "a".repeat(128);
     let (closing, dollars) = ("2026-11-30", Unit::Usd);
     let trust = |measure: &'static str| (measure, "trust");
@@ -271,12 +272,12 @@ pub(super) fn vectors() -> Result<Vec<Vector>, String> {
         good(
             "typical",
             typical.clone(),
-            "two SCI annual reports: revenue in thousands and in millions, 2024 comparable services on two bases, and a cremation rate",
+            "two SCI annual reports, one of them handed in by an operator: revenue in thousands and in millions, 2024 comparable services on two bases, and a cremation rate",
         ),
         good(
             "boundary",
             boundary()?,
-            "an amended Carriage filing read when stale: a balance with 18 places below zero, a 128-byte cell name, a rounded total missed by almost one, a conflict",
+            "an amended Carriage filing made up for a test and read when stale: a balance with 18 places below zero, a 128-byte cell name, a rounded total missed by almost one, a conflict",
         ),
         bad(
             "malformed_version_0",
@@ -313,6 +314,16 @@ pub(super) fn vectors() -> Result<Vec<Vector>, String> {
             251,
             minimal.replace("\"issuer_cik\":89089", "\"issuer_cik\":47518"),
             "an issuer outside the lane",
+        ),
+        bad(
+            "malformed_capture",
+            251,
+            swap(
+                &minimal,
+                "\"capture\":\"Captured\"",
+                "\"capture\":\"Missing\"",
+            )?,
+            "a filing that was never captured",
         ),
         bad(
             "malformed_lineage",

@@ -18,7 +18,9 @@
 //!   (check exact opening balances, period flows and closing balances from retained cells)
 //! - `edgar-corpus --root DIR --recipe PATH --recipe-digest BLAKE3`
 //!   (compare a complete pinned expected-cell corpus against retained filing bundles)
-//! - `edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE`
+//! - `edgar-snapshot --source 7.02|7.03 --data PAGE --terms TERMS --terms-confirmed`
+//!   (write the source manifest of a filing page an operator saved by hand; stores nothing)
+//! - `edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE [--document-url URL]`
 //!   (find a filing's figures by table, row label and column heading, and write the recipe that pins them)
 //! - `edgar-mirror --root DIR --recipe PATH --recipe-digest BLAKE3`
 //!   (write one `FMT-ISSUER-MIRROR-1` file from every cell of the retained filings a recipe names)
@@ -189,7 +191,8 @@ fn print_usage() {
            edgar-replay      --root DIR --bundle BLAKE3\n\
            edgar-rollforward --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            edgar-corpus      --root DIR --recipe PATH --recipe-digest BLAKE3\n\
-           edgar-locate      --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE\n\
+           edgar-snapshot    --source 7.02|7.03 --data PAGE --terms TERMS --terms-confirmed\n\
+           edgar-locate      --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed DATE --as-of DATE [--document-url URL]\n\
            edgar-mirror      --root DIR --recipe PATH --recipe-digest BLAKE3\n\
            sqlite-index      --db <path>\n\
            statcan-read      --metadata WDS.json --data 13100768.csv --as-of YYYY-MM-DD [--gate-eligible]\n\
@@ -518,21 +521,68 @@ fn run_edgar_corpus(args: &[String]) -> i32 {
     }
 }
 
+/// Write the manifest of a page an operator saved to stdout. The page and its terms stay where they are.
+fn run_edgar_snapshot(args: &[String]) -> i32 {
+    use fdcare_ingest::edgar::reproduce::{MAX_FILING_BYTES, MAX_TERMS_BYTES};
+    use fdcare_ingest::edgar::saved::saved_page;
+
+    const USAGE: &str = "usage: fdcare-ingest edgar-snapshot --source 7.02|7.03 --data PAGE --terms TERMS --terms-confirmed";
+    const CONFIRMED: &str = "--terms-confirmed";
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        eprintln!("{USAGE}");
+        return 0;
+    }
+    let given: Vec<String> = args.iter().filter(|arg| *arg != CONFIRMED).cloned().collect();
+    let options = edgar_archive_options(&given, &["--source", "--data", "--terms"]);
+    let (Some(options), 1) = (options, args.len() - given.len()) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let manifest = (|| {
+        let read = |flag: &str, limit| read_bounded(Path::new(options[flag]), limit)
+            .map_err(|_| SnapshotRefusal::manifest_corrupt(None, "cannot read a bounded filing input"));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_micros()).ok())
+            .ok_or_else(|| SnapshotRefusal::manifest_corrupt(None, "the clock is out of range"))?;
+        saved_page(
+            options["--source"],
+            &read("--data", MAX_FILING_BYTES)?,
+            &read("--terms", MAX_TERMS_BYTES)?,
+            fdcare_core::time::DcInstant::from_micros(now),
+        )
+    })();
+    match manifest {
+        Ok(manifest) => {
+            println!("{}", manifest.to_canonical_json());
+            0
+        }
+        Err(refusal) => {
+            eprintln!("{}", refusal.to_json_line());
+            refusal.exit_code
+        }
+    }
+}
+
 /// Write the recipe to stdout, and to stderr a line for every cell of the template, found or not.
 fn run_edgar_locate(args: &[String]) -> i32 {
     use fdcare_ingest::edgar::MAX_MANIFEST_BYTES;
     use fdcare_ingest::edgar::locate::{MAX_TEMPLATE_BYTES, locate_cells};
     use fdcare_ingest::edgar::reproduce::MAX_FILING_BYTES;
 
-    const USAGE: &str = "usage: fdcare-ingest edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed YYYY-MM-DD --as-of YYYY-MM-DD";
-    const FLAGS: [&str; 6] = [
+    const USAGE: &str = "usage: fdcare-ingest edgar-locate --manifest PATH --data PATH --template PATH --template-digest BLAKE3 --filed YYYY-MM-DD --as-of YYYY-MM-DD [--document-url URL]";
+    const FLAGS: [&str; 7] = [
         "--manifest", "--data", "--template", "--template-digest", "--filed", "--as-of",
+        "--document-url",
     ];
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
         eprintln!("{USAGE}");
         return 0;
     }
-    let Some(options) = edgar_archive_options(args, &FLAGS) else {
+    let options = edgar_archive_options(args, &FLAGS[..6])
+        .or_else(|| edgar_archive_options(args, &FLAGS));
+    let Some(options) = options else {
         eprintln!("{USAGE}");
         return 2;
     };
@@ -546,6 +596,7 @@ fn run_edgar_locate(args: &[String]) -> i32 {
             edgar_archive_digest(options["--template-digest"])?,
             parse_civil_date_iso(options["--filed"], None)?,
             parse_civil_date_iso(options["--as-of"], None)?,
+            options.get("--document-url").copied(),
         )
     })();
     match located {
@@ -630,6 +681,7 @@ fn run(args: &[String]) -> i32 {
         "edgar-retain" => run_edgar_retain(rest),
         "edgar-replay" => run_edgar_replay(rest),
         "edgar-corpus" => run_edgar_corpus(rest),
+        "edgar-snapshot" => run_edgar_snapshot(rest),
         "edgar-locate" => run_edgar_locate(rest),
         "edgar-mirror" => run_edgar_mirror(rest),
         "edgar-rollforward" => run_edgar_rollforward(rest),

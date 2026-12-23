@@ -299,8 +299,8 @@
     figure. `commitment` is the batch a witness accepts, `register` checks all of it before the first write,
     and `observations` takes the outcome from the first filing that prints the quarter. A quarter already
     published refuses 221, time bounds that reach the release 225, a reference the history cannot give 222,
-    a single number instead of a distribution 228, and a figure on another comparable base 261. It says nothing
-    about skill: eight releases take two years.
+    a single number instead of a distribution 228, a figure on another comparable base 261, and a mirror with a
+    test's filings outside Sim and Replay 308. It says nothing about skill: eight releases take two years.
     `read_source_capture` also reopens those original documents without a forecast or a write.
     It requires an authenticated `TapeRegistry` view paired with the same store/world/tenant snapshot,
     rejects metadata-only entries without committed document dependencies, rechecks every tape field

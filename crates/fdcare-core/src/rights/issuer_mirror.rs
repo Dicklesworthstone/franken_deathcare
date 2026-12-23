@@ -12,14 +12,16 @@
 //!
 //! The figures are exact decimals in the unit the filing prints. Nothing here fetches, converts,
 //! rounds or fills in a number, and a mirror is evidence of what was read, not of who published it.
+//! Each filing says whether it was downloaded, handed in by an operator or made up for a test, so that
+//! a reader can keep a test's figures out of a world that is not one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::source_manifest::SnapshotRefusal;
 use super::source_manifest::wire::{
     JsonValue, decode_source_rights_json, encode_source_rights_json, parse_civil_date_iso,
     parse_json, push_json_str,
 };
+use super::source_manifest::{CaptureStatus, SnapshotRefusal};
 use super::{
     CrossingContract, DeterminismClass, ExportForm, InputRole, LicenceLane, LineageNode, OdblClass,
     Purpose, RetentionRule, SourceRights, TermsStatus, UncertaintyForm, VerificationStatus,
@@ -31,7 +33,7 @@ pub const FORMAT: &str = "FMT-ISSUER-MIRROR-1";
 pub const CELL_HEADER: &str = "accession,cell,series,period_start,period_end,comparable_base_year,value,start,end,cell_blake3,context_blake3,extraction_blake3";
 pub const SCHEMA_SIGNATURE: &str = "FMT-ISSUER-MIRROR-1|v1|text-csv-strict\
 |header=format,version,lane,producer,contract,recipe_blake3,row_count,rows_blake3,rights,filings,series,identities\
-|filing=accession,issuer_cik,form,filed,as_of,freshness,bundle_blake3,manifest_blake3,document_blake3,document_sha256\
+|filing=accession,issuer_cik,form,filed,as_of,freshness,capture,bundle_blake3,manifest_blake3,document_blake3,document_sha256\
 |series=id,issuer_cik,measure,support,unit,comparable_base_year\
 |identity=accession,id,rounding,total,residual,terms(cell,sign)\
 |row=accession,cell,series,period_start,period_end,comparable_base_year,value,start,end,cell_blake3,context_blake3,extraction_blake3\
@@ -231,6 +233,46 @@ impl Rounding {
     }
 }
 
+/// How the bytes of a filing were obtained, in the words of its source manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capture {
+    /// Downloaded from the publisher.
+    Captured,
+    /// Handed in by an operator, whose word is all there is on where they came from.
+    OperatorProvided,
+    /// Made up for a test.
+    Fixture,
+}
+
+impl Capture {
+    const ALL: [Self; 3] = [Self::Captured, Self::OperatorProvided, Self::Fixture];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Captured => "Captured",
+            Self::OperatorProvided => "OperatorProvided",
+            Self::Fixture => "Fixture",
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self, SnapshotRefusal> {
+        Self::ALL
+            .into_iter()
+            .find(|capture| capture.as_str() == text)
+            .ok_or_else(|| invalid(format!("unknown capture `{text}`")))
+    }
+
+    /// `None` for a source that was not captured, which has no figures either.
+    pub const fn of(status: &CaptureStatus) -> Option<Self> {
+        match status {
+            CaptureStatus::Captured { .. } => Some(Self::Captured),
+            CaptureStatus::OperatorProvided { .. } => Some(Self::OperatorProvided),
+            CaptureStatus::Fixture { .. } => Some(Self::Fixture),
+            CaptureStatus::Missing { .. } => None,
+        }
+    }
+}
+
 /// One filing whose cells are in the mirror, with the retained bundle that reproduces them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filing {
@@ -241,6 +283,7 @@ pub struct Filing {
     /// The date the retained reproduction was made for.
     pub as_of: CivilDate,
     pub stale: bool,
+    pub capture: Capture,
     pub bundle: Digest32,
     pub manifest: Digest32,
     pub document: Digest32,
@@ -416,6 +459,14 @@ impl IssuerMirror {
         &self.contract
     }
 
+    /// Whether a filing was made up for a test. Only Sim and Replay may take figures from such a mirror.
+    pub fn holds_fixtures(&self) -> bool {
+        self.parts
+            .filings
+            .iter()
+            .any(|filing| filing.capture == Capture::Fixture)
+    }
+
     /// Whether a filing was stale when it was read, or the issuer's own figures disagree.
     pub fn degraded(&self) -> bool {
         self.parts.filings.iter().any(|filing| filing.stale)
@@ -545,6 +596,7 @@ impl IssuerMirror {
                 "freshness",
                 if filing.stale { "Stale" } else { "Unknown" },
             );
+            push_text(out, "capture", filing.capture.as_str());
             push_text(out, "bundle_blake3", &filing.bundle.to_hex());
             push_text(out, "manifest_blake3", &filing.manifest.to_hex());
             push_text(out, "document_blake3", &filing.document.to_hex());
@@ -936,6 +988,7 @@ fn read_filing(value: &JsonValue) -> Result<Filing, SnapshotRefusal> {
             "Unknown" => false,
             _ => return Err(row.bad("freshness")),
         },
+        capture: Capture::parse(row.text("capture")?)?,
         bundle: row.digest("bundle_blake3")?,
         manifest: row.digest("manifest_blake3")?,
         document: row.digest("document_blake3")?,
