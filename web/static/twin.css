@@ -127,10 +127,16 @@
   position: relative;
   z-index: 1;
 }
+/* The picture lies in the canvas's own box. Placed at the foot of the map's column, it sat 101 px below the canvas
+   on a desktop, where the column grows to the height of the readout beside it, and the map jumped up as the live
+   one took over. */
+.lab-plate {
+  position: relative;
+}
 .lab-still {
   position: absolute;
-  inset: auto 0 0;
-  height: auto;
+  inset: 0;
+  height: 100%;
   object-fit: contain;
   transition: opacity 0.5s;
 }

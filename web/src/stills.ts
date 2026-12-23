@@ -46,10 +46,11 @@ export const stills: Record<string, Still> = {
   inside: { look: "plan", size: wide },
 };
 
-/** A picture of the national twin after an event, with the country's left edge, top and width in the picture. */
+/** A picture of the national twin after an event. */
 export interface Country {
   size: [width: number, height: number];
-  box: [left: number, top: number, width: number];
+  /** The country's left edge, top and width in the picture, or the margin it is fitted and centred within. */
+  box: [left: number, top: number, width: number] | number;
   event?: Event;
   /** Extra room in the recovery plan, in percent. Without it, everyone who can move counts as placed. */
   extra?: number;
@@ -58,8 +59,11 @@ export interface Country {
 export const countries: Record<string, Country> = {
   // Close up over the Mississippi and the Ohio, where the cold met the people.
   twin: { size: wide, box: [-1500, -560, 3300], ground: "#07090d" },
-  // The whole map, on no background, for the places that show it small and while the live one loads.
-  "twin-map": { size: [1200, 760], box: [10, 8, 1180] },
+  // The whole map, on no background, for the places that show it small and while the live one loads. It is fitted as
+  // the lab fits its live map, centred 14 px in on a desktop's map about 890 px wide and 4 px in on a phone's of 330,
+  // so the country stays where it is as the live map takes over: 17 px of 1200 is 12.6 px and 4.7 px there. Placed
+  // 10 px in from the top left corner instead, it was 1.5% too big and sat above the live one.
+  "twin-map": { size: [1200, 760], box: 17 },
 };
 
 /** One light per US county: [x, y, deaths] in a box one unit wide, brightest first. */
@@ -95,7 +99,8 @@ window.country = ({ size: [w, h], box, event, extra, ground, type }) => {
   const ratio = 2;
   twin.apply(event);
   const share = extra === undefined ? undefined : (twin.recover(extra), twin.share);
-  nation.resize(w, h, ratio, 0, box);
+  if (typeof box === "number") nation.resize(w, h, ratio, box);
+  else nation.resize(w, h, ratio, 0, box);
   nation.field = event.kind === "cold" || event.kind === "snow" ? { kind: event.kind, values: twin.readings(event.kind, event.day) } : undefined;
   nation.show(twin.state, share);
   const c = document.createElement("canvas");
