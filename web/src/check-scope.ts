@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assetHash, dataName, kernels, moduleName, webRoot } from "./distribution";
+import { assetHash, kernels, moduleName, webRoot } from "./distribution";
+import { dataName } from "./site-package";
 import type { Entry } from "./figures/_find";
 import type { TwinFile } from "./figures/_twin";
 import { escape, origin } from "./layout";

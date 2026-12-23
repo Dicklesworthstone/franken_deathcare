@@ -23,7 +23,7 @@ try {
   const issues: string[] = [];
   page.on("pageerror", (e) => issues.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker/i.test(m.text())) issues.push(m.text());
+    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county/i.test(m.text())) issues.push(m.text());
   });
   await page.route("**/*", (r) => new URL(r.request().url()).origin === base ? r.continue() : r.abort());
   const activate = async (name: string) => {
@@ -125,6 +125,54 @@ try {
   await hit.waitFor();
   assert.match(await hit.innerText(), /Precomputed study/);
   await page.keyboard.press("Escape");
+  await page.goto(base + "/atlas/", { waitUntil: "domcontentloaded" });
+  await page.evaluate(() => document.fonts.ready);
+  const county = await activate("county");
+  const query = county.locator("#county-q");
+  const plan = county.locator(".plan");
+  const values = plan.locator(".plan-top dd");
+  const pick = async (place: string, calls: string, single: string, shared?: string) => {
+    await query.fill(place);
+    const result = county.getByRole("option", { name: place, exact: true });
+    await result.waitFor();
+    if (await result.getAttribute("aria-selected") === "true") await query.press("Enter");
+    else await result.click();
+    await plan.locator(".plan-from").filter({ hasText: place }).waitFor();
+    assert.equal(await query.inputValue(), place);
+    assert.equal(await query.getAttribute("aria-expanded"), "false");
+    assert.equal(await values.first().textContent(), calls);
+    assert.equal(await values.last().textContent(), single);
+    assert.doesNotMatch(await plan.innerHTML(), /NaN|Infinity|undefined/);
+    if (shared === undefined) assert.equal(await plan.locator(".pool, .odds, .year").count(), 0);
+    else assert.equal(await plan.locator(".pool .on b").textContent(), shared);
+  };
+  assert.equal(await values.last().textContent(), "29");
+  for (const width of [1290, 375]) {
+    await page.setViewportSize({ width, height: 950 });
+    await pick("Kalawao County, HI", "0", "0");
+    await pick("McPherson County, NE", "0.16", "1", "2");
+    await pick("Rankin County, MS", "116.24", "7", "16");
+    await pick("Bristol city, VA", "25.6", "4", "6");
+    assert.match(await plan.innerText(), /Demand around Jan 16/i);
+    assert.equal(await plan.locator(".odds .on span").textContent(), "4");
+    await snap("county-" + width, plan, width);
+  }
+  await query.fill("Los Angeles County, CA");
+  await county.getByRole("option", { name: "Los Angeles County, CA", exact: true }).click();
+  await plan.locator(".plan-from").filter({ hasText: "Los Angeles County, CA" }).waitFor();
+  for (const [key, value] of [["share", "40"], ["days", "14"], ["sites", "12"]] as const) {
+    await county.locator(`[data-range=${key}] input`).fill(value);
+  }
+  await county.locator('[data-seg=target] [data-v="0.05"]').click();
+  await plan.getByText("Showing the first 760 of 1,085 bays.", { exact: true }).waitFor();
+  assert.equal(await plan.locator(".pool .on b").textContent(), "12,848");
+  for (const width of [375, 320, 768, 1024, 1290]) {
+    await page.setViewportSize({ width, height: 950 });
+    const clipped = await plan.locator(".plan-top div, .plan-top dd, .tile, .odds, .pool p").evaluateAll((nodes) =>
+      nodes.filter((n) => n.scrollWidth > n.clientWidth).map((n) => [n.className, n.scrollWidth - n.clientWidth]));
+    assert.deepEqual(clipped, [], "County results at " + width);
+  }
+  await snap("county-large-mobile", plan, 375);
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   await snap("home", page.locator(".hero-copy"), 1360);
   await snap("home-mobile", page.locator(".hero-copy"), 375);

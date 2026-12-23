@@ -1,5 +1,5 @@
 /** A 48-hour wait across a clock change, read by the stopwatch and by the clock on the wall. The project's legal clock decides which applies. */
-import { $, kernel, seg } from "./lib";
+import { $, kernel, seg, whenStill } from "./lib";
 
 const HOUR = 36e5;
 const ZONE = "America/Chicago";
@@ -64,7 +64,9 @@ export default async function mount(root: HTMLElement) {
   const out = $(root, "[data-out]");
   const input = $<HTMLInputElement>(root, 'input[type="datetime-local"]');
   const ask = await kernel(root);
+  let drawn = false;
   const draw = (local: string) => {
+    drawn = true;
     const asked = request(local);
     if (asked && asked.year >= 2007 && asked.year <= 2060) out.innerHTML = view(ask<Answer>(asked));
   };
@@ -76,5 +78,8 @@ export default async function mount(root: HTMLElement) {
     pick.set(Object.keys(starts).find((k) => starts[k] === input.value) ?? "");
     draw(input.value);
   });
-  draw(START);
+  // The page arrives with this answer drawn (chapters/money.ts); asking again fills in how long the engine took. The
+  // engine's first clock answer also reads its time-zone table, a tenth of a second or more on a phone, so that ask
+  // waits for the reader to pause, and is dropped if they have chosen a time first.
+  whenStill(() => drawn || draw(START));
 }

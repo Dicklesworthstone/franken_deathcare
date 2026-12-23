@@ -11,9 +11,15 @@ export const $ = <T extends Element = HTMLElement>(root: ParentNode, selector: s
 };
 export const $$ = <T extends Element = HTMLElement>(root: ParentNode, selector: string): T[] => [...root.querySelectorAll<T>(selector)];
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+/** One formatter for each number of digits: `toLocaleString` with options builds a new one on every call, 50 ms of a
+ *  phone's time in the lab's start alone. */
+const numbers = new Map<number, Intl.NumberFormat>();
 /** Minus signs and grouping the way the text around the figures sets them. */
-export const fmt = (v: number, digits = 0) =>
-  v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace("-", "−");
+export const fmt = (v: number, digits = 0) => {
+  let f = numbers.get(digits);
+  if (!f) numbers.set(digits, (f = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })));
+  return f.format(v).replace("-", "−");
+};
 export const esc = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 /** Calls draw on every frame while `root` is on screen and the page is visible. */
@@ -170,6 +176,23 @@ export async function kernel(root: ParentNode) {
     if (clock) clock.textContent = took(ms);
     return answer;
   };
+}
+let scrolled = 0;
+let watching = false;
+/** Runs `work` once the page has gone a moment without scrolling, so work that can wait never stalls a scroll. The
+ *  first look comes a moment after the call: a scroll already under way has fired again by then. The last look is in
+ *  an animation frame, after the frame's scroll events: a busy page delivers them late, and a timer could run first. */
+export function whenStill(work: () => void, quiet = 150) {
+  if (!watching) {
+    watching = true;
+    addEventListener("scroll", () => (scrolled = performance.now()), { passive: true });
+  }
+  const look = () => {
+    const still = performance.now() - scrolled;
+    if (still < quiet) setTimeout(look, quiet - still);
+    else requestAnimationFrame(() => (performance.now() - scrolled < quiet ? setTimeout(look, quiet) : work()));
+  };
+  setTimeout(look, quiet);
 }
 /** Redraws at most once a frame, however fast a slider moves. */
 export function soon(draw: () => void) {

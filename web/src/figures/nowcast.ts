@@ -1,5 +1,6 @@
 /** Replay the national revision table by issue week. Saturdays label the weeks. */
-import type { Ask } from "../client/engine";
+import { engine, type Ask } from "../client/engine";
+import { spread } from "./_frames";
 import { $, embedded, kernel, loop, range, reduced, soon } from "./lib";
 
 export type Count = number | "suppressed" | null;
@@ -93,8 +94,9 @@ export function carry(input: ReturnType<typeof request>) {
 const error = (v: number, target: number) => Math.abs(v - target) / target;
 const windowAt = (now: number) => Array.from({ length: Math.min(SHOWN, now) }, (_, i) => Math.max(0, now - SHOWN) + i);
 
-/** Each cutoff contributes to all three averages or to one exclusion, in the order below. */
-export function score(d: Reports, ask: Ask) {
+/** Each cutoff contributes to all three averages or to one exclusion, in the order below. The engine is asked once a
+ *  cutoff, and the scoring pauses after each answer, so that a page can spread it over frames (`spread`). */
+export function* scoring(d: Reports, ask: Ask) {
   const excluded = { missing: 0, suppressed: 0, unsettled: 0, zero: 0, noControl: 0, noEstimate: 0 };
   const slider = { dates: 0, matched: 0, positions: 0, missing: 0, suppressed: 0 };
   let reported = 0, estimated = 0, carried = 0, n = 0;
@@ -123,6 +125,7 @@ export function score(d: Reports, ask: Ask) {
         continue;
       }
       const estimate = ask<Answer>(input).rows.find((row) => row.id === String(w))?.final;
+      yield;
       if (estimate == null || !Number.isFinite(estimate)) {
         excluded.noEstimate++;
         continue;
@@ -139,6 +142,15 @@ export function score(d: Reports, ask: Ask) {
     reported: mean(reported), estimated: mean(estimated), carried: mean(carried), n, excluded, slider,
     dates: Math.max(0, d.rows.length - SCORE_FROM + 1),
   };
+}
+
+/** The scoring in one piece. */
+export function score(d: Reports, ask: Ask) {
+  const run = scoring(d, ask);
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+  }
 }
 
 export type Score = ReturnType<typeof score>;
@@ -218,7 +230,10 @@ export default async function mount(root: HTMLElement) {
   const out = $(root, "[data-out]");
   const play = $<HTMLButtonElement>(root, "[data-play]");
   const ask = await kernel(root);
-  const s = score(d, ask);
+  // One answer of the engine for each scored week, a tenth of a second or more on a phone: the page arrived with this
+  // score drawn, so it is worked out again a slice a frame while the reader scrolls on. Those answers leave the
+  // figure's clock alone, which shows how long the week drawn took, as it did when they came all at once.
+  const s = await spread(scoring(d, await engine()));
   let now = startReport(d);
   let playing = false;
   let owed = 0;

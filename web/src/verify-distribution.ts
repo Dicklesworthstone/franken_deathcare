@@ -4,9 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { Practice } from "./client/practice";
 import {
-  checkEntrypoints, checkLocalPolicy, digest, freshOutput, kernels, localOnly, refusal, verifiedSite, webRoot,
+  assetHash, checkEntrypoints, checkLocalPolicy, digest, freshOutput, kernels, localOnly, refusal, webRoot,
 } from "./distribution";
-import { serve, siteHandler } from "./serve";
 
 const mode = process.argv[2] ?? "--all";
 assert(["--all", "--package", "--refusal"].includes(mode) && process.argv.length <= 3);
@@ -61,6 +60,8 @@ function guardedRelease() {
 }
 
 async function packagedSite() {
+  const { dataName, verifiedSite } = await import("./site-package");
+  const { serve, siteHandler } = await import("./serve");
   const neighbor = freshOutput(box, "web-archive");
   const marker = join(neighbor, "retained");
   writeFileSync(marker, "preserve", { flag: "wx" });
@@ -73,7 +74,29 @@ async function packagedSite() {
   assert.equal(built.exitCode, 0, "Private packaging failed. Run bun run build to inspect the build errors.");
   const site = verifiedSite(webRoot, out);
   assert.deepEqual(Object.keys(site.modules).sort(), [...kernels]);
-  assert.equal(Object.keys(site.files).filter(path => path.startsWith("data/")).length, 6);
+  const downloads = Object.keys(site.files).filter(path => path.startsWith("data/")).sort();
+  assert.equal(downloads.length, 6);
+  const checked: Record<string, string> = {};
+  let rejected = 0;
+  for (const path of downloads) {
+    const bytes = readFileSync(join(out, path));
+    const name = dataName(webRoot, path, bytes);
+    checked[name] = digest(bytes);
+    // The old shape checks accepted each of these altered JSON downloads
+    // when the filename was recomputed. Keep the control entirely in memory.
+    if (name.endsWith(".json")) {
+      const value = JSON.parse(bytes.toString("utf8"));
+      if (Array.isArray(value)) value.push(value[0]);
+      else if (name === "counties.json") value.seasons.extra = [60, 120];
+      else value.centers.push([12345, 45678]);
+      const altered = Buffer.from(JSON.stringify(value));
+      const renamed = path.replace(assetHash(bytes), assetHash(altered));
+      assert.notEqual(renamed, path);
+      assert.throws(() => dataName(webRoot, renamed, altered), /Unapproved site data/);
+      rejected += 1;
+    }
+  }
+  assert.equal(rejected, 5);
   const again = run(webRoot, "build", out);
   assert.notEqual(again.exitCode, 0);
   assert.match(again.stderr.toString(), /EEXIST|already exists/);
@@ -117,6 +140,7 @@ async function packagedSite() {
     assert.equal(checkLocalPolicy(), registry);
     return {
       ...identity, ok: true, registry_unchanged: true, loopback_only: true, raw_research_absent: true,
+      downloads_checked: downloads.length, changed_json_rejected: rejected, downloads: checked,
       preview_transport: server ? "loopback-http" : "offline-handler",
       retained_outputs: true, renamed_module_rejected: true, modules: Object.keys(site.modules).sort().join(","),
       site_sha256: digest(JSON.stringify(site)), ledger_records: practice.night.records,

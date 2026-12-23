@@ -1,6 +1,6 @@
 /** The atlas map: one light per county, as bright as the number of residents who died there in the last Census year. */
 import { counties, glow, latest, nearest, type Counties } from "./_counties";
-import { countyLight, lightMap } from "./_glow";
+import { countyLight, lightMap, lightMapSoon } from "./_glow";
 import { $, fit, fmt, loop, reduced } from "./lib";
 
 /** 3,101,603 deaths in the year to June 2025 is one every 10.2 seconds. */
@@ -23,6 +23,8 @@ export default async function mount(root: HTMLElement) {
   let left = 0;
   let top = 0;
   let ratio = 1;
+  /** Which size the map being built is for. */
+  let built = 0;
   const at = (i: number): [number, number] => [left + data.x[i]! * scale, top + data.y[i]! * scale];
   // On a small map the counties sit closer together, so each flicker shrinks and dims.
   const near = () => Math.min(1, scale / 760);
@@ -39,9 +41,19 @@ export default async function mount(root: HTMLElement) {
       const [x, y] = at(i);
       return countyLight(x * ratio, y * ratio, latest(data, i), scale * ratio);
     });
-    still.getContext("2d")!.drawImage(lightMap(still.width, still.height, lit), 0, 0);
+    const mine = ++built;
+    // Once the map shows, a new size is drawn at once: setting the size cleared the canvas, and built a slice at a
+    // time it would stand empty meanwhile. Until then the picture the page arrived with is in front.
+    if (root.classList.contains("lit")) {
+      still.getContext("2d")!.drawImage(lightMap(still.width, still.height, lit), 0, 0);
+      return;
+    }
+    void lightMapSoon(still.width, still.height, lit, () => mine !== built).then((map) => {
+      if (!map || mine !== built) return;
+      still.getContext("2d")!.drawImage(map, 0, 0);
+      root.classList.add("lit");
+    });
   });
-  root.classList.add("lit");
 
   const g = moving.getContext("2d")!;
   let clock = PACE * 0.72;

@@ -1,4 +1,5 @@
 /** Lights on a dark map. Brightness adds up as numbers first and becomes color once at the end, so a dense coast glows without burning out. */
+import { afterFrame } from "./_frames";
 
 /** A light in canvas pixels. `hue` runs from 0, the cool color, to 1, the warm one. */
 export type Light = [x: number, y: number, radius: number, power: number, hue: number];
@@ -33,59 +34,151 @@ function ramp(stops: [number, RGB][]) {
   }
   return out;
 }
+let ramps: [hot: Float32Array, cold: Float32Array] | undefined;
+// A light's center falls off as exp(-dx²·k)·exp(-dy²·k), so each light needs one exponential per column and per
+// row rather than one per pixel. The page draws three thousand of them while it scrolls.
+let across = new Float64Array(64);
+let gx = new Float64Array(64);
+let down = new Float64Array(64);
+let gy = new Float64Array(64);
 
-export function lightMap(width: number, height: number, lights: Iterable<Light>) {
-  const sum = new Float32Array(width * height);
-  const warm = new Float32Array(width * height);
-  // A light's center falls off as exp(-dx²·k)·exp(-dy²·k), so each light needs one exponential per column and per
-  // row rather than one per pixel. The page draws three thousand of them while it scrolls.
-  let [across, gx, down, gy] = [new Float64Array(64), new Float64Array(64), new Float64Array(64), new Float64Array(64)];
-  for (const [x, y, r, power, hue] of lights) {
+/** The brightness of every pixel, and its brightness times its hue. With every light of hue 0, or every light of
+ *  hue 1, that product is all zeros or `sum` itself to the last bit, so it is not kept: each county map is of one
+ *  hue. */
+type Field = { width: number; height: number; sum: Float32Array; warm: Float32Array | undefined; hue: number };
+
+function field(width: number, height: number, lights: readonly Light[]): Field {
+  const hue = lights[0]?.[4] ?? 0;
+  const one = (hue === 0 || hue === 1) && lights.every((light) => light[4] === hue);
+  const warm = one ? undefined : new Float32Array(width * height);
+  return { width, height, sum: new Float32Array(width * height), warm, hue };
+}
+
+/** Adds lights from `next` on until `due`, a `performance.now()` time, has passed, and gives the first light it left. */
+function add(field: Field, lights: readonly Light[], next: number, due: number): number {
+  const { width, height, sum, warm } = field;
+  for (let k = next; k < lights.length; k++) {
+    if (k > next && due !== Infinity && performance.now() >= due) return k;
+    const [x, y, r, power, hue] = lights[k]!;
     const reach = Math.ceil(r * 7);
-    const [x0, x1] = [Math.max(0, Math.floor(x - reach)), Math.min(width - 1, Math.ceil(x + reach))];
-    const [y0, y1] = [Math.max(0, Math.floor(y - reach)), Math.min(height - 1, Math.ceil(y + reach))];
+    const x0 = Math.max(0, Math.floor(x - reach));
+    const x1 = Math.min(width - 1, Math.ceil(x + reach));
+    const y0 = Math.max(0, Math.floor(y - reach));
+    const y1 = Math.min(height - 1, Math.ceil(y + reach));
     if (x0 > x1 || y0 > y1) continue;
     const core = 1 / (2 * r * r);
     const edge = 1 / (reach * reach);
-    const [nx, ny] = [x1 - x0 + 1, y1 - y0 + 1];
+    const nx = x1 - x0 + 1;
+    const ny = y1 - y0 + 1;
     if (across.length < nx) [across, gx] = [new Float64Array(nx * 2), new Float64Array(nx * 2)];
     if (down.length < ny) [down, gy] = [new Float64Array(ny * 2), new Float64Array(ny * 2)];
+    const [ax, ex, ay, ey] = [across, gx, down, gy];
     for (let i = 0; i < nx; i++) {
-      across[i] = (x0 + i - x) ** 2;
-      gx[i] = Math.exp(-across[i]! * core);
+      ax[i] = (x0 + i - x) ** 2;
+      ex[i] = Math.exp(-ax[i]! * core);
     }
     for (let j = 0; j < ny; j++) {
-      down[j] = (y0 + j - y) ** 2;
-      gy[j] = Math.exp(-down[j]! * core);
+      ay[j] = (y0 + j - y) ** 2;
+      ey[j] = Math.exp(-ay[j]! * core);
     }
+    const middle = x - x0;
+    const far = reach * reach;
     for (let j = 0; j < ny; j++) {
-      const [dy, ey, row] = [down[j]!, gy[j]!, (y0 + j) * width + x0];
-      for (let i = 0; i < nx; i++) {
-        const d = across[i]! + dy;
-        const fade = 1 - d * edge;
-        if (fade <= 0) continue;
-        // A small bright center, and a faint halo that reaches zero at the edge.
-        const v = power * (gx[i]! * ey + 0.09 * fade * fade * fade);
-        const at = row + i;
-        sum[at] = sum[at]! + v;
-        warm[at] = warm[at]! + v * hue;
+      const dy = ay[j]!;
+      const fy = ey[j]!;
+      const row = (y0 + j) * width + x0;
+      // Only the columns the halo reaches on this row, with one to spare on each side: the test below decides.
+      const half = Math.sqrt(Math.max(0, far - dy));
+      const from = Math.max(0, Math.floor(middle - half) - 1);
+      const to = Math.min(nx - 1, Math.ceil(middle + half) + 1);
+      if (warm) {
+        for (let i = from; i <= to; i++) {
+          const fade = 1 - (ax[i]! + dy) * edge;
+          if (fade <= 0) continue;
+          // A small bright center, and a faint halo that reaches zero at the edge.
+          const v = power * (ex[i]! * fy + 0.09 * fade * fade * fade);
+          sum[row + i] = sum[row + i]! + v;
+          warm[row + i] = warm[row + i]! + v * hue;
+        }
+      } else {
+        for (let i = from; i <= to; i++) {
+          const fade = 1 - (ax[i]! + dy) * edge;
+          if (fade <= 0) continue;
+          sum[row + i] = sum[row + i]! + power * (ex[i]! * fy + 0.09 * fade * fade * fade);
+        }
       }
     }
   }
-  const canvas = document.createElement("canvas");
-  [canvas.width, canvas.height] = [width, height];
-  const g = canvas.getContext("2d")!;
-  const image = g.createImageData(width, height);
-  const [hot, cold] = [ramp(WARM), ramp(COOL)];
-  // ImageData.data is a getter, too slow to call four times for each of two million pixels.
-  const data = image.data;
-  for (let i = 0; i < sum.length; i++) {
+  return lights.length;
+}
+
+/** Colors rows `from` to `to` of `data`, an image as wide as the field. */
+function color(field: Field, data: Uint8ClampedArray, from: number, to: number) {
+  const { sum, warm, width } = field;
+  const [hot, cold] = (ramps ??= [ramp(WARM), ramp(COOL)]);
+  const end = to * width;
+  if (warm) {
+    for (let i = from * width; i < end; i++) {
+      const v = sum[i]!;
+      if (v < 0.004) continue;
+      const step = Math.min(STEPS, Math.round((v / FULL) * STEPS)) * 3;
+      const hue = warm[i]! / v;
+      for (let c = 0; c < 3; c++) data[i * 4 + c] = cold[step + c]! + (hot[step + c]! - cold[step + c]!) * hue;
+      data[i * 4 + 3] = 255 * (1 - Math.exp(-v * 3.2));
+    }
+    return;
+  }
+  // Of one hue, 0 or 1, the blend of the two ramps is the one ramp exactly.
+  const tone = field.hue === 1 ? hot : cold;
+  for (let i = from * width; i < end; i++) {
     const v = sum[i]!;
     if (v < 0.004) continue;
     const step = Math.min(STEPS, Math.round((v / FULL) * STEPS)) * 3;
-    const hue = warm[i]! / v;
-    for (let c = 0; c < 3; c++) data[i * 4 + c] = cold[step + c]! + (hot[step + c]! - cold[step + c]!) * hue;
+    data[i * 4] = tone[step]!;
+    data[i * 4 + 1] = tone[step + 1]!;
+    data[i * 4 + 2] = tone[step + 2]!;
     data[i * 4 + 3] = 255 * (1 - Math.exp(-v * 3.2));
+  }
+}
+
+function blank(width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [width, height];
+  const g = canvas.getContext("2d")!;
+  return { canvas, g, image: g.createImageData(width, height) };
+}
+
+export function lightMap(width: number, height: number, lights: Iterable<Light>) {
+  const all = [...lights];
+  const map = field(width, height, all);
+  add(map, all, 0, Infinity);
+  const { canvas, g, image } = blank(width, height);
+  // ImageData.data is a getter, too slow to call four times for each of two million pixels.
+  color(map, image.data, 0, height);
+  g.putImageData(image, 0, 0);
+  return canvas;
+}
+
+/** The same map, built a few milliseconds at a time so that the page goes on scrolling and answering meanwhile: on
+ *  a laptop's screen the map is 60 to 80 ms of work. Gives nothing once `stale()` says it is not wanted. */
+export async function lightMapSoon(width: number, height: number, lights: Iterable<Light>, stale: () => boolean, slice = 6) {
+  const all = [...lights];
+  const map = field(width, height, all);
+  // One slice a frame, begun as soon as the page has drawn it, so every frame is drawn.
+  const rest = () => afterFrame().then(stale);
+  for (let next = 0; next < all.length; ) {
+    next = add(map, all, next, performance.now() + slice);
+    if (next < all.length && (await rest())) return undefined;
+  }
+  const { canvas, g, image } = blank(width, height);
+  const data = image.data;
+  for (let row = 0; row < height; ) {
+    const due = performance.now() + slice;
+    do {
+      color(map, data, row, Math.min(height, row + 16));
+      row += 16;
+    } while (row < height && performance.now() < due);
+    if (row < height && (await rest())) return undefined;
   }
   g.putImageData(image, 0, 0);
   return canvas;

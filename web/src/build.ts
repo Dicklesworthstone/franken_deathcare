@@ -1,21 +1,14 @@
 /** Build a fresh private site. Existing builds and their contents stay untouched. */
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { assetHash as hash, checkLocalPolicy, denyDistribution, freshOutput, sealSite, webRoot as root } from "./distribution";
-import { geoAlbersUsa } from "d3-geo";
-import { commandItems, refusalItems } from "./chapters/agents";
-import { actViews, lockViews } from "./chapters/boundary";
-import { census } from "./data";
-import type { Counties } from "./figures/_counties";
-import type { Entry } from "./figures/_find";
-import { packed, twinFile } from "./nation";
-import { seasons } from "./chapters/atlas";
-import { disasters } from "./chapters/twin";
-import { chapters, home, homeNav } from "./home";
+import { assetHash as hash, checkLocalPolicy, denyDistribution, freshOutput, webRoot as root } from "./distribution";
+import { chapters, homeNav } from "./home";
+import { body, countiesUrl, emitDownloads, indexUrl } from "./site-data";
+import { sealSite } from "./site-package";
 import { moduleBytes, modules } from "./kernel";
 import { origin, shell, type Shell } from "./layout";
-import { icon, introduced } from "./parts";
-import { scopeAt, searchEntry } from "./scope";
+import { icon } from "./parts";
+import { scopeAt } from "./scope";
 
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 1 || args[0] !== "--serve")) denyDistribution();
@@ -32,61 +25,8 @@ function emit(path: string, data: string | Uint8Array) {
   writeFileSync(dest, data, { flag: "wx" });
   emitted.add(name);
 }
-function hashed(name: string, data: string | Uint8Array, type = "json") {
-  const path = `/data/${name}.${hash(data)}.${type}`;
-  emit(path, data);
-  return path;
-}
 
-/* ---------- Data the figures fetch ---------- */
-const column = (name: string) => {
-  const i = census.fields.indexOf(name);
-  if (i < 0) throw Error(`counties.json has no ${name}`);
-  return census.counties.map((c) => c[i]!);
-};
-const projection = geoAlbersUsa().scale(1000).translate([0, 0]);
-const points = census.counties.map((_, i) => {
-  const [lat, lon] = [column("lat")[i] as number, column("lon")[i] as number];
-  const p = projection([lon, lat]);
-  if (!p) throw Error(`${column("name")[i]} is off the map`);
-  return p;
-});
-const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
-const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-const unit = (v: number) => Math.round((v / (x1 - x0)) * 1e4) / 1e4;
-const deaths = [2021, 2022, 2023, 2024, 2025].map((y) => column(`deaths${y}`) as number[]);
-const countyFile: Counties = {
-  height: unit(y1 - y0),
-  names: column("name") as string[],
-  states: column("state") as string[],
-  x: xs.map((x) => unit(x - x0)),
-  y: ys.map((y) => unit(y - y0)),
-  pop: column("pop2025") as number[],
-  deaths: census.counties.flatMap((_, i) => deaths.map((d) => d[i]!)),
-  seasons,
-};
-const countiesUrl = hashed("counties", JSON.stringify(countyFile));
-const refusalsUrl = hashed("refusals", JSON.stringify(refusalItems));
-const verbsUrl = hashed("commands", JSON.stringify(commandItems));
-// The national twin: its packed network, and the outline and county centers drawn with it.
-const twinUrl = hashed("twin", JSON.stringify(twinFile(hashed("twin", packed, "bin"))));
-const body = home({ refusals: refusalsUrl, verbs: verbsUrl, twin: twinUrl });
-const index: Entry[] = [
-  ...chapters.flatMap((c): Entry[] => [
-    ["Chapter", c.label, c.title.replaceAll("*", ""), c.id, `#${c.id}`],
-    ...c.sections.map(([id, label]): Entry => {
-      const [heading, intro] = introduced.get(id) ?? [];
-      if (!heading) throw Error(`#${id} has no section`);
-      return ["Section", label, heading, c.id, `#${id}`, undefined, undefined, `${c.label} ${intro}`];
-    }),
-  ]),
-  ...disasters.map(([mode, name, what]): Entry => ["Disaster", name, what, "twin", "#lab", "lab", mode]),
-  ...actViews.map((a): Entry => ["Act", a.name, a.what, "boundary", "#acts", "acts", a.id]),
-  ...lockViews.map((l): Entry => ["Interlock", l.text, `Refusal ${l.code}`, "boundary", "#locks", "locks", l.id]),
-  ...commandItems.map(([name, summary]): Entry => ["Command", name, summary, "agents", "#commands", "verbs", name]),
-  ...refusalItems.map(([code, name, , hint]): Entry => ["Refusal", `${code} ${name}`, hint, "agents", "#refusals", "refusals", String(code)]),
-];
-const indexUrl = hashed("find", JSON.stringify(index.map(searchEntry)));
+emitDownloads(emit);
 
 /* ---------- Styles ---------- */
 const css = ["home", "engine", "figures", "twin"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");

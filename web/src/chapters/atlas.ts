@@ -71,14 +71,14 @@ export const render = () =>
   section({
     id: "county",
     title: "How many bays *does it take*?",
-    kicker: "Choose a county and the home’s share of deaths to estimate cooler size for a modeled winter peak. Reload to start over.",
+    kicker: "Choose a county, a share of deaths and a length of stay. See how many bays meet a target for the chance that a call finds the cooler full.",
     body: figure({
       name: "county",
       todo: "Search, or press the map",
       kind: "rust",
       source: "crates/fdcare-world/src/ops/queues.rs",
       note: `County resident deaths come from the [Census Bureau, Vintage 2025](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/counties/totals/). State seasons use [CDC weekly counts](https://data.cdc.gov/d/r8kw-7aab) as of ${deathsFile.asOf}, starting in 2023 and excluding the latest 12 weeks. The national replay uses a separate archive.`,
-      body: `<div class="county"><div class="county-map"><canvas role="img" aria-label="Map of US counties. Use the search box to choose one."></canvas></div><div class="county-side"><div class="finder-box"><label for="county-q">County</label><input id="county-q" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="county-list" placeholder="Type a county or state" value="${START}" disabled><ul id="county-list" role="listbox" aria-label="Matching counties" hidden></ul></div><button type="button" class="btn sm" data-any>${icon("redo")}Somewhere else</button><div class="controls stack">${range("share", "Share of the county’s deaths", 1, 40, 1, lever.share, `${lever.share}%`)}${range("days", "Days in care", 2, 14, 1, lever.days, `${lever.days} days`)}${range("sites", "Homes sharing a cooler", 1, 12, 1, lever.sites, `${lever.sites} homes`)}${seg("target", "Chance of turning a family away", [["0.05", "1 in 20"], ["0.01", "1 in 100"], ["0.001", "1 in 1,000"]], String(lever.target))}</div></div></div><div class="plan" data-out>${planView(lever, START, startDeaths, startSeason, plan)}</div>`,
+      body: `<div class="county"><div class="county-map"><canvas role="img" aria-label="Map of US counties. Use the search box to choose one."></canvas></div><div class="county-side"><div class="finder-box"><label for="county-q">County</label><input id="county-q" type="text" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="county-list" placeholder="Type a county or state" value="${START}" disabled><ul id="county-list" role="listbox" aria-label="Matching counties" hidden></ul></div><button type="button" class="btn sm" data-any>${icon("redo")}Somewhere else</button><div class="controls stack">${range("share", "Share of the county’s deaths", 1, 40, 1, lever.share, `${lever.share}%`)}${range("days", "Days in care", 2, 14, 1, lever.days, `${lever.days} days`)}${range("sites", "Homes sharing a cooler", 1, 12, 1, lever.sites, `${lever.sites} homes`)}${seg("target", "Target chance of a full cooler", [["0.05", "1 in 20"], ["0.01", "1 in 100"], ["0.001", "1 in 1,000"]], String(lever.target))}</div></div></div><div class="plan" data-out>${planView(lever, START, startDeaths, startSeason, plan)}</div>`,
     }),
   }) +
   section({

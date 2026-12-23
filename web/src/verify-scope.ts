@@ -8,8 +8,12 @@ import { gunzipSync } from "node:zlib";
 import { checkSiteScope } from "./check-scope";
 import { bind } from "./client/engine";
 import { Practice, type Entry } from "./client/practice";
-import { checkLocalPolicy, digest, freshOutput, verifiedSite, webRoot } from "./distribution";
+import { checkLocalPolicy, digest, freshOutput, webRoot } from "./distribution";
+import { verifiedSite } from "./site-package";
 import { finding } from "./figures/audit";
+import { latest, type Counties } from "./figures/_counties";
+import { lever, request as sizing, view as cooler, type Plan } from "./figures/county";
+import { countiesUrl } from "./site-data";
 import { initial, request, type Answer } from "./figures/day";
 import { people } from "./model/shift";
 import { Twin } from "./model/twin";
@@ -48,6 +52,40 @@ export function verifyExamples(out: string) {
   };
   const p = new Practice(load("company"), load("fdcare"));
   const engine = bind(load("engine"));
+  const countyFile = countiesUrl.slice(1);
+  assert.equal(get(countyFile).status, 200);
+  const bytes = readFileSync(join(out, countyFile));
+  assert.equal(digest(bytes), site.files[countyFile]);
+  const counties: Counties = JSON.parse(bytes.toString("utf8"));
+  assert.equal(counties.names.length, 3144);
+  function estimate(place: string, calls: number) {
+    const i = counties.names.findIndex((name, i) => `${name}, ${counties.states[i]}` === place);
+    assert(i >= 0, place);
+    const count = latest(counties, i);
+    const season = counties.seasons[counties.states[i]!]!;
+    const query = sizing(lever, count, season);
+    assert.equal(query.cases, calls);
+    const plan = engine<Plan>(query);
+    const html = cooler(lever, place, count, season, plan);
+    assert(!/NaN|Infinity|undefined/.test(html), place);
+    assert(html.includes(`Expected calls a year</dt><dd>${calls}</dd>`), place);
+    assert(html.includes(`Modeled bays per home</dt><dd>${plan.bays}</dd>`), place);
+    if (calls === 0) {
+      assert.equal(plan.peakLagDays, null);
+      assert.equal(plan.pooledBays, 0);
+      assert(!html.includes('class="odds"'));
+    } else {
+      assert.equal(plan.peakLagDays, 3);
+      assert(plan.peak > Math.max(...plan.curve));
+      assert(plan.turnedAway[plan.bays - 1]! > lever.target && plan.turnedAway[plan.bays]! <= lever.target);
+    }
+    return plan;
+  }
+  const kalawao = estimate("Kalawao County, HI", 0);
+  const mcpherson = estimate("McPherson County, NE", 0.16);
+  const bristol = estimate("Bristol city, VA", 25.6);
+  const rankin = estimate("Rankin County, MS", 116.24);
+  assert.deepEqual([kalawao.bays, mcpherson.bays, bristol.bays, rankin.pooledBays], [0, 1, 4, 16]);
   const planner = () => engine<Answer>(request(initial));
   const schedule = planner();
   assert.equal(schedule.cycles.length, initial.cases);
@@ -141,6 +179,10 @@ export function verifyExamples(out: string) {
     role: "owner-local-sim", records: p.night.records, replay_output: p.night.output,
     company_sha256: site.files[site.modules.company], cli_sha256: site.files[site.modules.fdcare],
     engine_sha256: site.files[site.modules.engine], network_sha256: digest(packed),
+    census_sha256: digest(readFileSync(join(webRoot, "data/counties.json"))),
+    deaths_sha256: digest(readFileSync(join(webRoot, "data/deaths.json"))),
+    county_count: counties.names.length, kalawao_bays: kalawao.bays, mcpherson_bays: mcpherson.bays,
+    bristol_bays: bristol.bays, rankin_pooled: rankin.pooledBays,
     metadata_sha256: digest(readFileSync(join(webRoot, "data/twin.json"))),
     control_sha256: digest(readFileSync(join(webRoot, "data/twin-check.json"))),
     study_sha256: digest(readFileSync(join(webRoot, "../scripts/US_ATLAS.md"))),

@@ -4,6 +4,9 @@ import { overview } from "./scope";
 export const origin = "https://franken-deathcare.com";
 export const repo = "https://github.com/Dicklesworthstone/franken_deathcare";
 export const planUrl = `${repo}/blob/main/COMPREHENSIVE_PLAN_FOR_FRANKEN_DEATHCARE.md`;
+/** The id of what follows the opening scene. A page that has it holds its first paint until the parser reaches it
+ *  (`rel=expect`): painted any sooner, the opening's words sat low in the screen and jumped up as the rest arrived. */
+export const heroEnd = "strip";
 export const readmeUrl = `${repo}#readme`;
 export const escape = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -66,7 +69,9 @@ export function shell(o: Shell) {
     `<meta name="twitter:title" content="${escape(full)}"><meta name="twitter:description" content="${escape(description)}">`,
     `<meta name="twitter:image" content="${origin + (o.share.wide ?? o.share.src)}"><meta name="twitter:image:alt" content="${escape(o.share.alt)}">`,
   ].join("");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#07090d"><title>${escape(full)}</title>${meta}<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/serif-italic.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${o.version("/site.css")}">${o.head ?? ""}<script type="module" src="${o.version("/site.js")}"></script></head>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#07090d">${
+    o.body.includes(`id="${heroEnd}"`) ? `<link rel="expect" href="#${heroEnd}" blocking="render">` : ""
+  }<title>${escape(full)}</title>${meta}<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/serif-italic.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/mono-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="${o.version("/site.css")}">${o.head ?? ""}<script type="module" src="${o.version("/site.js")}"></script></head>
 <body class="${o.solid ? "solid" : ""}"${o.start ? ` data-start="${o.start}"` : ""}${o.index ? ` data-index="${o.index}"` : ""}><a class="skip" href="#${o.start ?? "main"}">Skip to content</a><header class="top"><div class="bar">${brand}<nav class="chapters" aria-label="${o.nav ? "Chapters" : "Site"}">${o.nav ?? site()}</nav><div class="tools">${
     o.index ? `<button type="button" class="finder-open" data-find aria-label="Search this site">${icon("search")}<span>Search</span><kbd>/</kbd></button>` : ""
   }<a class="btn go sm" href="${repo}">GitHub${icon("out")}</a><details class="menu"><summary aria-label="Menu">${icon("menu")}</summary><nav aria-label="Menu">${(o.nav ?? "") + site()}<a class="btn go" href="${repo}">GitHub${icon("out")}</a></nav></details></div></div><span class="progress" aria-hidden="true"><i></i></span></header>

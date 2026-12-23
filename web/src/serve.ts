@@ -1,7 +1,8 @@
 /** Serve only the files verified for this private build on IPv4 loopback. */
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { checkLocalPolicy, currentSite, denyDistribution, digest, localOnly, verifiedSite, webRoot } from "./distribution";
+import { checkLocalPolicy, currentSite, denyDistribution, digest, localOnly, webRoot } from "./distribution";
+import { verifiedSite } from "./site-package";
 
 export function siteHandler(out: string) {
   const root = currentSite(webRoot, out);

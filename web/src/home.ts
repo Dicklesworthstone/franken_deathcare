@@ -9,10 +9,11 @@ import * as inside from "./chapters/inside";
 import * as money from "./chapters/money";
 import * as twin from "./chapters/twin";
 import { actCount, countyCount, interlockCount, refusalCount, tests } from "./data";
-import { stats, tape, ticks } from "./figures/night";
+import { esc } from "./figures/lib";
+import { ran, stats, tape, ticks } from "./figures/night";
 import { comparisons, percent } from "./figures/nowcast";
 import { night } from "./kernel";
-import { planUrl, repo } from "./layout";
+import { heroEnd, planUrl, repo } from "./layout";
 import { headline, scopeAt } from "./scope";
 import { clock, NIGHT } from "./model/shift";
 import { embed, grouped, icon, title, type Chapter } from "./parts";
@@ -36,10 +37,12 @@ const hero = `<section class="hero" data-fig="night">${embed("night", night.entr
 <div class="night-track"><div class="night-ticks" aria-hidden="true">${ticks(night.entries)}</div><input type="range" data-scrub aria-label="Time of night" min="0" max="${NIGHT}" step="1" value="${FIRST}" style="--p:${(FIRST / NIGHT) * 100}%"><p aria-hidden="true">${hours.map((m) => `<span>${clock(m).replace(":00", "")}</span>`).join("")}</p></div></div>
 <div class="deck-tape" data-tape>${tape(night.entries, FIRST)}</div>
 <div class="deck-side"><dl class="deck-out" data-stats>${stats(night.entries, FIRST)}</dl><a class="deck-turn" href="#shift">Your shift starts at 6:00 am${icon("right")}</a></div>
-<p class="deck-proof" data-proof="${night.output}">${icon("bolt")}<span>${night.records} records, sealed under one digest</span><code>${night.output.slice(0, 16)}…${night.output.slice(-8)}</code></p></div></div></section>`;
+<p class="deck-proof" data-proof="${night.output}">${icon("bolt")}<span data-room="${esc(ran("000 ms"))}"><span>${night.records} records, sealed under one digest</span></span><code>${night.output.slice(0, 16)}…${night.output.slice(-8)}</code></p></div></div></section>`;
 
 /* ---------- Scale ---------- */
-const scale = `<ul class="scale-strip wrap reveal">${(
+// The page holds its first paint until the parser reaches this strip (layout.ts), so the opening is never painted
+// half-built: the hero's words sit low in the screen while they are still arriving and rise once they are all in.
+const scale = `<ul class="scale-strip wrap reveal" id="${heroEnd}">${(
   [
     ["twin", "#lab", "pin", "331M", "residents modeled at US tract centers"],
     ["boundary", "#acts", "flame", String(actCount), "acts only a person can sign"],

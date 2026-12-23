@@ -6,6 +6,10 @@ import { night } from "./_practice";
 import { rich, stage, type Stage } from "./_stage";
 import { $, $$, clamp, embedded, esc, reduced, took } from "./lib";
 
+/** What the proof line says once this browser's run of the night has matched the recorded digest. The page is built
+ *  with these words unseen under the line's first ones (home.ts), so the line already has their room. */
+export const ran = (time: string) => `Your browser just ran this whole night in ${time} and got the same digest`;
+
 const tone: Record<string, string> = { "CELL-CUST": "custody", "CELL-CASE": "company", "CELL-SPACE": "atlas", "CELL-CONTRACT": "boundary", "CELL-TRUST": "money" };
 export const ticks = (entries: Entry[]) => entries.map((e) => `<i class="on-${tone[e.cell]}" style="left:${((minute(e) / NIGHT) * 100).toFixed(2)}%"></i>`).join("");
 const TAPE = 4;
@@ -147,15 +151,17 @@ export default async function mount(root: HTMLElement) {
 
   // The scene comes after the words: its code is large, and the photograph under it already shows the town.
   await new Promise<void>((go) => (document.readyState === "complete" ? go() : addEventListener("load", () => go(), { once: true })));
-  // The whole night again, on this computer. The last digest covers every entry before it.
-  void night().then(
-    (n) => {
-      const same = n.output === proof.dataset.proof;
-      proof.classList.add(same ? "same" : "differs");
-      $(proof, "span").textContent = same ? `Your browser just ran this whole night in ${took(n.ms)} and got the same digest` : "Your browser got a different digest";
-    },
-    (error) => console.info("The night was not run again:", error),
-  );
+  // The whole night again, on this computer. The last digest covers every entry before it. It waits for the scene's
+  // first start: the company is a download as large as the scene's own, and on a slow line the two shared it.
+  const again = () =>
+    void night().then(
+      (n) => {
+        const same = n.output === proof.dataset.proof;
+        proof.classList.add(same ? "same" : "differs");
+        $(proof, "[data-room] > span").textContent = same ? ran(took(n.ms)) : "Your browser got a different digest";
+      },
+      (error) => console.info("The night was not run again:", error),
+    );
 
   /** Starts of the scene so far: only the last one counts. */
   let starts = 0;
@@ -229,7 +235,11 @@ export default async function mount(root: HTMLElement) {
     draw();
     if (minutes >= NIGHT) press(false);
   }, 100);
-  await open();
+  try {
+    await open();
+  } finally {
+    again();
+  }
   if (rich())
     addEventListener(
       "pointermove",

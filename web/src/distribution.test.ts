@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  assetHash, checkEntrypoints, checkLocalPolicy, currentSite, dataName, freshOutput, kernelBytes, kernels,
-  localOnly, moduleName, registryPath, verifiedSite, webRoot,
+  assetHash, checkEntrypoints, checkLocalPolicy, currentSite, freshOutput, kernelBytes, kernels,
+  localOnly, moduleName, registryPath, webRoot,
 } from "./distribution";
+import { emitDownloads } from "./site-data";
+import { dataName, verifiedSite } from "./site-package";
 
 const read = (name: string) => readFileSync(join(webRoot, name), "utf8");
 const meta = '[meta]\nschema = "fdcare.distribution_targets/1"\n';
@@ -93,4 +95,38 @@ test("raw site research, even under a fresh aggregate name, cannot join the netw
   expect(() => dataName(webRoot, named(unknown, "bin"), unknown)).toThrow();
   expect(() => dataName(webRoot, named(full, "json"), full)).toThrow();
   expect(() => dataName(webRoot, "data/twin-check.json", full)).toThrow();
+});
+
+test("only the exact six projected downloads pass under their content names", () => {
+  const seen: string[] = [];
+  emitDownloads((url, data) => {
+    const bytes = Buffer.from(data);
+    const path = url.slice(1);
+    const name = dataName(webRoot, path, bytes);
+    seen.push(name);
+    const reject = (changed: Buffer) => {
+      const renamed = path.replace(assetHash(bytes), assetHash(changed));
+      expect(renamed).not.toBe(path);
+      expect(() => dataName(webRoot, renamed, changed)).toThrow(/Unapproved site data/);
+      expect(() => dataName(webRoot, path, changed)).toThrow(/Unapproved site data/);
+    };
+    if (name.endsWith(".bin")) {
+      reject(bytes.subarray(1));
+    } else {
+      const value = JSON.parse(bytes.toString());
+      if (Array.isArray(value)) {
+        reject(Buffer.from(JSON.stringify(value.slice(1))));
+        value.push(["private research row", "unapproved"]);
+      } else if (name === "counties.json") {
+        value.seasons.unapproved = [60, 120];
+      } else {
+        value.centers.push([12345, 45678]);
+      }
+      reject(Buffer.from(JSON.stringify(value)));
+    }
+    // Callers cannot alter the projection by changing an emitted buffer.
+    data.fill(0);
+    expect(dataName(webRoot, path, bytes)).toBe(name);
+  });
+  expect(seen.sort()).toEqual(["commands.json", "counties.json", "find.json", "refusals.json", "twin.bin", "twin.json"]);
 });

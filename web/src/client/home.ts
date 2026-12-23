@@ -64,8 +64,20 @@ const pump = () => {
     next = window.setTimeout(pump, 150 - still);
     return;
   }
-  start(first);
-  if (waiting.size) next = window.setTimeout(pump, 60);
+  // A busy page delivers its scroll events late, and this timer can run before them: the frame decides, as its scroll
+  // events come before its animation callbacks.
+  next = requestAnimationFrame(() => {
+    next = 0;
+    if (performance.now() - scrolled < 150) {
+      next = window.setTimeout(pump, 150);
+      return;
+    }
+    // The figure may have come close and started while this frame was coming.
+    const [ready] = waiting;
+    if (!ready) return;
+    start(ready);
+    if (waiting.size) next = window.setTimeout(pump, 60);
+  });
 };
 const near = new IntersectionObserver(
   (entries) => {
@@ -130,4 +142,7 @@ const spy = () => {
   }
 };
 addEventListener("scroll", () => (queued ||= requestAnimationFrame(spy)), { passive: true });
-spy();
+// The first mark waits for the first frame, which runs it before it paints. Measured here, it laid out the whole page
+// while this script was still running, and again in the frame if a font had come in meanwhile: on a slow phone
+// that held the first paint back by most of a second.
+queued = requestAnimationFrame(spy);

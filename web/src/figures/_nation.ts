@@ -86,6 +86,13 @@ export class Nation {
 
   /** Fits the country in `width` by `height` CSS pixels, inside `pad` pixels, or at a place given as [left, top, width]. */
   resize(width: number, height: number, ratio: number, pad = 10, at?: [left: number, top: number, wide: number]) {
+    const run = this.resizing(width, height, ratio, pad, at);
+    while (!run.next().done);
+  }
+
+  /** `resize` in four steps, pausing after each so that a page can give each its own frame (`spread`): on a phone they
+   *  take a quarter of a second together. Nothing may paint before the last has run. */
+  *resizing(width: number, height: number, ratio: number, pad = 10, at?: [left: number, top: number, wide: number]) {
     const [x0, y0, x1, y1] = this.#box;
     const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
     this.#ratio = ratio;
@@ -105,11 +112,14 @@ export class Nation {
     const number = new Int32Array(w * h).fill(-1);
     const touched: number[] = [];
     const per = size * size;
-    this.#slots = new Int32Array(this.#x.length * per).fill(-1);
-    for (let i = 0; i < this.#x.length; i++) {
-      const [px, py] = [Math.round(this.#frame.left + this.#x[i]! * scale), Math.round(this.#frame.top + this.#y[i]! * scale)];
+    const slots = (this.#slots = new Int32Array(this.#x.length * per).fill(-1));
+    const [xs, ys, { left, top }] = [this.#x, this.#y, this.#frame];
+    for (let i = 0; i < xs.length; i++) {
+      const px = Math.round(left + xs[i]! * scale);
+      const py = Math.round(top + ys[i]! * scale);
       for (let k = 0; k < per; k++) {
-        const [x, y] = [px + (k % size), py + Math.floor(k / size)];
+        const x = px + (k % size);
+        const y = py + Math.floor(k / size);
         if (size > 3 && ((k % size) - (size - 1) / 2) ** 2 + (Math.floor(k / size) - (size - 1) / 2) ** 2 > (size / 2) ** 2) continue;
         if (x < 0 || y < 0 || x >= w || y >= h) continue;
         const p = y * w + x;
@@ -117,13 +127,14 @@ export class Nation {
           number[p] = touched.length;
           touched.push(p);
         }
-        this.#slots[i * per + k] = number[p]!;
+        slots[i * per + k] = number[p]!;
       }
     }
     this.#touched = Int32Array.from(touched);
     this.#sum = new Float32Array(touched.length * 4);
     this.#image = new ImageData(w, h);
     this.#pixels = new Uint32Array(this.#image.data.buffer);
+    yield;
 
     /* The ground: land a shade above the page, and the state lines. */
     const g = this.#ground.getContext("2d")!;
@@ -134,6 +145,7 @@ export class Nation {
     g.lineWidth = Math.max(1, ratio * 0.8);
     g.lineJoin = "round";
     g.stroke();
+    yield;
 
     /* The weather is worked out on a coarser grid, over land only. */
     const STEP = Math.max(3, Math.round(wide / 330));
@@ -144,6 +156,9 @@ export class Nation {
     s.lineWidth = 3;
     s.stroke();
     s.fill();
+    // The page's first stroke on a canvas kept in memory sets the stroker up (80 ms on a phone); the reading below
+    // draws what was asked (60 ms more).
+    yield;
     const alpha = s.getImageData(0, 0, this.#cols, this.#rows).data;
     this.#land = new Uint8Array(this.#cols * this.#rows);
     for (let i = 0; i < this.#land.length; i++) this.#land[i] = Number(alpha[i * 4 + 3]! > 30);
@@ -254,6 +269,11 @@ export class Nation {
     this.#dots.getContext("2d")!.putImageData(this.#image, 0, 0);
   }
 
+  /** Finds the stations nearest the weather grid's points for `kind` now, as the first paint of its weather would. */
+  prepare(kind: Field["kind"]) {
+    this.#neighbors(kind);
+  }
+
   /** The four stations nearest each point of the weather grid, found once per size. */
   #neighbors(kind: string) {
     const known = this.#near[kind];
@@ -266,25 +286,32 @@ export class Nation {
     const down = Math.ceil(this.#rows / SIDE) + 1;
     const buckets: number[][] = Array.from({ length: across * down }, () => []);
     for (let i = 0; i < px.length; i++) {
-      const [bx, by] = [Math.floor(px[i]! / SIDE), Math.floor(py[i]! / SIDE)];
+      const bx = Math.floor(px[i]! / SIDE);
+      const by = Math.floor(py[i]! / SIDE);
       if (bx >= 0 && by >= 0 && bx < across && by < down) buckets[by * across + bx]!.push(i);
     }
+    const [mask, cols] = [this.#land, this.#cols];
     const land: number[] = [];
-    for (let i = 0; i < this.#land.length; i++) if (this.#land[i]) land.push(i);
+    for (let i = 0; i < mask.length; i++) if (mask[i]) land.push(i);
     const station = new Int32Array(land.length * 4).fill(-1);
     const weight = new Float32Array(land.length * 4);
     const [who, gap] = [new Int32Array(4), new Float64Array(4)];
     for (let n = 0; n < land.length; n++) {
-      const [x, y] = [land[n]! % this.#cols, Math.floor(land[n]! / this.#cols)];
-      const [bx, by] = [Math.floor(x / SIDE), Math.floor(y / SIDE)];
+      const x = land[n]! % cols;
+      const y = Math.floor(land[n]! / cols);
+      const bx = Math.floor(x / SIDE);
+      const by = Math.floor(y / SIDE);
       who.fill(-1);
       gap.fill(Infinity);
       for (let ring = 0; ring < 12; ring++) {
         for (let dy = -ring; dy <= ring; dy++)
           for (let dx = -ring; dx <= ring; dx += Math.abs(dy) === ring ? 1 : Math.max(1, ring * 2)) {
-            const [cx, cy] = [bx + dx, by + dy];
+            const cx = bx + dx;
+            const cy = by + dy;
             if (cx < 0 || cy < 0 || cx >= across || cy >= down) continue;
-            for (const i of buckets[cy * across + cx]!) {
+            const bucket = buckets[cy * across + cx]!;
+            for (let b = 0; b < bucket.length; b++) {
+              const i = bucket[b]!;
               const d = (px[i]! - x) ** 2 + (py[i]! - y) ** 2;
               if (d >= gap[3]!) continue;
               let k = 3;

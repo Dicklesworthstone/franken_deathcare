@@ -2,7 +2,8 @@ import { beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkFinder, checkPage, checkRoutes, checkSiteScope } from "./check-scope";
-import { verifiedSite, webRoot } from "./distribution";
+import { webRoot } from "./distribution";
+import { verifiedSite } from "./site-package";
 import { compareNetworks } from "./proximity";
 import { scopeAt, searchEntry } from "./scope";
 import { privateBuild, verifyExamples } from "./verify-scope";
@@ -20,6 +21,7 @@ test("the packaged shift changes capacity, observes refusal 120 and returns to i
   const r = verifyExamples(out);
   expect(r).toMatchObject({
     records: 72, occupied: [3, 2, 3], full_refusal: 123, repeat_release_refusal: 120,
+    county_count: 3144, kalawao_bays: 0, mcpherson_bays: 1, bristol_bays: 4, rankin_pooled: 16,
     independent_views: true, reset_verified: true, role: "owner-local-sim",
     study_date: "2025-01-22", freezing_days: 3, extra: 25,
     tract_outside: 73_364_433, flow: 8_134_704, cut: 8_134_704,

@@ -2,9 +2,10 @@
 import type { Hazard } from "../client/twin";
 import type { Event, Outcome, Recovery } from "../model/twin";
 import { counties } from "./_counties";
+import { afterFrame, spread } from "./_frames";
 import { COLORS, css, Nation } from "./_nation";
 import { ask, open } from "./_twin";
-import { $, $$, clamp, esc, fit, fmt, onFind, range, reduced, seg, soon, took } from "./lib";
+import { $, $$, clamp, esc, fit, fmt, onFind, range, reduced, seg, soon, took, whenStill } from "./lib";
 
 export const LISTINGS = 19_726;
 export const EVERYONE = 331_449_281;
@@ -28,9 +29,13 @@ export const rules: Record<Hazard, [threshold: number, name: string, text: strin
 
 export const millions = (n: number) => (n >= 999_950 ? `${fmt(n / 1e6, 1)} million` : fmt(n));
 const short = (n: number) => (n >= 999_500 ? `${fmt(n / 1e6, 1)}M` : n >= 9_950 ? `${fmt(n / 1e3)}K` : fmt(n));
-const date = (day: number, o: Intl.DateTimeFormatOptions) => new Date(Date.UTC(2025, 0, 1 + day)).toLocaleDateString("en-US", { timeZone: "UTC", ...o });
-export const longDate = (day: number) => date(day, { weekday: "long", month: "long", day: "numeric" });
-const shortDate = (day: number) => date(day, { month: "short", day: "numeric" });
+/** Days of the 2025 winter in words, each kind with one formatter (`toLocaleDateString` builds one every call). */
+const dates = (o: Intl.DateTimeFormatOptions) => {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o });
+  return (day: number) => f.format(new Date(Date.UTC(2025, 0, 1 + day)));
+};
+export const longDate = dates({ weekday: "long", month: "long", day: "numeric" });
+const shortDate = dates({ month: "short", day: "numeric" });
 
 /** The widest numbers a winter, an outage or the slider gives, for the room the readout keeps. */
 const WIDEST: Outcome = { closed: LISTINGS, far: 88_888_888, same: 88_888_888, moved: 88_888_888, out: 88_800_000 };
@@ -110,6 +115,10 @@ export default async function mount(root: HTMLElement) {
   const [out, plan, label] = [$(root, "[data-out]"), $(root, "[data-plan]"), $(root, "[data-when]")];
   const wait = $(root, "[data-wait]");
   const [country, places] = await Promise.all([open(root.dataset.twin!), counties()]);
+  // Building the map from the country takes a quarter of a second on a phone, in one piece, and the country can come
+  // back from its worker seconds after the figure started, when the reader is scrolling again. The map the page
+  // arrived with stays until the reader pauses.
+  await new Promise<void>((go) => whenStill(go));
   const { meta, centers } = country;
   const nation = new Nation({ ...country, fine: meta.fine, grid: meta.grid });
   const name = places.names.map((n, i) => `${n}, ${places.states[i]}`);
@@ -133,10 +142,28 @@ export default async function mount(root: HTMLElement) {
       if (nation.moving) paint();
     });
   };
+  // The first map is made a step a frame: a quarter of a second on a phone, in pieces of 20 to 85 ms. The canvas, sized
+  // but not drawn on, lets the picture the page arrived with show through meanwhile. Every size after that is drawn
+  // at once: sizing a canvas clears it, and the picture under it has faded by then.
+  let size: [w: number, h: number, ratio: number] | undefined;
+  let built = false;
   fit(canvas, (w, h, ratio) => {
+    size = [w, h, ratio];
+    if (!built) return;
     nation.resize(w, h, ratio, w < 600 ? 4 : 14);
     nation.paint(canvas);
   });
+  for (let made: typeof size; size && made !== size; ) {
+    made = size;
+    await spread(nation.resizing(made[0], made[1], made[2], made[0] < 600 ? 4 : 14));
+  }
+  built = true;
+  if (size) {
+    // The stations nearest each point of the weather, which the first answer's paint would find in its own frame.
+    await afterFrame();
+    nation.prepare(kind);
+    nation.paint(canvas);
+  }
 
   /* ---------- Asking ---------- */
   const event = (): Event =>
@@ -452,9 +479,11 @@ export default async function mount(root: HTMLElement) {
   /* ---------- Starting ---------- */
   let touched = false;
   // The words beside the map change length from day to day, and a readout that grew would push the controls and the
-  // page below down while a winter plays. At each width the readout and the plan, where they sit above the controls,
-  // hold the height of the longest they can say: a hidden copy, filled with the widest numbers the twin gives, is
-  // measured afresh whenever the window's width changes (the big number's size follows it, not only the column's).
+  // page below down while a winter plays. At each width the readout and the plan hold the height of the longest they
+  // can say, wherever they sit: on a phone the plan is under the controls, but the study and the chapter follow it,
+  // and a plan saying "Nothing is closed" moved them 200 px. A hidden copy, filled with the widest numbers the twin
+  // gives, is measured afresh whenever the window's width changes (the big number's size follows it, not only the
+  // column's).
   // The first hold is set before the twin's first answer replaces the words the page was built with, so no frame
   // shows the shorter ones.
   const side = $(root, ".lab-side");
@@ -480,11 +509,8 @@ export default async function mount(root: HTMLElement) {
       const pairs = [[out, wideOut], [plan, widePlan]] as const;
       for (const [, wide] of pairs) wide.style.minHeight = "";
       side.after(copy);
-      // Below the controls, as the plan is on a phone and both are on a tablet, a change moves nothing the reader is
-      // using: there nothing is held, and no room is kept empty.
-      const controls = decks.find((d) => !d.hidden)?.getBoundingClientRect().top ?? Infinity;
       // Exact heights, fractions and all: a rounded one could hold a pixel more than the words need.
-      const room = pairs.map(([live, wide]) => (live.getBoundingClientRect().top < controls ? `${wide.getBoundingClientRect().height}px` : ""));
+      const room = pairs.map(([, wide]) => `${wide.getBoundingClientRect().height}px`);
       copy.remove();
       held.forEach((e, i) => (e.style.minHeight = room[i]!));
     }
