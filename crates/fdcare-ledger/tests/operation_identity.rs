@@ -936,6 +936,9 @@ fn assert_inconsistent_history(
     original: &SequencedOperationRequest,
     decision: u64,
 ) {
+    // Even an otherwise disposable tail is evidence when the committed
+    // decisions disagree. Opening a writer must not clean it up first.
+    append_crash_tails(store);
     let segments = |s: &InMemoryFaultStore| {
         READS
             .into_iter()
@@ -966,6 +969,37 @@ fn assert_inconsistent_history(
         assert!(store.op_log().is_empty());
         assert_eq!(segments(store), before);
     }
+}
+
+fn append_crash_tails(store: &mut InMemoryFaultStore) {
+    for cell in [JOURNAL, CellId::Trust, CellId::Reservation] {
+        store.append_raw_tail(SIM, cell, 1, &[0, 0, 0, 17, 9]);
+    }
+}
+
+#[test]
+fn validated_recovery_cleans_only_the_uncommitted_tails_and_preserves_receipts() {
+    let mut store = InMemoryFaultStore::default();
+    let original = request(&mut store, "torn-tail");
+    let first = submit(&mut store, original.clone()).unwrap();
+    let intact = store.clone();
+    append_crash_tails(&mut store);
+    store.simulate_restart();
+    let report = sequencer()
+        .recover_and_republish(&mut store, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(report.republished_writes, 0);
+    assert_eq!(report.already_published_writes, original.writes.len());
+    assert_eq!(report.closed_anchor, first.closed_anchor);
+    for cell in [JOURNAL, CellId::Trust, CellId::Reservation] {
+        assert_eq!(
+            store.raw_segment_bytes(SIM, cell, 1),
+            intact.raw_segment_bytes(SIM, cell, 1)
+        );
+    }
+    store.clear_op_log();
+    assert_eq!(submit(&mut store, original).unwrap(), first);
+    assert!(store.op_log().is_empty());
 }
 
 #[test]
@@ -1115,6 +1149,7 @@ fn recovery_refuses_a_broken_suffix_before_publishing_its_valid_first_write() {
         .push((CellId::Site, 0));
     // A real authenticated prior-format decision whose last write cannot be published.
     append_retained_decision(&mut store, &later, req.recorded);
+    append_crash_tails(&mut store);
     let cut = |s: &mut InMemoryFaultStore| {
         LedgerReader::new(SIM)
             .snapshot_anchor(
@@ -1153,6 +1188,7 @@ fn authenticated_duplicate_decisions_are_refused_without_repair() {
     let mut duplicate = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
     duplicate.entry.seq = 1;
     append_retained_decision(&mut store, &duplicate, req.recorded.clone());
+    append_crash_tails(&mut store);
     store.simulate_restart();
     let retained = store.raw_segment_bytes(SIM, JOURNAL, 1);
     store.clear_op_log();

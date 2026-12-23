@@ -1047,14 +1047,15 @@ fn cas_is_immutable_and_unsupported_authority_or_gc_never_succeed() {
 
 // Re-enter through a second independently opened store at the exact decision
 // boundary. This exercises the OS lease while the outer stack is still live.
-struct AtJournal<F> {
+struct AtCell<F> {
+    cell: CellId,
     event: &'static str,
     once: Option<F>,
 }
 
-impl<F: FnOnce()> TraceSink for AtJournal<F> {
+impl<F: FnOnce()> TraceSink for AtCell<F> {
     fn emit(&mut self, event: fdcare_ledger::ledger::LedgerTraceEvent) {
-        if event.cell == CellId::OperationJournal
+        if event.cell == self.cell
             && event.event == self.event
             && let Some(run) = self.once.take()
         {
@@ -1122,6 +1123,74 @@ fn verify_register_decision(
 }
 
 #[test]
+fn recovery_rechecks_a_direct_write_between_verification_and_the_target_lease() {
+    use fdcare_ledger::ledger::{CommitSequencer, PlannedCellWrite, SequencedOperationRequest};
+
+    let (base, mut store) = provision("recovery-target-lease");
+    let mut other = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+    let mut sequencer = CommitSequencer::new(WorldKind::Sim, test_identity().tenant().clone(), 1);
+    let cell = CellId::Forecast;
+    let initial = SequencedOperationRequest {
+        op: OperationId::from_label("sequenced-before-direct"),
+        reads: sequencer
+            .snapshot_read_vector(&mut store, &[cell], &mut NoopTraceSink)
+            .unwrap(),
+        scopes: vec![],
+        writes: vec![PlannedCellWrite {
+            cell,
+            kind: RecordKind::ClaimCommit,
+            body_bytes: b"sequenced".to_vec(),
+            extra_deps: vec![],
+            recorded: register_time(),
+            metadata: MetadataContract::non_personal(),
+        }],
+        lease: None,
+        recorded: register_time(),
+    };
+    let receipt = sequencer
+        .submit(
+            &mut store,
+            initial.clone(),
+            |_, _| Ok(()),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    let mut direct = None;
+    let error = sequencer
+        .recover_and_republish(
+            &mut store,
+            &mut AtCell {
+                cell,
+                event: "verify_ok",
+                once: Some(|| {
+                    direct = Some(append(&mut other, b"independent"));
+                }),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        LedgerRefusal::StaleBasis {
+            cell: CellId::Forecast,
+            ..
+        }
+    ));
+    let digest = direct.expect("direct writer advanced the verified target");
+    let before = snapshot(&base);
+    let report = sequencer
+        .recover_and_republish(&mut other, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(report.republished_writes, 0);
+    assert_eq!(report.already_published_writes, 1);
+    assert_eq!(report.closed_anchor.hwm(cell), Some((1, digest)));
+    let retry = sequencer
+        .submit(&mut store, initial, |_, _| Ok(()), &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(retry, receipt);
+    assert_eq!(snapshot(&base), before);
+}
+
+#[test]
 fn contender_between_read_validation_and_journal_lease_is_visible_to_submit() {
     for (same_id, same_terms) in [(true, true), (true, false), (false, true)] {
         let (base, mut paused) = provision("decision-before-lease");
@@ -1139,7 +1208,8 @@ fn contender_between_read_validation_and_journal_lease_is_visible_to_submit() {
             op,
             &register_terms(2),
             register_time(),
-            &mut AtJournal {
+            &mut AtCell {
+                cell: CellId::OperationJournal,
                 event: "sequencer_basis_observed",
                 once: Some(|| {
                     first = Some(
@@ -1220,7 +1290,8 @@ fn journal_lease_covers_the_gap_before_the_first_publication_and_recovery() {
             op,
             &register_terms(2),
             register_time(),
-            &mut AtJournal {
+            &mut AtCell {
+                cell: CellId::OperationJournal,
                 event: "append_committed",
                 once: Some(|| {
                     paused = true;
@@ -1314,7 +1385,8 @@ fn filesystem_restart_recovers_each_publication_cut_twice_before_resubmission() 
         let first = register_engine()
             .recover_and_republish(
                 &mut recovery,
-                &mut AtJournal {
+                &mut AtCell {
+                    cell: CellId::OperationJournal,
                     event: "writer_opened",
                     once: Some(|| {
                         paused = true;

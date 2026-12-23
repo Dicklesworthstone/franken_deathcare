@@ -4620,20 +4620,29 @@ pub struct LedgerWriter {
 impl LedgerWriter {
     // Keep a writer until the whole operation (including dependent writes) has
     // returned. A refusal, injected crash or I/O error must also release it.
-    fn with_writer<S, T, E>(
+    fn with_writer<S, P, T, E>(
         store: &mut S,
         world: WorldKind,
         cell: CellId,
         epoch: u64,
         sink: &mut dyn TraceSink,
-        action: impl FnOnce(&mut Self, &mut S, &mut dyn TraceSink) -> Result<T, E>,
+        preflight: impl FnOnce(&mut S, &mut dyn TraceSink) -> Result<P, LedgerRefusal>,
+        action: impl FnOnce(&mut Self, &mut S, &mut dyn TraceSink, P) -> Result<T, E>,
     ) -> Result<T, E>
     where
         S: Store,
         E: From<LedgerRefusal>,
     {
-        let mut writer = Self::open(store, world, cell, epoch, sink)?;
-        let result = action(&mut writer, store, sink);
+        let (mut writer, checked) = Self::open_checked(
+            store,
+            world,
+            cell,
+            epoch,
+            DEFAULT_SEGMENT_ROTATION_BYTES,
+            sink,
+            preflight,
+        )?;
+        let result = action(&mut writer, store, sink, checked);
         let released = writer.close(store);
         match result {
             Err(error) => Err(error),
@@ -4743,9 +4752,35 @@ impl LedgerWriter {
         rotation_threshold_bytes: usize,
         sink: &mut dyn TraceSink,
     ) -> Result<Self, LedgerRefusal> {
+        Self::open_checked(
+            store,
+            world,
+            cell,
+            epoch,
+            rotation_threshold_bytes,
+            sink,
+            |_, _| Ok(()),
+        )
+        .map(|(writer, ())| writer)
+    }
+
+    // A sequencer must check retained decisions under the exclusive lease,
+    // before recovery discards even uncommitted evidence of a failed write.
+    fn open_checked<S: Store, P>(
+        store: &mut S,
+        world: WorldKind,
+        cell: CellId,
+        epoch: u64,
+        rotation_threshold_bytes: usize,
+        sink: &mut dyn TraceSink,
+        preflight: impl FnOnce(&mut S, &mut dyn TraceSink) -> Result<P, LedgerRefusal>,
+    ) -> Result<(Self, P), LedgerRefusal> {
         Self::check_open(store, world, cell, epoch)?;
         let lease = store.acquire_writer_lease(world, cell, epoch)?;
-        let recovery = match recover_cell(store, world, cell, epoch, sink) {
+        let checked = preflight(store, sink).and_then(|value| {
+            recover_cell(store, world, cell, epoch, sink).map(|report| (value, report))
+        });
+        let (value, recovery) = match checked {
             Ok(rec) => rec,
             Err(err) => {
                 let _ = store.release_writer_lease(lease);
@@ -4781,19 +4816,22 @@ impl LedgerWriter {
             ),
         });
 
-        Ok(Self {
-            world,
-            cell,
-            epoch,
-            lease,
-            next_seq,
-            last_digest,
-            header_written,
-            active_segment_index,
-            active_segment_bytes,
-            rotation_threshold_bytes: rotation_threshold_bytes.max(SEGMENT_HEADER_LEN + 1),
-            head: recovery.recovered_head,
-        })
+        Ok((
+            Self {
+                world,
+                cell,
+                epoch,
+                lease,
+                next_seq,
+                last_digest,
+                header_written,
+                active_segment_index,
+                active_segment_bytes,
+                rotation_threshold_bytes: rotation_threshold_bytes.max(SEGMENT_HEADER_LEN + 1),
+                head: recovery.recovered_head,
+            },
+            value,
+        ))
     }
 
     /// Override segment rotation threshold in bytes (useful for bounded rotation tests).
@@ -5711,7 +5749,7 @@ struct VerifiedOperations {
     committed_plans: BTreeMap<u64, PlannedOpEnvelope>,
     published: BTreeMap<(u64, CellId), Vec<LedgerRecord>>,
     touched_cells: BTreeSet<CellId>,
-    incomplete: Option<u64>,
+    incomplete: Option<(u64, Vec<PlannedWriteMeta>)>,
 }
 
 impl VerifiedOperations {
@@ -5724,7 +5762,7 @@ impl VerifiedOperations {
         sink: &mut dyn TraceSink,
     ) -> Result<Option<SequencedCommitReceipt>, LedgerRefusal> {
         let world = sequencer.world;
-        if let Some(seq) = self.incomplete {
+        if let Some((seq, _)) = &self.incomplete {
             return Err(operation_conflict(format!(
                 "finish recovery of CELL-OPJ#{seq} before submitting an operation"
             )));
@@ -5979,9 +6017,9 @@ impl CommitSequencer {
             CellId::OperationJournal,
             self.opj_epoch,
             sink,
-            |writer, store, sink| {
+            |store, sink| self.verified_operations(store, &owner, false, sink),
+            |writer, store, sink, history| {
                 writer.check_write_authority(store, sink)?;
-                let history = self.verified_operations(store, &owner, false, sink)?;
                 let stale = self.stale_read(store, &req)?;
                 if let Some(original) = history.original_receipt(store, self, &req, stale, sink)? {
                     return Ok(original);
@@ -6550,7 +6588,8 @@ impl CommitSequencer {
             spec.cell,
             epoch,
             sink,
-            |writer, store, sink| {
+            |_, _| Ok(()),
+            |writer, store, sink, ()| {
                 writer.append(
                     store,
                     AppendRequest {
@@ -6584,9 +6623,9 @@ impl CommitSequencer {
             CellId::OperationJournal,
             self.opj_epoch,
             sink,
-            |writer, store, sink| {
+            |store, sink| self.verified_operations(store, &owner, true, sink),
+            |writer, store, sink, history| {
                 writer.check_write_authority(store, sink)?;
-                let history = self.verified_operations(store, &owner, true, sink)?;
                 self.republish_missing(store, history, sink)
             },
         )
@@ -6629,6 +6668,7 @@ impl CommitSequencer {
         recovering: bool,
         sink: &mut dyn TraceSink,
     ) -> Result<VerifiedOperations, LedgerRefusal> {
+        guard_action_authority(store, self.world, CellId::OperationJournal, sink)?;
         let (_, opj_records) = verify_committed_prefix_internal(
             store,
             self.world,
@@ -6707,26 +6747,8 @@ impl CommitSequencer {
                 continue;
             }
             let target_epoch = self.resolve_cell_epoch(store, cell)?;
-            let (_, records) = if recovering {
-                LedgerWriter::with_writer(
-                    store,
-                    self.world,
-                    cell,
-                    target_epoch,
-                    sink,
-                    |_, store, sink| {
-                        verify_committed_prefix_internal(
-                            store,
-                            self.world,
-                            cell,
-                            target_epoch,
-                            sink,
-                        )
-                    },
-                )?
-            } else {
-                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?
-            };
+            let (_, records) =
+                verify_committed_prefix_internal(store, self.world, cell, target_epoch, sink)?;
             let mut previous_owner = None;
             for (record, _) in &records {
                 let journal_refs: BTreeSet<_> = record
@@ -6824,14 +6846,81 @@ impl CommitSequencer {
         }
 
         plans.retain(|_, plan| plan.entry.decision == CommitDecision::Committed);
-        Ok(VerifiedOperations {
+        // Only the final decision can be incomplete. Recover its outstanding
+        // occurrences in original plan order, including repeated equal bodies.
+        let incomplete = incomplete.map(|seq| {
+            let mut occurrences = BTreeMap::<CellId, usize>::new();
+            let mut missing = Vec::new();
+            for spec in &plans[&seq].write_specs {
+                let count = occurrences.entry(spec.cell).or_default();
+                if *count >= published.get(&(seq, spec.cell)).map_or(0, Vec::len) {
+                    missing.push(spec.clone());
+                }
+                *count += 1;
+            }
+            (seq, missing)
+        });
+        let history = VerifiedOperations {
             by_operation,
             decisions,
             committed_plans: plans,
             published,
             touched_cells,
             incomplete,
-        })
+        };
+        if recovering {
+            self.prepare_recovery(store, &history, &verified, sink)?;
+        }
+        Ok(history)
+    }
+
+    fn prepare_recovery<S: Store>(
+        &self,
+        store: &mut S,
+        history: &VerifiedOperations,
+        verified: &PublicationPrefixes,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(), LedgerRefusal> {
+        if let Some((seq, missing)) = &history.incomplete {
+            self.check_publications(
+                store,
+                *seq,
+                missing,
+                None,
+                history.touched_cells.iter().copied(),
+                sink,
+            )?;
+        }
+
+        // Only now can we abandon tails. Recheck the verified head under
+        // each target lease, including on a completely published decision.
+        for &cell in &history.touched_cells {
+            if cell == CellId::OperationJournal {
+                continue;
+            }
+            let (epoch, records) = &verified[&cell];
+            let expected = records.last().map(|(r, digest)| (r.seq, *digest));
+            LedgerWriter::with_writer(
+                store,
+                self.world,
+                cell,
+                *epoch,
+                sink,
+                |store, sink| {
+                    guard_action_authority(store, self.world, cell, sink)?;
+                    let current = store.read_committed_head(self.world, cell)?;
+                    if current.map(|head| (head.seq, head.digest)) != expected {
+                        return Err(LedgerRefusal::StaleBasis {
+                            cell,
+                            detail: "target changed during recovery validation".to_owned(),
+                        });
+                    }
+                    Ok(())
+                },
+                |_, _, _, ()| Ok::<_, LedgerRefusal>(()),
+            )?;
+        }
+        Ok(())
     }
 
     fn republish_missing<S: Store>(
@@ -6844,35 +6933,12 @@ impl CommitSequencer {
             committed_plans,
             published,
             touched_cells,
+            incomplete,
             ..
         } = history;
         let mut republished_writes = 0usize;
-        let mut already_published_writes = 0usize;
-        for (&seq, envelope) in &committed_plans {
-            let mut planned_occurrences = BTreeMap::<CellId, usize>::new();
-            let mut missing = Vec::new();
-            for spec in &envelope.write_specs {
-                let occurrence = planned_occurrences.entry(spec.cell).or_default();
-                let already_present =
-                    *occurrence < published.get(&(seq, spec.cell)).map_or(0, Vec::len);
-                *occurrence += 1;
-                if already_present {
-                    already_published_writes += 1;
-                } else {
-                    missing.push(spec.clone());
-                }
-            }
-            if missing.is_empty() {
-                continue;
-            }
-            self.check_publications(
-                store,
-                seq,
-                &missing,
-                None,
-                touched_cells.iter().copied(),
-                sink,
-            )?;
+        let already_published_writes = published.values().map(Vec::len).sum();
+        if let Some((seq, missing)) = incomplete {
             for spec in &missing {
                 // Republish idempotently from durable CAS body.
                 let body_bytes =

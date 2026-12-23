@@ -101,6 +101,10 @@
       decisions even when only a refusal or a publication established it. An
       observation cannot depend on its own decision or a later journal position.
       A genuine digest from the wrong point in that order refuses 235.
+      The journal lease covers these checks before any tail cleanup. An
+      inconsistent history preserves even uncommitted bytes. Recovery verifies
+      the entire missing suffix before discarding tails, then rechecks each
+      target head under its own lease. An intervening change refuses 231.
     - High-water witness & recovery quarantine (`ADR-LEDGER-08`, `INV-LEDGER-8`): `WitnessedState`
       (`SpentAuthority | CampaignAlpha | HumanActNonce | EffectDedup | ErasureTombstone`), `HighWaterWitness`,
       `RestoreReconciliation` (bound strictly to Appendix J row 41 `RestoreReconciled` + enrolled `HumanRoleKey`),
