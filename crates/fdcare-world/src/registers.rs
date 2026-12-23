@@ -983,7 +983,9 @@ impl ContractStatusTag {
     // The local obligation ends on transfer. A successor must have its own
     // binding. Funding changes never settle or revive the service obligation.
     fn permits_update(self, next: Self) -> bool {
-        use ContractStatusTag::{Cancelled, Defaulted, Dormant, Fulfilled, Matured, Open, PaidUp, Transferred};
+        use ContractStatusTag::{
+            Cancelled, Defaulted, Dormant, Fulfilled, Matured, Open, PaidUp, Transferred,
+        };
         match self {
             Open => matches!(next, PaidUp | Defaulted | Dormant | Cancelled | Transferred),
             PaidUp => matches!(next, Dormant | Cancelled | Transferred),
@@ -1354,8 +1356,16 @@ pub fn canonical_register_schemas() -> Vec<RegisterSchemaSpec> {
                 FieldDescriptor::new("occurrence", "OccurrenceId", FieldSensitivity::OpaqueId),
                 FieldDescriptor::new("status", "ContractStatusTag", FieldSensitivity::RoleOrEnumTag),
                 FieldDescriptor::new("act_ref", "Digest32", FieldSensitivity::CryptographicDigest),
-                FieldDescriptor::new("evidence_ref", "Digest32", FieldSensitivity::CryptographicDigest),
-                FieldDescriptor::new("performed_at", "DcInstant", FieldSensitivity::MonotonicInstant),
+                FieldDescriptor::new(
+                    "evidence_ref",
+                    "Digest32",
+                    FieldSensitivity::CryptographicDigest,
+                ),
+                FieldDescriptor::new(
+                    "performed_at",
+                    "DcInstant",
+                    FieldSensitivity::MonotonicInstant,
+                ),
                 FieldDescriptor::new("deposit_due_at", "DcInstant", FieldSensitivity::MonotonicInstant),
                 FieldDescriptor::new("at", "DcInstant", FieldSensitivity::MonotonicInstant),
             ],
@@ -1857,11 +1867,17 @@ pub struct ProjectedContract {
 
 impl ProjectedContract {
     fn invalid_allocation(&self, detail: impl Into<String>) -> RegisterRefusal {
-        RegisterRefusal::PaymentAllocationInvalid { contract: self.contract, detail: detail.into() }
+        RegisterRefusal::PaymentAllocationInvalid {
+            contract: self.contract,
+            detail: detail.into(),
+        }
     }
 
     fn missing_match(&self, detail: &str) -> RegisterRefusal {
-        RegisterRefusal::MaturityMatchUnattested { contract: self.contract, detail: detail.into() }
+        RegisterRefusal::MaturityMatchUnattested {
+            contract: self.contract,
+            detail: detail.into(),
+        }
     }
 
     fn validate_effective_time(&self, at: DcInstant) -> Result<(), RegisterRefusal> {
@@ -1879,14 +1895,20 @@ impl ProjectedContract {
         let Some(episode) = cases.get(&evidence.provider_case) else {
             return Err(self.missing_match("performed match requires a known provider case"));
         };
-        if evidence.contract != self.contract || evidence.beneficiary != self.beneficiary
-            || evidence.provider_case.provider != self.operator || episode.decedent != evidence.decedent
+        if evidence.contract != self.contract
+            || evidence.beneficiary != self.beneficiary
+            || evidence.provider_case.provider != self.operator
+            || episode.decedent != evidence.decedent
             || matches!(episode.channel, CaseChannel::MaturedPreneed { contract } if contract != self.contract)
             || episode.status == CaseEpisodeStatus::Disputed
-            || evidence.performed_at < self.executed_at || evidence.performed_at < episode.opened_at
-            || evidence.act_ref.as_bytes() == &[0; 32] || evidence.evidence_ref.as_bytes() == &[0; 32]
+            || evidence.performed_at < self.executed_at
+            || evidence.performed_at < episode.opened_at
+            || evidence.act_ref.as_bytes() == &[0; 32]
+            || evidence.evidence_ref.as_bytes() == &[0; 32]
         {
-            return Err(self.missing_match("performed evidence disagrees with contract, beneficiary, case, decedent or time"));
+            return Err(self.missing_match(
+                "performed evidence disagrees with contract, beneficiary, case, decedent or time",
+            ));
         }
         Ok(())
     }
@@ -3942,7 +3964,10 @@ impl WorldRegisterProjection {
         }
     }
 
-    fn apply_contract_event(&mut self, ev: &ContractEvent) -> Result<&'static str, RegisterRefusal> {
+    fn apply_contract_event(
+        &mut self,
+        ev: &ContractEvent,
+    ) -> Result<&'static str, RegisterRefusal> {
         match ev {
             ContractEvent::ExecuteContract {
                 contract,
@@ -4030,7 +4055,9 @@ impl WorldRegisterProjection {
             ContractEvent::ObserveSimMaturity(evidence) => {
                 let contract = evidence.contract;
                 let reused = self.contracts.values().any(|other| {
-                    other.maturity_evidence.is_some_and(|prior| prior.act_ref == evidence.act_ref)
+                    other
+                        .maturity_evidence
+                        .is_some_and(|prior| prior.act_ref == evidence.act_ref)
                 });
                 let c = self.contracts.get_mut(&contract).ok_or_else(|| {
                     RegisterRefusal::PaymentAllocationInvalid {
@@ -4038,7 +4065,8 @@ impl WorldRegisterProjection {
                         detail: "maturity evidence cites an unknown contract".into(),
                     }
                 })?;
-                if c.status.terminal() || c.matched_case.is_some() || c.maturity_evidence.is_some() {
+                if c.status.terminal() || c.matched_case.is_some() || c.maturity_evidence.is_some()
+                {
                     return Err(c.invalid_allocation("terminal or already associated contract"));
                 }
                 c.check_case(&self.cases, evidence)?;
@@ -4049,7 +4077,12 @@ impl WorldRegisterProjection {
                 Ok("sim_maturity_evidence_observed")
             }
             ContractEvent::RecordMaturityMatch {
-                contract, provider_case, decedent, occurrence, attested_act_ref, at,
+                contract,
+                provider_case,
+                decedent,
+                occurrence,
+                attested_act_ref,
+                at,
             } => {
                 let c = self.contracts.get_mut(contract).ok_or_else(|| {
                     RegisterRefusal::PaymentAllocationInvalid {
@@ -4070,7 +4103,9 @@ impl WorldRegisterProjection {
                     || *occurrence != evidence.occurrence
                     || *at < evidence.performed_at
                 {
-                    return Err(c.missing_match("match not supported by this performed act at the effective instant"));
+                    return Err(c.missing_match(
+                        "match not supported by this performed act at the effective instant",
+                    ));
                 }
                 c.validate_effective_time(*at)?;
                 c.matched_case = Some(*provider_case);
@@ -4079,7 +4114,12 @@ impl WorldRegisterProjection {
                 c.status_at = *at;
                 Ok("contract_maturity_matched")
             }
-            ContractEvent::UpdateStatus { contract, status, at, .. } => {
+            ContractEvent::UpdateStatus {
+                contract,
+                status,
+                at,
+                ..
+            } => {
                 let c = self.contracts.get_mut(contract).ok_or_else(|| {
                     RegisterRefusal::PaymentAllocationInvalid {
                         contract: *contract,
@@ -4087,10 +4127,15 @@ impl WorldRegisterProjection {
                     }
                 })?;
                 if *status == ContractStatusTag::Matured {
-                    return Err(c.missing_match("only the specific performed match can mature a contract"));
+                    return Err(
+                        c.missing_match("only the specific performed match can mature a contract")
+                    );
                 }
                 if !c.status.permits_update(*status) {
-                    return Err(c.invalid_allocation(format!("invalid transition {:?} -> {status:?}", c.status)));
+                    return Err(c.invalid_allocation(format!(
+                        "invalid transition {:?} -> {status:?}",
+                        c.status
+                    )));
                 }
                 c.validate_effective_time(*at)?;
                 if *status == ContractStatusTag::Fulfilled {
@@ -4100,7 +4145,9 @@ impl WorldRegisterProjection {
                     };
                     c.check_case(&self.cases, evidence)?;
                     if c.matched_case != Some(evidence.provider_case)
-                        || !c.matched_at.is_some_and(|t| evidence.performed_at <= t && t <= *at)
+                        || !c
+                            .matched_at
+                            .is_some_and(|t| evidence.performed_at <= t && t <= *at)
                     {
                         return Err(c.missing_match("no effective match for this fulfilment"));
                     }
@@ -6795,17 +6842,33 @@ fn decode_contract_event(input: &[u8]) -> Result<(ContractEvent, &[u8]), Registe
             ))
         }
         5 => {
-            let (contract, rest) = ContractId::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
-            let (beneficiary, rest) = TenantPartyKey::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+            let (contract, rest) =
+                ContractId::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+            let (beneficiary, rest) =
+                TenantPartyKey::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
             let (provider_case, rest) = ProviderCaseId::decode_canonical(rest)?;
-            let (decedent, rest) = TenantDecedentKey::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
-            let (occurrence, rest) = OccurrenceId::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
-            let (evidence_ref, rest) = Digest32::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
-            let (act_ref, rest) = Digest32::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+            let (decedent, rest) =
+                TenantDecedentKey::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+            let (occurrence, rest) =
+                OccurrenceId::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+            let (evidence_ref, rest) =
+                Digest32::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+            let (act_ref, rest) =
+                Digest32::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
             let (performed_at, rest) = dec_instant(rest, cell, "performed_at")?;
-            Ok((ContractEvent::ObserveSimMaturity(SimMaturityEvidence {
-                contract, beneficiary, provider_case, decedent, occurrence, evidence_ref, act_ref, performed_at,
-            }), rest))
+            Ok((
+                ContractEvent::ObserveSimMaturity(SimMaturityEvidence {
+                    contract,
+                    beneficiary,
+                    provider_case,
+                    decedent,
+                    occurrence,
+                    evidence_ref,
+                    act_ref,
+                    performed_at,
+                }),
+                rest,
+            ))
         }
         other => Err(RegisterRefusal::InvalidInput {
             cell,

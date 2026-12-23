@@ -363,7 +363,17 @@
     zero `serde`): `RegisterCellKind::{Custody, Case, Space, Contract, Trust}`, `RegisterPayload`, `ProviderCaseId`
     (provider-scoped `(OperatorId, CaseId)`), `LineageEventId`, `CaseEvent`, `CustodyEvent`, `CustodyState`,
     `CustodyLocation`, `RemainsForm`, `DiscrepancyKind`, `SplitChildSpec`, `TransformOutputSpec`, `SpaceEvent`,
-    `ContractEvent`, `ContractStatusTag`, `TrustEvent`, `TrustKindTag`.
+    `ContractEvent`, `ContractStatusTag`, `SimMaturityEvidence`, `TrustEvent`, `TrustKindTag`.
+  - Contract wire tags 1 through 4 retain their original bytes. Tag 5, `ObserveSimMaturity`,
+    records a completed match as a Sim input only. Its beneficiary, full provider case, decedent,
+    occurrence, evidence and performed act stay bound to one contract. The act must follow both
+    execution and case opening and be available at the effective match instant. An opaque reference
+    alone or a generic request to enter Matured refuses 179. Only the matched contract can reach
+    Fulfilled. Cancelled, Transferred and Fulfilled are terminal for the original operator.
+    Invalid transitions, duplicate payments and attempts to replace a match refuse 176.
+    A payment cannot predate the effective terms. A rejected write leaves its identifiers available.
+    `cell_state_digest_v4` and `state_digest_v4` include the effective clocks and performed association.
+    The first three digest versions stay readable. Licensed-act verification by the sealer belongs to M1.
   - Pure deterministic `BTreeMap`-ordered projection kernel (`WorldRegisterProjection`) enforcing one episode per
     `(OperatorId, TenantDecedentKey)`, acyclic physical-remains lineage DAG (`ADR-CUST-09`), zero-margin bilateral
     custody & holding-clock guards (`ODR-03`), space/right/interment capacity (`§18`), contract/maturity guards

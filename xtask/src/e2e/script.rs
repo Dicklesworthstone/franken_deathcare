@@ -5225,6 +5225,36 @@ pub fn wp13_m0_e2e_script() -> Script {
             expect,
         )
     };
+    let mut maturity_expect = Expect::ok()
+        .with_json_path("/role", JsonValue::str("sim-input"))
+        .and_then(|e| {
+            e.with_json_path(
+                "/revision",
+                JsonValue::str(
+                    fdcare_core::ids::Digest32::blake3(include_bytes!(
+                        "../../../crates/fdcare-world/src/registers.rs"
+                    ))
+                    .to_hex(),
+                ),
+            )
+        })
+        .expect("maturity source identity")
+        .with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
+    for (path, value) in [
+        ("/rejected_179", 5),
+        ("/replacement", 176),
+        ("/case_count", 2),
+        ("/payments", 1),
+        ("/paid", 500),
+        ("/performed", 30),
+        ("/effective", 40),
+        ("/registered", 50),
+        ("/settled", 60),
+    ] {
+        maturity_expect = maturity_expect
+            .with_json_path(path, JsonValue::Int(value))
+            .expect("contract maturity replay expectation");
+    }
     let recovery_expect = Expect::ok()
         .with_json_path("/timely/world", JsonValue::str("sim:W-custody"))
         .and_then(|e| e.with_json_path("/late/world", JsonValue::str("sim:W-custody")))
@@ -5519,6 +5549,7 @@ pub fn wp13_m0_e2e_script() -> Script {
                 hard_325_expect,
             ),
             bare_step("holding-recovery-cli", "holding-recovery", recovery_expect),
+            bare_step("performed-contract-maturity", "contract-maturity", maturity_expect),
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,

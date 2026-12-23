@@ -21,9 +21,9 @@ use fdcare_core::ids::{ContractId, Digest32, TenantId, WorldKind};
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::hash::Blake3;
 use fdcare_world::registers::{
-    CaseEvent, ContractEvent, ContractStatusTag, CustodyEvent, CustodyState, NoopRegisterTraceSink, RegisterCellKind,
-    RegisterPayload, RegisterRefusal, SpaceEvent, TrustEvent, WorldRegisterProjection,
-    audit_payload_bytes_for_pii, payload_bytes_digest,
+    CaseEvent, ContractEvent, ContractStatusTag, CustodyEvent, CustodyState, NoopRegisterTraceSink,
+    RegisterCellKind, RegisterPayload, RegisterRefusal, SpaceEvent, TrustEvent,
+    WorldRegisterProjection, audit_payload_bytes_for_pii, payload_bytes_digest,
 };
 
 use crate::cas::{MetadataContract, RetentionClass};
@@ -411,11 +411,18 @@ fn is_interment(payload: &RegisterPayload) -> bool {
 }
 
 fn maturity_boundary(payload: &RegisterPayload) -> Option<(ContractId, i64)> {
-    let RegisterPayload::Contract(event) = payload else { return None; };
+    let RegisterPayload::Contract(event) = payload else {
+        return None;
+    };
     let (contract, effective) = match event {
         ContractEvent::ObserveSimMaturity(e) => (e.contract, e.performed_at),
         ContractEvent::RecordMaturityMatch { contract, at, .. }
-        | ContractEvent::UpdateStatus { contract, status: ContractStatusTag::Fulfilled | ContractStatusTag::Matured, at, .. } => (*contract, *at),
+        | ContractEvent::UpdateStatus {
+            contract,
+            status: ContractStatusTag::Fulfilled | ContractStatusTag::Matured,
+            at,
+            ..
+        } => (*contract, *at),
         _ => return None,
     };
     Some((contract, effective.as_micros()))
@@ -428,7 +435,9 @@ fn check_maturity_record(
     payload: &RegisterPayload,
     recorded: &RecordTime,
 ) -> Result<(), RegisterRefusal> {
-    let Some((contract, effective)) = maturity_boundary(payload) else { return Ok(()); };
+    let Some((contract, effective)) = maturity_boundary(payload) else {
+        return Ok(());
+    };
     // Evidence must be available even at the earliest possible recording time.
     let lower = i128::from(recorded.instant_us) - i128::from(recorded.evidence.offset_bound_us);
     if world != Some(WorldKind::Sim) || lower < i128::from(effective) {
@@ -578,7 +587,10 @@ impl FiveRegisterReplayKernel {
     /// synthetic Sim evidence to establish a performed maturity.
     #[must_use]
     pub fn for_world(world: WorldKind) -> Self {
-        Self { world: Some(world), ..Self::new() }
+        Self {
+            world: Some(world),
+            ..Self::new()
+        }
     }
 
     /// Number of register cell records observed during replay.
@@ -627,7 +639,8 @@ impl FiveRegisterReplayKernel {
             } else if let Some((contract, _)) = maturity_boundary(&entry.payload) {
                 return Err(RegisterRefusal::MaturityMatchUnattested {
                     contract,
-                    detail: "maturity evidence or transition lacks its own committed operation".into(),
+                    detail: "maturity evidence or transition lacks its own committed operation"
+                        .into(),
                 });
             }
         }

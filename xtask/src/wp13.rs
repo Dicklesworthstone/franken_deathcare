@@ -140,6 +140,7 @@ pub fn wp13_usage() -> &'static str {
      Steps:\n\
        bd049-registers [--out <rel>] [--omit-output]\n\
        holding-recovery\n\
+       contract-maturity\n\
        register-operation-retry\n\
        bd050-custody --registers <rel> [--out <rel>] [--give-leg-out <rel>] [--omit-output]\n\
        fdcare-why --code <u16>\n\
@@ -206,6 +207,10 @@ pub fn execute_wp13_subcommand_in_sandbox(
 
     match step {
         "register-operation-retry" => match check_register_retry(world_dir, repo_root, seed) {
+            Ok(report) => (0, format!("{report}\n"), String::new()),
+            Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
+        },
+        "contract-maturity" => match check_contract_maturity(world_dir, repo_root, seed) {
             Ok(report) => (0, format!("{report}\n"), String::new()),
             Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
         },
@@ -1171,6 +1176,279 @@ fn verified_intake<'a>(
         second,
         contract,
     })
+}
+
+/// The same local case number at two providers is not the same episode.
+/// Exercise an unsuccessful and a successful atomic operation, then read the
+/// original and settled histories with a different engine and file handle.
+fn check_contract_maturity(
+    world_dir: &Path,
+    repo_root: &Path,
+    seed: u64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    use fdcare_world::registers::{ContractStatusTag as Status, SimMaturityEvidence};
+    let root = resolve_sandbox_rel(world_dir, "wp13/maturity-store")?;
+    let keys = derive_key_seed(seed);
+    let mut store = Wp13FsStore::open(root.clone(), &keys)?;
+    let tenant = TenantId::mint(WP13_TENANT_SLUG)?;
+    let mut writer = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let mut sink = NoopTraceSink;
+    let at = DcInstant::from_micros;
+    let contract = ContractId::mint(176);
+    let provider_case = ProviderCaseId::new(OperatorId::mint(WP13_OPERATOR_ID), CaseId::mint(17));
+    let other = ProviderCaseId::new(
+        OperatorId::mint(WP13_OPERATOR_ID + 1),
+        provider_case.case_id,
+    );
+    let proof = SimMaturityEvidence {
+        contract,
+        provider_case,
+        beneficiary: sim_party_key(seed, 2),
+        decedent: sim_decedent_key(seed, 3),
+        occurrence: OccurrenceId::mint(41),
+        evidence_ref: sim_digest(b"case-proof", seed, 1),
+        act_ref: sim_digest(b"performed-match", seed, 1),
+        performed_at: at(30),
+    };
+    let issue = RegisterPayload::Contract(ContractEvent::ExecuteContract {
+        contract,
+        operator: provider_case.provider,
+        purchaser: sim_party_key(seed, 1),
+        beneficiary: proof.beneficiary,
+        edition: EditionId::mint("ED-US-TX-2026-V1")?,
+        price_list: PriceListDigest::from_digest(sim_digest(b"price", seed, 1)),
+        contract_total: usd_positive(500),
+        cohort: CohortKey::mint("2026Q1-65_74-F-TRUST")?,
+        act_ref: sim_digest(b"execution", seed, 1),
+        at: at(10),
+    });
+    let open = |id| {
+        RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: id,
+            site: SiteId::mint(WP13_SITE_ID),
+            decedent: proof.decedent,
+            channel: if id == provider_case {
+                CaseChannel::MaturedPreneed { contract }
+            } else {
+                CaseChannel::AtNeed
+            },
+            authorizing_role: sim_role("authorizing_agent"),
+            opened_at: at(20),
+        })
+    };
+    let pay = RegisterPayload::Contract(ContractEvent::RecordPayment {
+        contract,
+        payment_id: 51,
+        amount: usd_positive(500),
+        deposit_due_at: at(80),
+        at: at(15),
+    });
+    let status = |status, t| {
+        RegisterPayload::Contract(ContractEvent::UpdateStatus {
+            contract,
+            status,
+            act_ref: sim_digest(b"terms", seed, status as u64),
+            at: at(t),
+        })
+    };
+    let observe = RegisterPayload::Contract(ContractEvent::ObserveSimMaturity(proof));
+    let matched = |provider_case, occurrence| {
+        RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
+            contract,
+            provider_case,
+            decedent: proof.decedent,
+            occurrence,
+            attested_act_ref: Some(proof.act_ref),
+            at: at(40),
+        })
+    };
+    let op = |step| OperationId::from_seed_and_step(seed, step);
+    writer.commit_event(&mut store, op(1), &issue, sim_record_time(11), &mut sink)?;
+    let initial = writer.snapshot_anchor(&mut store, &mut sink)?;
+    let paid = status(Status::PaidUp, 16);
+    let batch = |finish| {
+        vec![
+            pay.clone(),
+            paid.clone(),
+            observe.clone(),
+            finish,
+            open(other),
+            open(provider_case),
+        ]
+    };
+    let mut rejected = 0;
+    for bad in [
+        vec![status(Status::Matured, 40)],
+        vec![pay.clone(), paid.clone(), status(Status::Matured, 40)],
+        vec![
+            open(provider_case),
+            matched(provider_case, proof.occurrence),
+        ],
+        batch(matched(other, proof.occurrence)),
+        batch(matched(provider_case, OccurrenceId::mint(42))),
+    ] {
+        let err = writer
+            .commit_batch(&mut store, op(2), &bad, sim_record_time(50), &mut sink)
+            .err()
+            .ok_or("missing maturity refusal")?;
+        if (err.code(), err.exit_code()) != (179, 3)
+            || writer.snapshot_anchor(&mut store, &mut sink)? != initial
+        {
+            return Err("maturity refusal consumed an identity, case or payment".into());
+        }
+        rejected += 1;
+    }
+    let events = batch(matched(provider_case, proof.occurrence));
+    let receipt =
+        writer.commit_batch(&mut store, op(2), &events, sim_record_time(50), &mut sink)?;
+    if receipt.published_records.len() != events.len()
+        || receipt
+            .published_records
+            .iter()
+            .any(|r| r.record.recorded.instant_us != 50)
+    {
+        return Err("incomplete atomic match or incorrect registration clock".into());
+    }
+    let matured = writer.snapshot_anchor(&mut store, &mut sink)?;
+    let replaced = writer
+        .commit_event(
+            &mut store,
+            op(3),
+            &matched(other, proof.occurrence),
+            sim_record_time(51),
+            &mut sink,
+        )
+        .err()
+        .ok_or("a second case replaced the match")?;
+    if (replaced.code(), replaced.exit_code()) != (176, 3)
+        || writer.snapshot_anchor(&mut store, &mut sink)? != matured
+    {
+        return Err("the original maturity binding moved".into());
+    }
+    writer.commit_event(
+        &mut store,
+        op(3),
+        &status(Status::Fulfilled, 60),
+        sim_record_time(61),
+        &mut sink,
+    )?;
+    let settled = writer.snapshot_anchor(&mut store, &mut sink)?;
+    for invalid in [
+        status(Status::Open, 70),
+        RegisterPayload::Contract(ContractEvent::RecordPayment {
+            contract,
+            payment_id: 52,
+            amount: usd_positive(1),
+            deposit_due_at: at(100),
+            at: at(71),
+        }),
+    ] {
+        let err = writer
+            .commit_event(&mut store, op(4), &invalid, sim_record_time(72), &mut sink)
+            .err()
+            .ok_or("terminal contract reopened")?;
+        if (err.code(), err.exit_code()) != (176, 3)
+            || writer.snapshot_anchor(&mut store, &mut sink)? != settled
+        {
+            return Err("terminal allocation failed to preserve the complete head vector".into());
+        }
+    }
+    drop(store);
+    let mut reopened = Wp13FsStore::open(root, &keys)?;
+    let reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let before = reader
+        .verify_bit_identical_replay(&mut reopened, &initial, &mut sink)?
+        .1
+        .state;
+    let live = reader
+        .verify_bit_identical_replay(&mut reopened, &matured, &mut sink)?
+        .1
+        .state;
+    let result = reader
+        .verify_bit_identical_replay(&mut reopened, &settled, &mut sink)?
+        .1
+        .state;
+    let c = result
+        .contracts
+        .get(&contract)
+        .ok_or("missing settled contract")?;
+    let previous = live
+        .contracts
+        .get(&contract)
+        .ok_or("missing original match")?;
+    if !before.cases.is_empty()
+        || before.contracts[&contract].payments_minor_total != 0
+        || previous.status != Status::Matured
+        || previous.matched_at != Some(at(40))
+        || previous.matched_case != Some(provider_case)
+        || previous.maturity_evidence != Some(proof)
+        || c.status != Status::Fulfilled
+        || c.matched_case != Some(provider_case)
+        || c.maturity_evidence != Some(proof)
+        || c.status_at != at(60)
+        || c.executed_at != at(10)
+        || c.matched_at != Some(at(40))
+        || c.payments_minor_total != 500
+        || c.payment_ids.len() != 1
+        || !c.payment_ids.contains(&51)
+        || result.cases.len() != 2
+        || result.cases[&provider_case].opened_at != at(20)
+        || !result.cases.contains_key(&other)
+        || reader.snapshot_anchor(&mut reopened, &mut sink)? != settled
+    {
+        return Err(
+            "the two cold cuts disagree with the original contract or matched episode".into(),
+        );
+    }
+    let revision = Digest32::blake3(&fs::read(
+        repo_root.join("crates/fdcare-world/src/registers.rs"),
+    )?);
+    let summary = JsonValue::Object(
+        [
+            ("role".into(), JsonValue::str("sim-input")),
+            ("revision".into(), JsonValue::str(revision.to_hex())),
+            ("proof".into(), JsonValue::str(proof.evidence_ref.to_hex())),
+            ("rejected_179".into(), JsonValue::Int(rejected)),
+            ("replacement".into(), JsonValue::Int(replaced.code().into())),
+            (
+                "case_count".into(),
+                JsonValue::Int(result.cases.len() as i128),
+            ),
+            (
+                "payments".into(),
+                JsonValue::Int(c.payment_ids.len() as i128),
+            ),
+            ("paid".into(), JsonValue::Int(c.payments_minor_total)),
+            (
+                "effective".into(),
+                JsonValue::Int(previous.status_at.as_micros().into()),
+            ),
+            (
+                "performed".into(),
+                JsonValue::Int(proof.performed_at.as_micros().into()),
+            ),
+            (
+                "registered".into(),
+                JsonValue::Int(receipt.opj_record.record.recorded.instant_us.into()),
+            ),
+            (
+                "settled".into(),
+                JsonValue::Int(c.status_at.as_micros().into()),
+            ),
+            (
+                "digest".into(),
+                JsonValue::str(result.state_digest_v4().to_hex()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
+    .to_canonical_json();
+    write_sandbox_file(
+        &resolve_sandbox_rel(world_dir, "wp13/maturity.json")?,
+        summary.as_bytes(),
+    )?;
+    Ok(summary)
 }
 
 /// The runtime owns the actual partition. Pass only its fixed Sim scenario to

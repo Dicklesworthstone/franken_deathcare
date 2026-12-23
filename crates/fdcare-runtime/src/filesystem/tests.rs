@@ -1095,6 +1095,99 @@ fn actual_register_events_replay_after_restart_with_high_water_mark() {
 }
 
 #[test]
+fn sim_maturity_survives_read_only_reopen_with_distinct_case_and_contract_clocks() {
+    use fdcare_core::ids::{
+        CohortKey, ContractId, EditionId, OccurrenceId, PriceListDigest, TenantPartyKey,
+    };
+    use fdcare_core::money::{FaUnitRef, Money, PositiveMoney};
+    use fdcare_world::registers::{ContractEvent, ContractStatusTag, SimMaturityEvidence};
+
+    let (base, mut store) = provision("maturity-restart");
+    let provider_case = ProviderCaseId::new(OperatorId::mint(7), CaseId::mint(41));
+    let contract = ContractId::mint(72);
+    let proof = SimMaturityEvidence {
+        contract,
+        provider_case,
+        beneficiary: TenantPartyKey::derive_from_salt_and_nonce(&[4; 32], &[1; 32]),
+        decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[5; 32], &[3; 32]),
+        occurrence: OccurrenceId::mint(11),
+        evidence_ref: Digest32::blake3(b"sim case proof"),
+        act_ref: Digest32::blake3(b"sim match"),
+        performed_at: DcInstant::from_micros(30),
+    };
+    let batch = [
+        RegisterPayload::Contract(ContractEvent::ExecuteContract {
+            contract,
+            operator: provider_case.provider,
+            purchaser: TenantPartyKey::derive_from_salt_and_nonce(&[4; 32], &[2; 32]),
+            beneficiary: proof.beneficiary,
+            edition: EditionId::mint("ED-US-TX-2026-V1").unwrap(),
+            price_list: PriceListDigest::from_digest(Digest32::blake3(b"prices")),
+            contract_total: PositiveMoney::new(Money::from_minor(FaUnitRef::usd(), 25_000))
+                .unwrap(),
+            cohort: CohortKey::mint("2026Q1-65_74-F-TRUST").unwrap(),
+            act_ref: Digest32::blake3(b"sim sale"),
+            at: DcInstant::from_micros(10),
+        }),
+        RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case,
+            site: SiteId::mint(3),
+            decedent: proof.decedent,
+            channel: CaseChannel::MaturedPreneed { contract },
+            authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+            opened_at: DcInstant::from_micros(20),
+        }),
+        RegisterPayload::Contract(ContractEvent::ObserveSimMaturity(proof)),
+        RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
+            contract,
+            provider_case,
+            decedent: proof.decedent,
+            occurrence: proof.occurrence,
+            attested_act_ref: Some(proof.act_ref),
+            at: DcInstant::from_micros(40),
+        }),
+    ];
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, test_identity().tenant().clone(), 1);
+    let receipt = engine
+        .commit_batch(
+            &mut store,
+            OperationId::from_label("performed-match"),
+            &batch,
+            RecordTime::new(50, "filesystem_test", 0).unwrap(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    assert!(
+        receipt
+            .published_records
+            .iter()
+            .all(|r| r.record.recorded.instant_us == 50)
+    );
+    let point = engine
+        .snapshot_anchor(&mut store, &mut NoopTraceSink)
+        .unwrap();
+    let expected = engine
+        .verify_bit_identical_replay(&mut store, &point, &mut NoopTraceSink)
+        .unwrap()
+        .1;
+    drop(store);
+    let before = snapshot(&base);
+    for _ in 0..2 {
+        let mut reader = FilesystemStore::open_read_only(&base, test_identity(), keys()).unwrap();
+        let view = reader.register_projection(&mut NoopTraceSink).unwrap();
+        assert_eq!(view.high_water_mark, expected.high_water_mark);
+        assert_eq!(view.state, expected.state);
+        let c = &view.state.contracts[&contract];
+        assert_eq!(c.status, ContractStatusTag::Matured);
+        assert_eq!(c.matched_case, Some(provider_case));
+        assert_eq!(c.maturity_evidence, Some(proof));
+        assert_eq!(c.status_at.as_micros(), 40);
+        assert_eq!(view.state.cases[&provider_case].opened_at.as_micros(), 20);
+    }
+    assert_eq!(snapshot(&base), before);
+}
+
+#[test]
 fn projection_refuses_unprovisioned_registers_instead_of_reporting_empty() {
     let base = root("missing-register-keys");
     let keys = BTreeMap::from([(CellId::Forecast, CellMacKey::from_bytes([0x63; 32]))]);

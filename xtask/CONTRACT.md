@@ -206,6 +206,10 @@
     then retries the same operation ID at the receipt instant. Fresh replay must match
     the complete projection and independently expected holder, location, identity,
     occupancy and time. The tamper step checks the version 3 digest alongside v1 and v2.
+    The `performed-contract-maturity` step challenges a paid-up shortcut and two providers
+    with the same local case number. It checks the unchanged anchor after every refusal,
+    retries the payment and match together, then reopens all three cuts including settlement.
+    It distinguishes the performed, effective and registered times in `wp13/maturity.json`.
     The `holding-recovery-cli` step runs `fdcare-lab` out of process against two fresh Sim
     partitions, then verifies the compiled `case show` and `ops snapshot` envelopes. The
     comparisons include the exact recovery times, custody digest, occupancy, the independent

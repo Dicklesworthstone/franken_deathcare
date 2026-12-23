@@ -110,6 +110,8 @@
     snapshot/replay when called on a writable handle, and replays actual CASE,
     CUST, SPACE, CONTRACT, TRUST, and OPJ records into a `ProjectionView<WorldRegisterProjection>` with
     its verified high-water mark; missing cell provisioning is an error, never a fabricated empty report.
+    Replay binds the kernel to the partition's world. Only Sim accepts synthetic maturity evidence.
+    A read-only reopen preserves its case, beneficiary, occurrence, effective and performed instants.
     `BoundedCasReader` retains the same world/tenant identity and ordinary-file checks. Its caller
     limit is checked against opened-file metadata before body allocation, then enforced by a fixed
     buffer with one growth-detection byte. Oversized raw bodies/chunks are not materialized or hashed;

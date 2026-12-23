@@ -24,10 +24,10 @@ use fdcare_world::registers::{
     CounterexampleScheduleId, CustodyEvent, CustodyLocation, CustodyState,
     DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, FieldDescriptor, FieldSensitivity,
     LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind, RegisterPayload,
-    RegisterRefusal, RemainsForm, S0_S1_S2_SHARED_DAILY_TUPLES, SimMaturityEvidence, SpaceEvent, SplitChildSpec,
-    TransformOutputSpec, TrustEvent, TrustKindTag, VecRegisterTraceSink, WorldRegisterProjection,
-    audit_payload_bytes_for_pii, audit_register_schemas, build_s0_s1_s2_schedules,
-    canonical_register_schemas,
+    RegisterRefusal, RemainsForm, S0_S1_S2_SHARED_DAILY_TUPLES, SimMaturityEvidence, SpaceEvent,
+    SplitChildSpec, TransformOutputSpec, TrustEvent, TrustKindTag, VecRegisterTraceSink,
+    WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
+    build_s0_s1_s2_schedules, canonical_register_schemas,
 };
 
 const HOUR_US: i64 = 3_600_000_000;
@@ -1158,29 +1158,45 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
         at: t_h(4),
     });
     let before = proj.clone();
-    assert_eq!(proj.apply_payload(&detached, &mut sink)
-        .expect_err("an opaque reference without a case cannot mature a contract").code(), 179);
+    assert_eq!(
+        proj.apply_payload(&detached, &mut sink)
+            .expect_err("an opaque reference without a case cannot mature a contract")
+            .code(),
+        179
+    );
     assert_eq!(proj, before);
-    proj.apply_payload(&RegisterPayload::Case(CaseEvent::OpenEpisode {
-        provider_case: pc,
-        site: SiteId::mint(1),
-        decedent: dkey(1),
-        channel: CaseChannel::MaturedPreneed { contract },
-        authorizing_role: role("authorizing_agent"),
-        opened_at: t_h(2),
-    }), &mut sink).expect("open the actual provider case");
-    assert_eq!(proj.apply_payload(&detached, &mut sink)
-        .expect_err("a known case still needs performed evidence").code(), 179);
-    proj.apply_payload(&RegisterPayload::Contract(ContractEvent::ObserveSimMaturity(SimMaturityEvidence {
-        contract,
-        beneficiary: pkey(2),
-        provider_case: pc,
-        decedent: dkey(1),
-        occurrence: OccurrenceId::mint(1),
-        evidence_ref: digest(b"sim-beneficiary-evidence"),
-        act_ref: digest(b"act-maturity-attested"),
-        performed_at: t_h(3),
-    })), &mut sink).expect("observe the completed Sim match");
+    proj.apply_payload(
+        &RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: pc,
+            site: SiteId::mint(1),
+            decedent: dkey(1),
+            channel: CaseChannel::MaturedPreneed { contract },
+            authorizing_role: role("authorizing_agent"),
+            opened_at: t_h(2),
+        }),
+        &mut sink,
+    )
+    .expect("open the actual provider case");
+    assert_eq!(
+        proj.apply_payload(&detached, &mut sink)
+            .expect_err("a known case still needs performed evidence")
+            .code(),
+        179
+    );
+    proj.apply_payload(
+        &RegisterPayload::Contract(ContractEvent::ObserveSimMaturity(SimMaturityEvidence {
+            contract,
+            beneficiary: pkey(2),
+            provider_case: pc,
+            decedent: dkey(1),
+            occurrence: OccurrenceId::mint(1),
+            evidence_ref: digest(b"sim-beneficiary-evidence"),
+            act_ref: digest(b"act-maturity-attested"),
+            performed_at: t_h(3),
+        })),
+        &mut sink,
+    )
+    .expect("observe the completed Sim match");
     proj.apply_payload(
         &RegisterPayload::Contract(ContractEvent::RecordMaturityMatch {
             contract,

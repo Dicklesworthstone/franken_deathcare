@@ -89,6 +89,11 @@
       committed through lower-level storage APIs. It matches every planned register publication against the
       committed journal's exact bodies, record kinds, clocks, dependencies and within-cell order; partial
       publication, including a crash before the first write, cannot appear as a complete operation.
+    - M0 contract matching uses the same domain checks before sequencing and on cold replay.
+      The observation, match and fulfilment require a committed operation in Sim and effective
+      times no later than the earliest possible ledger registration. `FiveRegisterReplayKernel::for_world`
+      binds replay to the store world. An unbound kernel refuses synthetic maturity authority (179).
+      The evidence retains protected contract metadata for the beneficiary, case and decedent.
       Existing operation-journal recovery republishes the matching pair without creating a second occupancy.
   - `fdcare-ledger::replay`:
     - Deterministic replay engine: `ReplayKernel`, `KernelStepDigest`, `ReplayResult`, `replay_at_anchor`,
