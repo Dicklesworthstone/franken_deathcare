@@ -11,8 +11,8 @@ export const $ = <T extends Element = HTMLElement>(root: ParentNode, selector: s
 };
 export const $$ = <T extends Element = HTMLElement>(root: ParentNode, selector: string): T[] => [...root.querySelectorAll<T>(selector)];
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-/** One formatter for each number of digits: `toLocaleString` with options builds a new one on every call, 50 ms of a
- *  phone's time in the lab's start alone. */
+/** One formatter for each number of digits: `toLocaleString` with options builds a new one on every call, which took
+ *  51 ms of the lab's start on a phone slowed four times. */
 const numbers = new Map<number, Intl.NumberFormat>();
 /** Minus signs and grouping the way the text around the figures sets them. */
 export const fmt = (v: number, digits = 0) => {

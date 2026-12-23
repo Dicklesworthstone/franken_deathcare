@@ -90,8 +90,8 @@ export class Nation {
     while (!run.next().done);
   }
 
-  /** `resize` in four steps, pausing after each so that a page can give each its own frame (`spread`): on a phone they
-   *  take a quarter of a second together. Nothing may paint before the last has run. */
+  /** `resize` in four steps, pausing after each so that a page can give each its own frame (`spread`): on a phone
+   *  slowed four times they take 175 ms together. Nothing may paint before the last has run. */
   *resizing(width: number, height: number, ratio: number, pad = 10, at?: [left: number, top: number, wide: number]) {
     const [x0, y0, x1, y1] = this.#box;
     const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
@@ -156,8 +156,8 @@ export class Nation {
     s.lineWidth = 3;
     s.stroke();
     s.fill();
-    // The page's first stroke on a canvas kept in memory sets the stroker up (80 ms on a phone); the reading below
-    // draws what was asked (60 ms more).
+    // The page's first stroke on a canvas kept in memory sets the stroker up (80 ms on a phone slowed four times); the
+    // reading below draws what was asked (60 ms more).
     yield;
     const alpha = s.getImageData(0, 0, this.#cols, this.#rows).data;
     this.#land = new Uint8Array(this.#cols * this.#rows);

@@ -142,9 +142,9 @@ export default async function mount(root: HTMLElement) {
       if (nation.moving) paint();
     });
   };
-  // The first map is made a step a frame: a quarter of a second on a phone, in pieces of 20 to 85 ms. The canvas, sized
-  // but not drawn on, lets the picture the page arrived with show through meanwhile. Every size after that is drawn
-  // at once: sizing a canvas clears it, and the picture under it has faded by then.
+  // The first map is made a step a frame: on a phone slowed four times it held one frame for 260 to 320 ms, and now
+  // its longest is 110 to 140. The canvas, sized but not drawn on, lets the picture the page arrived with show through
+  // meanwhile. Every size after that is drawn at once: sizing a canvas clears it, and the picture under it has faded.
   let size: [w: number, h: number, ratio: number] | undefined;
   let built = false;
   fit(canvas, (w, h, ratio) => {
