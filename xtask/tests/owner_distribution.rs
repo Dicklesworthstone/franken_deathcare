@@ -47,16 +47,18 @@ fn owner_build_and_blocked_release_replay_identically() {
         );
         assert_eq!(package.exit_code, 0);
         assert_eq!(package.refusal_code, None);
-        for (path, expected) in [
-            ("/downloads_checked", JsonValue::Int(6)),
-            ("/changed_json_rejected", JsonValue::Int(5)),
+        for (step, path, expected) in [
+            (release, "/misplaced_targets_rejected", JsonValue::Int(3)),
+            (package, "/downloads_checked", JsonValue::Int(6)),
+            (package, "/changed_json_rejected", JsonValue::Int(5)),
             (
+                package,
                 "/downloads/twin.bin",
                 JsonValue::str("8c6ac5d5ef7f8bc9b475237b82e127be3238cd4bdbe966b5a7ff3b81327184c3"),
             ),
         ] {
             assert!(
-                package.assertions.iter().any(|a| {
+                step.assertions.iter().any(|a| {
                     a.expect == a.observed
                         && a.observed.as_object().is_some_and(|o| {
                             o.get("json_path").and_then(JsonValue::as_str) == Some(path)

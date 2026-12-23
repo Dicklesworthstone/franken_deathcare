@@ -30,6 +30,22 @@ test("ODR-07 accepts only internal builds and loopback with a valid empty regist
   expect(readFileSync(registryPath, "utf8")).toBe(checkLocalPolicy());
 });
 
+test("a target inside the registry header cannot masquerade as empty distribution", () => {
+  const original = checkLocalPolicy();
+  for (const suffix of [
+    "target = [{ channel = 'web' }]", "[[meta.target]]\nchannel='web'", "[meta.targets]\nchannel='web'",
+    "target = 'web'", "channel='web'", "targets = []", "[meta.owner]\nchannel='web'",
+    "edit = 'approve'", "milestone = 'M5'", "active_milestone = 2", "digest = 'bad'", "format = []",
+  ]) {
+    for (const destination of ["internal-build", "http://127.0.0.1/", "https://preview.invalid"]) {
+      expect(localOnly(meta + suffix, destination)).toBe(false);
+    }
+  }
+  expect(localOnly(empty + "active_milestone='M0'\nformat='toml'\nedit='generated'", "internal-build")).toBe(true);
+  expect(localOnly(original + "\n[[meta.target]]\nchannel='web'", "internal-build")).toBe(false);
+  expect(readFileSync(registryPath, "utf8")).toBe(original);
+});
+
 test("alternate scripts, lifecycle hooks and named environments cannot grant distribution", () => {
   const pkg = read("package.json");
   const config = read("wrangler.jsonc");

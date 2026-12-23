@@ -19,10 +19,26 @@ export function denyDistribution(): never {
 // No registry row, environment setting or local artifact grants permission to publish.
 if (import.meta.main) denyDistribution();
 
+// A TOML key after [meta] belongs to that table. Only the H.1 header
+// fields belong there, even when there is no top-level target array.
+function closedMetadata(meta?: Record<string, unknown>): boolean {
+  if (meta?.schema !== "fdcare.distribution_targets/1") return false;
+  return Object.entries(meta).every(([key, value]) => {
+    if (typeof value !== "string" || !value.trim()) return false;
+    switch (key) {
+      case "schema": case "owner": case "format": return true;
+      case "edit": return value === "curated" || value === "generated";
+      case "milestone": case "active_milestone": return /^M[0-4]$/.test(value);
+      case "digest": return /^[0-9a-f]{64}$/i.test(value);
+      default: return false;
+    }
+  });
+}
+
 export function localOnly(registry: string, destination: string): boolean {
   try {
-    const doc = Bun.TOML.parse(registry) as { meta?: { schema?: string }; target?: unknown };
-    if (doc.meta?.schema !== "fdcare.distribution_targets/1" ||
+    const doc = Bun.TOML.parse(registry) as { meta?: Record<string, unknown>; target?: unknown };
+    if (!closedMetadata(doc.meta) ||
         Object.keys(doc).some((key) => key !== "meta" && key !== "target") ||
         (doc.target !== undefined && (!Array.isArray(doc.target) || doc.target.length !== 0))) return false;
     if (destination === "internal-build") return true;

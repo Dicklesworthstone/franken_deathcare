@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::ids::Digest32;
-use fdcare_core::registry::{TomlValue, parse_toml};
+use fdcare_core::registry::{EditMode, Milestone, TomlValue, parse_toml};
 use fdcare_core::time::CivilDate;
 
 /// Relative path to the M0 owner rulings document.
@@ -565,9 +565,24 @@ pub fn execute_check_owner_m0_subcommand(args: &[String], repo_root: &Path) -> (
 }
 
 fn distribution_closed(doc: &fdcare_core::registry::TomlDocument) -> bool {
-    doc.get_path(&["meta", "schema"])
-        .and_then(TomlValue::as_str)
-        == Some("fdcare.distribution_targets/1")
+    let Some(meta) = doc.get("meta").and_then(TomlValue::as_table) else {
+        return false;
+    };
+    // A misplaced target below [meta] must not look like an empty registry.
+    // Keep the same H.1 metadata checks as the private site.
+    meta.get("schema").and_then(TomlValue::as_str) == Some("fdcare.distribution_targets/1")
+        && meta.iter().all(|(key, value)| {
+            let Some(raw) = value.as_str() else {
+                return false;
+            };
+            match key.as_str() {
+                "schema" | "owner" | "format" => !raw.trim().is_empty(),
+                "edit" => EditMode::parse(raw).is_some(),
+                "milestone" | "active_milestone" => Milestone::parse(raw).is_some(),
+                "digest" => Digest32::from_hex(raw).is_ok(),
+                _ => false,
+            }
+        })
         && doc
             .root
             .keys()
@@ -616,6 +631,10 @@ const DISTRIBUTION_INPUTS: &[(&str, &[u8])] = &[
         include_bytes!("../../web/data/twin.json"),
     ),
     ("web/src/check.ts", include_bytes!("../../web/src/check.ts")),
+    (
+        "web/src/check-scope.ts",
+        include_bytes!("../../web/src/check-scope.ts"),
+    ),
     ("web/src/serve.ts", include_bytes!("../../web/src/serve.ts")),
     (
         "web/src/verify-distribution.ts",
@@ -690,6 +709,7 @@ pub(crate) fn distribution_script() -> crate::e2e::Script {
                     ),
                     ("/output_created", JsonValue::Bool(false)),
                     ("/extra_script_rejected", JsonValue::Bool(true)),
+                    ("/misplaced_targets_rejected", JsonValue::Int(3)),
                 ],
             ),
             action(
@@ -791,6 +811,32 @@ mod tests {
             .parent()
             .expect("xtask under workspace root")
             .to_path_buf()
+    }
+
+    #[test]
+    fn distribution_metadata_cannot_contain_a_target_or_invalid_header_values() {
+        let meta = "[meta]\nschema = \"fdcare.distribution_targets/1\"\n";
+        let valid = format!(
+            "target = []\n{meta}active_milestone = \"M0\"\nformat = \"toml\"\nedit = \"generated\""
+        );
+        assert!(distribution_closed(&parse_toml(&valid).unwrap()));
+        for suffix in [
+            "target = [{ channel = \"web\" }]",
+            "[[meta.target]]\nchannel = \"web\"",
+            "[meta.targets]\nchannel = \"web\"",
+            "target = \"web\"",
+            "channel = \"web\"",
+            "targets = []",
+            "[meta.owner]\nchannel = \"web\"",
+            "edit = \"approve\"",
+            "milestone = \"M5\"",
+            "active_milestone = 2",
+            "digest = \"bad\"",
+            "format = []",
+        ] {
+            let doc = parse_toml(&format!("{meta}{suffix}")).unwrap();
+            assert!(!distribution_closed(&doc), "{suffix}");
+        }
     }
 
     #[test]

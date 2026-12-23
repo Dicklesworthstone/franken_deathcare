@@ -36,6 +36,12 @@ function guardedRelease() {
   assert.throws(() => checkEntrypoints(JSON.stringify({ ...JSON.parse(pkg), scripts }), config));
   assert(!localOnly(registry, "https://preview.invalid"));
   assert(!localOnly(registry + "\n[[target]]\nchannel='web'\n", "internal-build"));
+  const misplaced = ["target=[{channel='web'}]", "[[meta.target]]\nchannel='web'", "[meta.targets]\nchannel='web'"];
+  const rejected = misplaced.filter((suffix) => {
+    const changed = registry + "\n" + suffix + "\n";
+    return !localOnly(changed, "internal-build") && !localOnly(changed, "http://127.0.0.1/");
+  });
+  assert.deepEqual(rejected, misplaced);
   // Only the reviewed command and its source exist in the copy. There is no
   // build script, publisher binary, node_modules, deployment state or token.
   mkdirSync(join(isolated, "src"));
@@ -56,7 +62,10 @@ function guardedRelease() {
   assert.deepEqual(inventory(), before);
   assert(!existsSync(out));
   assert.equal(checkLocalPolicy(), registry);
-  return { ...identity, ...result, registry_unchanged: true, output_created: false, extra_script_rejected: true };
+  return {
+    ...identity, ...result, registry_unchanged: true, output_created: false, extra_script_rejected: true,
+    misplaced_targets_rejected: rejected.length,
+  };
 }
 
 async function packagedSite() {
@@ -110,7 +119,7 @@ async function packagedSite() {
     const local = server ? undefined : siteHandler(out);
     const get = async (path: string, headers?: Record<string, string>) => local
       ? local(new Request(base + path, { headers }))
-      : fetch(base + path, { headers, redirect: "error", proxy: false });
+      : fetch(base + path, { headers, redirect: "error", proxy: false, signal: AbortSignal.timeout(120_000) });
     assert.equal((await get("/")).status, 200);
     assert.equal((await get("/.owner-site.json")).status, 404);
     assert.equal((await get("/%2e%2e%2fpackage.json")).status, 404);
@@ -153,8 +162,9 @@ async function packagedSite() {
 
 const denial = mode === "--package" ? undefined : guardedRelease();
 if (mode === "--refusal") {
+  assert(denial, "The refusal probe must run before reporting its exit");
   console.log(JSON.stringify(denial));
-  process.exit(denial!.refusal.exit);
+  process.exit(denial.refusal.exit);
 }
 const packaged = await packagedSite();
 console.log(JSON.stringify(denial ? { ...packaged, blocked: denial } : packaged));
