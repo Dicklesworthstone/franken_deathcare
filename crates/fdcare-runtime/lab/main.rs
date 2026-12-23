@@ -32,10 +32,14 @@ mod forecast_register;
 mod linked_reads;
 mod m0_reads;
 mod m0_reads_custody;
+mod register_retry;
 mod skeleton_m0;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--register-operation-retry") {
+        std::process::exit(register_retry::run(&args[1..]));
+    }
     if args.first().map(String::as_str) == Some("--m0-reads-seed") {
         std::process::exit(m0_reads::run(&args[1..]));
     }

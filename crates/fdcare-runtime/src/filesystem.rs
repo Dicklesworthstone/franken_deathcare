@@ -357,7 +357,7 @@ impl FilesystemStore {
         let result = (|| {
             let reader = LedgerReader::new(world);
             let anchor = reader.snapshot_anchor(self, &cells, sink)?;
-            let mut kernel = FiveRegisterReplayKernel::new();
+            let mut kernel = FiveRegisterReplayKernel::for_world(world);
             let result = replay_at_anchor(self, world, &anchor, &reader, &mut [&mut kernel], sink)?;
             Ok(ProjectionView {
                 projection_name: "five_register_world_projection".to_owned(),
