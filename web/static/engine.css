@@ -254,6 +254,21 @@
   color: var(--muted);
   font-size: 0.74rem;
 }
+/* The words change once this browser has run the night again (night.ts). The later words share the cell, unseen
+   until then, so the line already has their room: on a phone they take a second line, and the page below would
+   otherwise drop by it while it is being read. */
+.deck-proof [data-room] {
+  display: grid;
+}
+.deck-proof [data-room] > span,
+.deck-proof [data-room]::after {
+  grid-area: 1 / 1;
+  align-self: center;
+}
+.deck-proof [data-room]::after {
+  content: attr(data-room);
+  visibility: hidden;
+}
 .deck-proof.same {
   color: #c6f5dc;
 }
@@ -1856,6 +1871,10 @@
 .plan-top {
   margin-top: 0;
 }
+.plan > .tile-note {
+  margin-top: 1rem;
+  text-align: left;
+}
 .plan-top .lead {
   border-color: color-mix(in srgb, var(--c) 55%, transparent);
   background: color-mix(in srgb, var(--c) 14%, transparent);
@@ -1903,7 +1922,7 @@
 }
 .year text {
   fill: var(--muted);
-  font: 500 10px var(--mono);
+  font: 500 12px var(--mono);
 }
 .year .area {
   fill: url(#yr);
@@ -2049,11 +2068,33 @@
   font-size: 0.82rem;
 }
 @media (max-width: 1000px) {
-  .plan-grid {
+  /* Keep the demand, blocking and pooled results together as controls change. */
+  .plan .plan-grid {
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
+    margin-inline: 0;
+    padding-inline: 0;
+    overflow: visible;
   }
   .tile.wide {
     grid-column: auto;
+  }
+}
+@media (max-width: 560px) {
+  .plan .year text {
+    font-size: 19px;
+  }
+}
+@media (max-width: 440px) {
+  .plan-top div,
+  .plan .tile {
+    padding: 0.8rem;
+  }
+  .plan-top dd {
+    font-size: clamp(1.1rem, 5.6vw, 1.4rem);
+  }
+  .plan .odds {
+    gap: 3px;
   }
 }
 

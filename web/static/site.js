@@ -7,7 +7,9 @@ function scrolled() {
   if (bar) bar.style.transform = `scaleX(${room > 0 ? Math.min(1, scrollY / room) : 0})`;
 }
 addEventListener("scroll", () => (queued ||= requestAnimationFrame(scrolled)), { passive: true });
-scrolled();
+// The page's height is read in the first frame, before it paints, not while this script runs: a read here laid the
+// whole page out once more, before the first paint, whenever a font had come in since the last layout.
+queued = requestAnimationFrame(scrolled);
 
 const menu = document.querySelector(".menu");
 if (menu) {

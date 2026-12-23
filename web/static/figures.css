@@ -1941,8 +1941,11 @@ pre.term-line {
 .bench-do .range {
   width: 15rem;
 }
+/* Empty until the machine runs, then one line: the box keeps the line's room from the start (padding included, as
+   boxes here are border-box), so the readouts below never drop when the first words come. */
 .bench-says {
-  min-height: 1.5em;
+  min-height: 2.5em;
+  min-height: calc(0.9rem + 1lh);
   padding: 0.9rem clamp(1.1rem, 2.2vw, 1.7rem) 0;
   color: var(--soft);
   font-weight: 560;
