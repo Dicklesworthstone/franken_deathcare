@@ -12,7 +12,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "a18944306526133e0afc7a28be16f9bb5b6cee898aab60ea26f702bf8d16706d"
+digest = "bff6bfe574c907b81db8483692a0ee146f6e012999569391e4c28e461cf41198"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -30,7 +30,7 @@ decoder_crate = "fdcare-cli"
 decoder_module = "fdcare_cli::envelope"
 fuzz_target = "fuzz:fmt-env-1"
 golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
-golden_manifest_digest = "0a0c6c97945a103dbf613bf89eb4cd148e89a7e7c3ac32ed77008bd7518b1303"
+golden_manifest_digest = "20edec412e81723769cf955eb9c9d0af661da067b5cf2e16b85654e566874058"
 golden_digests = [
     "ask_list.golden.json:64bb90be98824e760a26497523403e0d35729cb12653273ef2848032d0374f59",
     "atlas_gaps.golden.json:90bfe4415e9c714e699689cdb90353b0eb98b8bf1d429ff7f38787e151b8446d",
@@ -67,12 +67,12 @@ golden_digests = [
     "fmt_env_1_stream_item.golden.json:70931632707212940c1a89fff8bc3c6f60c06a751ec70ff02a9f86fc16f781d4",
     "fmt_env_1_stream_summary.golden.json:cd4beed8058064ace43b561807677ff717ccc50709db848d96651c55a71b73a9",
     "fmt_env_1_typical_claims.golden.json:864b975dca485ea585eb280a3c7e50b40e2ac122d7b4d8aa7ffc3337586614c4",
-    "forecast_due.golden.json:abec88a2e9974b4d2a611dd4d67b7e7f5430dd052f1484736f0316377b08f838",
+    "forecast_due.golden.json:3b325f2f1de04e284110e28a4f990e2fdec6d68e98cd1fc47466a5aef453141d",
     "forecast_lanes.golden.json:134185627c707d8143c2e4b522fc1eab02eed72bbfd848963b4db457f1bae582",
-    "forecast_ledger.golden.json:25afc38c88009225c88cb12ec03aa3ae4dfab7468313d0df1203b915439b7c18",
+    "forecast_ledger.golden.json:069fb5f8882df43cf70866eea68513e92f2a8e7f3fc17b58e76a4fbe6b083fd1",
     "forecast_register.golden.json:24c34df895737737fda6c1257117201bda54f5408dcdd4b125c71d39b5d5678b",
     "forecast_resolve.golden.json:314a8d90fc40d37d4ea8c792eedf4923d5eb8fcf100cf4d5cd3ec8a2c33fb9f7",
-    "forecast_score.golden.json:eb6aba8380fb48ccaa42330a1a0f47a61c1db328e7a9ac37ae6ee9bb2321e0be",
+    "forecast_score.golden.json:1643d8b48f5daf14cbe06af341ff310cddfe0ed0b2728ed1361280237c9de61c",
     "key_show.golden.json:333719132d5e16882db4d8607d57bd961ad45bb8c5e9628242a39f36f0ebff6b",
     "ledger_anchor.golden.json:372feb247040ef0935e6700979f083c71219fb03b41b28b31fa90a61d930c2fe",
     "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
