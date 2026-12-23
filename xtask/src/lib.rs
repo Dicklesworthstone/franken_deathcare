@@ -50,6 +50,7 @@ pub mod toml_lite;
 pub mod trust_base;
 pub mod verb_behavior;
 pub mod verifier_route;
+mod web_vintage;
 pub mod wonder_lane;
 pub mod workspace;
 pub mod world_binding;
@@ -232,20 +233,22 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         "wonder-lane-fixture" => {
             run_captured_subcommand(wonder_lane::execute_subcommand(&args[1..], repo_root))
         }
-        "owner-distribution" => {
+        "owner-distribution" | "web-vintage-replay" => {
             if std::env::var("FDCARE_WORLD_KIND").as_deref() != Ok("Sim")
                 || std::env::var("FDCARE_E2E_NET_DENIED").as_deref() != Ok("1")
             {
-                eprintln!("Use xtask e2e owner-distribution in the sealed Sim sandbox");
+                eprintln!("Use xtask e2e {cmd} in the sealed Sim sandbox");
                 return 2;
             }
             let Some(dir) = std::env::var_os("FDCARE_WORLD_DIR").filter(|dir| !dir.is_empty()) else {
-                eprintln!("Use xtask e2e owner-distribution in the sealed Sim sandbox");
+                eprintln!("Use xtask e2e {cmd} in the sealed Sim sandbox");
                 return 2;
             };
-            run_captured_subcommand(owner_m0::distribution_in_sandbox(
-                &args[1..], Path::new(&dir), repo_root,
-            ))
+            let run = match cmd {
+                "web-vintage-replay" => web_vintage::execute_in_sandbox,
+                _ => owner_m0::distribution_in_sandbox,
+            };
+            run_captured_subcommand(run(&args[1..], Path::new(&dir), repo_root))
         }
         "check-owner-m0" => {
             run_captured_subcommand(owner_m0::execute_check_owner_m0_subcommand(&args[1..], repo_root))

@@ -362,16 +362,18 @@
 .art-miss {
   display: flex;
   justify-content: center;
-  gap: 2.4rem;
+  gap: clamp(0.4rem, 1.2vw, 1rem);
   width: 100%;
   height: 100%;
 }
 .art-miss p {
   display: grid;
-  grid-template-rows: 1fr auto auto;
+  grid-template-rows: 1fr auto 2.3rem;
   justify-items: center;
   gap: 0.2rem;
   width: 7rem;
+  min-width: 0;
+  text-align: center;
   color: var(--muted);
   font-size: 0.78rem;
 }
@@ -379,23 +381,28 @@
   align-self: end;
   width: 100%;
   height: var(--h);
-  min-height: 0.4rem;
   border-radius: 0.4rem 0.4rem 0 0;
   background: repeating-linear-gradient(135deg, rgb(255 138 143 / 0.6) 0 6px, rgb(255 138 143 / 0.34) 6px 12px);
 }
 .art-miss b {
   color: #ffc4c6;
-  font-size: 1.5rem;
+  font-size: clamp(1.06rem, 1.7vw, 1.36rem);
   font-weight: 760;
   line-height: 1.1;
   letter-spacing: -0.04em;
 }
-.art-miss .on i {
+.art-miss .est i {
   background: linear-gradient(180deg, #d7ccff, var(--evidence));
 }
-.art-miss .on b,
-.art-miss .on span {
+.art-miss .est b,
+.art-miss .est span {
   color: #ddd4ff;
+}
+.art-miss .carry i, .score .carry i {
+  background: #82e0cb;
+}
+.art-miss .carry b, .art-miss .carry span, .cast-out .carry dd {
+  color: #82e0cb;
 }
 .versus {
   overflow: hidden;
@@ -1483,6 +1490,56 @@
 .week .got {
   background: linear-gradient(180deg, #b9a8ff, #7a62d8);
 }
+.cast-marker {
+  position: absolute;
+  bottom: 0.1rem;
+  inset-inline: 0;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 750;
+  color: var(--soft);
+}
+.week[data-report="zero"] .cast-marker {
+  color: #c7baff;
+}
+.cast-guide, .cast-table, .cast-method {
+  color: var(--soft);
+  font-size: 0.85rem;
+  margin-top: 0.75rem;
+}
+.cast-method {
+  border-top: 1px solid var(--line);
+  padding-top: 0.9rem;
+}
+.cast-method p {
+  margin-top: 0.65rem;
+  max-width: 84ch;
+}
+.cast-table, .cast-chart {
+  min-width: 0;
+}
+.cast-table {
+  overflow-x: auto;
+}
+.cast-table summary, .cast-method summary {
+  cursor: pointer;
+  color: #ddd4ff;
+  font-weight: 650;
+}
+.cast-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.cast-table :is(th, td, caption) {
+  padding: 0.45rem;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.cast-table :is(th:first-child, caption) {
+  text-align: left;
+}
 .week .est {
   border: 1.5px dashed #ffd48a;
   border-bottom: 0;
@@ -1490,6 +1547,7 @@
 }
 .cast-plot svg {
   position: absolute;
+  pointer-events: none;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -1560,7 +1618,7 @@
   font-size: 0.85rem;
 }
 .cast-out dd {
-  font-size: 1.35rem;
+  font-size: clamp(1rem, 1.65vw, 1.3rem);
   font-weight: 740;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
@@ -1603,7 +1661,7 @@
   font-size: 0.76rem;
 }
 .score i {
-  width: max(0.5rem, var(--w));
+  width: var(--w);
   height: 0.85rem;
   border-radius: 0.3rem;
   background: #9a86ee;

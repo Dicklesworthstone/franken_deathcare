@@ -273,6 +273,13 @@
     The original Give and Receive evidence must decode from the signed handoff,
     verify as a pair and match the case receipt before any 342 trial. After all
     22 refusals the unchanged Receive leg must reproduce the recorded holder and bay.
+  - `e2e:web-vintage-replay` runs the local browser engine on the retained
+    national revision table. The Sim step checks the two input digests,
+    source revision, issue and event weeks, three matched percentage errors,
+    exclusions and all slider positions against independent sums and issue
+    cutoffs. Bun runs offline. The test writes `web-vintage-replay.json` and
+    the shared harness emits `target/test-logs/web-vintage-replay.jsonl`.
+    The retrospective comparison grants no demand gate or licence credit.
   - `e2e:owner-distribution` checks the original M0 rulings, empty distribution registry and
     reviewed site entry points. With Bun and the installed web dependencies on an owner machine it
     requires 259 before packaging on the release path, then builds privately, checks the four

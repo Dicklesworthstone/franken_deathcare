@@ -10,6 +10,7 @@ import * as money from "./chapters/money";
 import * as twin from "./chapters/twin";
 import { actCount, countyCount, interlockCount, refusalCount, tests } from "./data";
 import { stats, tape, ticks } from "./figures/night";
+import { comparisons, percent } from "./figures/nowcast";
 import { night } from "./kernel";
 import { planUrl, repo } from "./layout";
 import { clock, NIGHT } from "./model/shift";
@@ -59,7 +60,6 @@ const gantt = (side: typeof day.inOrder) =>
     .join("");
 const sooner = (last - day.makespan) / 60;
 const { cast } = evidence;
-const pct = (p: number) => `${Math.round(p * 100)}%`;
 const cards: [tone: string, to: string, size: string, head: string, text: string, art: string][] = [
   [
     "company",
@@ -93,9 +93,11 @@ const cards: [tone: string, to: string, size: string, head: string, text: string
     "evidence",
     "#nowcast",
     "third",
-    "This week’s deaths, today",
-    `Average miss over ${cast.n} CDC reports.`,
-    `<div class="art-miss"><p><i style="--h:${cast.reported * 100}%"></i><b>${pct(cast.reported)}</b><span>First report</span></p><p class="on"><i style="--h:${cast.estimated * 100}%"></i><b>${pct(cast.estimated)}</b><span>With the kernel</span></p></div>`,
+    "Replaying US death reports",
+    `Mean absolute percentage error on ${cast.n} historical weeks. We chose the six-week lag after comparing several lags.`,
+    `<div class="art-miss">${comparisons(cast).map(({ key, label, value }) =>
+      `<p class="${key}"><i style="--h:${Math.min(100, (value ?? 0) * 100)}%"></i><b>${percent(value)}</b><span>${label}</span></p>`
+    ).join("")}</div>`,
   ],
   [
     "money",

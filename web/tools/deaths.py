@@ -44,7 +44,7 @@ def week_end(yearweek):
 
 
 def reports():
-    found = collections.defaultdict(dict)
+    rows = []
     for year in (2024, 2025, 2026):
         answer = fetch(
             "https://api.delphi.cmu.edu/epidata/covidcast/",
@@ -60,17 +60,56 @@ def reports():
         )
         if answer["result"] != 1:
             raise SystemExit(f"Delphi answered {answer['message']} for {year}")
-        for row in answer["epidata"]:
-            week = week_end(row["time_value"])
-            found[week][(week_end(row["issue"]) - week).days // 7] = int(row["value"])
+        rows.extend(answer["epidata"])
+    return revision_table(rows)
+
+
+def revision_table(rows):
+    """Archive by MMWR issue week. An issue label does not identify a release instant."""
+    found = collections.defaultdict(dict)
+    for row in rows:
+        week = week_end(row["time_value"])
+        lag = (week_end(row["issue"]) - week).days // 7
+        if lag < 0:
+            raise ValueError(f"issue predates {week}")
+        # The published table starts one week after the event week.
+        if lag == 0:
+            continue
+        bucket = found[week]
+        value = row.get("value")
+        if value is None:
+            # A missing value carries no information about why it was withheld.
+            continue
+        if isinstance(value, str) and value.strip().casefold() == "suppressed":
+            value = "suppressed"
+        elif isinstance(value, str) and value.isascii() and value.isdecimal():
+            value = int(value)
+        elif (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+            or value != int(value)
+        ):
+            raise ValueError(f"invalid count for {week} at lag {lag}")
+        else:
+            value = int(value)
+        if lag in bucket and bucket[lag] != value:
+            raise ValueError(f"conflicting reports for {week} at lag {lag}")
+        bucket[lag] = value
+    if not any(found.values()):
+        raise ValueError("no usable national reports")
     first, last = min(found), max(found)
     weeks = [first + dt.timedelta(days=7 * i) for i in range((last - first).days // 7 + 1)]
+    latest = [max(found[w], default=0) for w in weeks]
     return {
         "first": first.isoformat(),
-        # The last report on file is the one a week after the last week it covers.
         "rows": [[found[w].get(lag) for lag in range(1, LAGS + 1)] for w in weeks],
-        # The latest count on file, for weeks old enough to have settled.
-        "settled": [found[w][max(found[w])] if found[w] and max(found[w]) >= SETTLED else None for w in weeks],
+        "settled": [found[w][lag] if lag >= SETTLED else None for w, lag in zip(weeks, latest)],
+        "settledIssues": [
+            (w + dt.timedelta(weeks=lag)).isoformat() if lag >= SETTLED else None
+            for w, lag in zip(weeks, latest)
+        ],
     }
 
 
@@ -114,6 +153,13 @@ def seasons():
     return as_of, {code: season(sorted(d.items())) for code, d in sorted(deaths.items())}
 
 
-as_of, by_state = seasons()
-OUT.write_text(json.dumps({"asOf": as_of, "reports": reports(), "seasons": by_state}, separators=(",", ":")) + "\n")
-print(f"{OUT.name}: {OUT.stat().st_size:,} bytes")
+def snapshot(national, state):
+    """Keep the state extraction date scoped to state seasonality, including on refresh."""
+    as_of, by_state = state
+    return {"asOf": as_of, "reports": national, "seasons": by_state}
+
+
+if __name__ == "__main__":
+    data = snapshot(reports(), seasons())
+    OUT.write_text(json.dumps(data, separators=(",", ":")) + "\n")
+    print(f"{OUT.name}: {OUT.stat().st_size:,} bytes")

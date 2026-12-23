@@ -1,6 +1,6 @@
 import { noClaims } from "../data";
 import { initial as hiddenInitial, view as hiddenView } from "../figures/hidden";
-import { reportDay, request, score, START, view as castView, type Answer, type Reports } from "../figures/nowcast";
+import { coverage, percent, reportDay, request, score, SCORE_FROM, SLIDER_FROM, startReport, view as castView, type Answer, type Reports } from "../figures/nowcast";
 import { examples, request as wordsRequest, view as wordsView, type Answer as Words } from "../figures/phrases";
 import { ask } from "../kernel";
 import { escape } from "../layout";
@@ -8,45 +8,62 @@ import { chapterClose, chapterOpen, duo, embed, figure, icon, range, section, ty
 import deaths from "../../data/deaths.json";
 
 export const reports: Reports = deaths.reports;
-/** How the kernel did on every date the record allows, computed while the site is built and again in the reader's browser. */
+/** The built page and the browser both run the packaged model over this same archive. */
 export const cast = score(reports, ask);
-const pct = (p: number) => `${Math.round(p * 100)}%`;
-if (!(cast.estimated * 5 < cast.reported)) throw Error("The nowcast no longer beats the first report the way the page says");
+const dates = coverage(reports);
+const start = startReport(reports);
+const summary = cast.n
+  ? `Across ${cast.n} matched weeks, the first count missed by ${percent(cast.reported)} on average. The model missed by ${percent(cast.estimated)} and carrying forward an older count missed by ${percent(cast.carried)}.`
+  : "There are no weeks with all three estimates and a positive settled count.";
+const choice = "We chose the six-week lag after trying several lags on this archive.";
 
 export const chapter: Chapter = {
   id: "evidence",
   number: "05",
   label: "Evidence",
-  title: "Know the count *before it’s in*.",
-  thesis: `The CDC’s first count for a week is missing most of that week’s deaths, because certificates take time to arrive. The kernel learns how past weeks filled in and estimates the rest the same day. Over ${cast.n} weekly reports, that cut the average miss from ${pct(cast.reported)} to ${pct(cast.estimated)}.`,
+  title: "How close was *the first count*?",
+  thesis: `Death certificates arrive over time. Replay the CDC’s weekly US death counts and compare two ways to estimate the total. ${summary} ${choice}`,
   facts: [
-    [pct(cast.reported), "average miss in the first published count"],
-    [pct(cast.estimated), "average miss after the kernel’s estimate"],
-    ["0 to 9", "what a hidden count stands for"],
-    [String(noClaims.length), "phrases the software won’t say"],
+    [percent(cast.reported), "first report · mean absolute percentage error"],
+    [percent(cast.estimated), "model · mean absolute percentage error"],
+    [percent(cast.carried), "six-week carry · mean absolute percentage error"],
+    [String(cast.n), "weeks shared by all three comparisons"],
   ],
   sections: [
-    ["nowcast", "See this week’s deaths early"],
+    ["nowcast", "Replay weekly death counts"],
     ["hidden", "Hidden counts"],
     ["words", "Words it won’t say"],
   ],
-  blurb: `A kernel that estimates this week’s deaths from the CDC’s partial first count. Its average miss over ${cast.n} real reports is ${pct(cast.estimated)}.`,
-  alt: "A van driving through a small town at night, beside the words: Know the count before it’s in. A chart of weekly deaths shows the average miss falling from 61% to 7%.",
+  blurb: `Historical replay of US death counts. ${summary} ${choice}`,
+  alt: `A van driving through a small town at night beside a chart of archived weekly US deaths. ${summary} ${choice}`,
 };
+
+function methods() {
+  const { excluded: e, slider } = cast;
+  return `<details class="cast-method"><summary>Which weeks count toward the score?</summary>
+<p>The score starts at reporting cutoff ${SCORE_FROM}${cast.dates ? ` (${reportDay(reports, SCORE_FROM)})` : ""}. On each cutoff, we take the first report for the previous week. We compare it, the model and the six-week carry with the latest recorded count at least 26 weeks later. We average the absolute differences divided by that later count.</p>
+<p>The model uses up to 52 weeks of history and reports at ages 1, 2, 3, 4, 6 and 12 weeks. The carry uses the most recent six-week count available in that same window. ${choice} This replay measures historical error only.</p>
+<p>${cast.n} of ${cast.dates} cutoffs qualify. We exclude a week from all three scores at its first missing requirement. ${e.missing} lacked a first report, ${e.suppressed} had a suppressed first or later count, ${e.unsettled} lacked a settled outcome, ${e.zero} had a zero outcome, ${e.noControl} lacked a six-week count and ${e.noEstimate} lacked a model estimate. A zero outcome has no percentage error.</p>
+<p>The slider starts at cutoff ${SLIDER_FROM}, after a full year of history. Its ${slider.dates} cutoffs include ${slider.matched} scored weeks. Each view shows 26 weeks, so a week can appear more than once. ${slider.missing} of ${slider.positions} positions have no report by that cutoff. ${slider.suppressed} are explicitly suppressed.</p></details>`;
+}
+
+const controls = reports.rows.length > SLIDER_FROM
+  ? `<div class="controls line"><button type="button" class="play" data-play aria-pressed="false" aria-label="Play the historical weeks">${icon("play")}${icon("pause")}</button>${range("now", "Reporting week ending", SLIDER_FROM, reports.rows.length, 1, start, reportDay(reports, start))}</div>`
+  : start ? `<p>Reporting week ending ${reportDay(reports, start)}</p>` : "";
 
 export const render = () =>
   chapterOpen(chapter) +
   section({
     id: "nowcast",
-    title: "The CDC’s own reports, *finished early*.",
-    kicker: "Real weekly counts of US deaths, as they stood on each report date. Drag through time: the solid bar is what had been published, the outline is what the kernel made of it that day, and the line is where the count ended up.",
+    title: "Replay *the weekly reports*.",
+    kicker: "Move the cutoff to see what the CDC had reported by each week. The solid bars show counts on file and the outlines show the model’s estimates. The white line shows later outcomes, which the model never sees.",
     body: figure({
       name: "nowcast",
-      todo: "Drag the report date, or press play",
+      todo: "Historical replay",
       kind: "rust",
       source: "crates/fdcare-world/src/demand/revision.rs",
-      note: `Death counts from [CDC’s National Center for Health Statistics](https://data.cdc.gov/d/r8kw-7aab), with past reports from [Delphi Epidata](https://cmu-delphi.github.io/delphi-epidata/) at Carnegie Mellon. Each estimate uses only what was public on its date.`,
-      body: `${embed("reports", reports)}<div class="controls line"><button type="button" class="play" data-play aria-pressed="false" aria-label="Play the reports">${icon("play")}${icon("pause")}</button>${range("now", "Report of", 52, reports.rows.length, 1, START, reportDay(reports, START))}</div><div data-out>${castView(reports, START, ask<Answer>(request(reports, START)), cast)}</div>`,
+      note: `US deaths from CDC’s National Center for Health Statistics via [Delphi Epidata](https://cmu-delphi.github.io/delphi-epidata/). ${dates.weeks} weeks of deaths${dates.last ? ` from ${dates.first} through ${dates.last}` : ""}. ${dates.issues} distinct issue weeks${dates.lastIssue ? ` from ${dates.firstIssue} through ${dates.lastIssue} in the first 13 reporting lags` : ""}. Saturdays identify weeks. The archive supplies no exact publication times.`,
+      body: `${embed("reports", reports)}${controls}<div data-out>${start ? castView(reports, start, ask<Answer>(request(reports, start)), cast) : "No national weeks on file."}</div>${methods()}`,
     }),
   }) +
   duo(

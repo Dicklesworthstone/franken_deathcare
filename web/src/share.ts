@@ -13,7 +13,7 @@ import type { Page } from "playwright-core";
 import { actViews } from "./chapters/boundary";
 import { cast, reports } from "./chapters/evidence";
 import { actCount, refusalCount } from "./data";
-import { request as castRequest, START, view as castView, type Answer as Cast } from "./figures/nowcast";
+import { comparisons, percent, request as castRequest, startReport, view as castView, type Answer as Cast } from "./figures/nowcast";
 import { initial, request as preneedRequest, view as preneedView, type Answer as Refund } from "./figures/preneed";
 import { chapters } from "./home";
 import { ask, company as practice, night } from "./kernel";
@@ -76,8 +76,11 @@ const custody = `<div class="glass stays">${people(30, false)
   })
   .join("")}</div><p class="cap"><b class="no">30 hours</b> outside refrigeration. The daily totals never showed it.</p>`;
 
-const percent = (v: number) => `${Math.round(v * 100)}%`;
-const evidence = `<div class="glass early">${castView(reports, START, ask<Cast>(castRequest(reports, START)), cast)}<div class="miss"><p><b>${percent(cast.reported)}</b>average miss, first CDC report</p><p class="on"><b>${percent(cast.estimated)}</b>after the kernel’s estimate</p></div></div>`;
+const cutoff = startReport(reports);
+const evidence = `<div class="glass early">${cutoff ? castView(reports, cutoff, ask<Cast>(castRequest(reports, cutoff)), cast) : ""}<div class="miss">
+<p>Mean absolute percentage error over ${cast.n} historical weeks</p>
+${comparisons(cast).map(({ key, label, value }) => `<p class="${key}"><b>${percent(value)}</b>${label}</p>`).join("")}
+<p>Lag chosen after comparison</p></div></div>`;
 
 const money = `<div class="flow glass">${preneedView(initial, ask<Refund>(preneedRequest(initial))).split('<p class="flow-why">')[0]}</div><p class="cap">A $10,000 plan in installments, canceled in its first year.</p>`;
 
@@ -175,14 +178,15 @@ h1{margin:20px 0 0;font-weight:800;line-height:.98;letter-spacing:-.05em;text-wr
 .tried svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .early{display:grid;grid-template-columns:1fr 250px;gap:34px;align-items:center;padding:16px 28px 18px 14px}
 .early .cast{display:block}
-.early .cast-out,.early .cast-key,.early .cast-axis{display:none}
+.early .cast-out,.early .cast-key,.early .cast-axis,.early .cast-guide,.early .cast-table{display:none}
 .early .cast-plot{height:172px;margin-left:46px}
 .early .cast-grid span{font-size:14px;top:-9px}
 .early .cast-plot path{stroke-width:3}
-.miss{display:grid;gap:14px}
-.miss p{color:#c3c8d3;font-size:17px;line-height:1.3}
-.miss b{display:block;color:#c7baff;font-size:46px;font-weight:800;line-height:1;letter-spacing:-.05em}
-.miss .on b{color:#ffd48a}
+.miss{display:grid;gap:9px}
+.miss p{display:flex;align-items:baseline;gap:10px;color:#c3c8d3;font-size:16px;line-height:1.2}
+.miss b{min-width:100px;color:#c7baff;font-size:28px;font-weight:800;line-height:1;letter-spacing:-.05em}
+.miss .est b{color:#ffd48a}
+.miss .carry b{color:#82e0cb}
 .term{display:grid;gap:9px;background:rgb(5 7 11/.9);font:500 18.5px/1.4 var(--mono);letter-spacing:-.03em;color:#c3c8d3}
 .term p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .term p:first-child{color:#fff;font-weight:650}
