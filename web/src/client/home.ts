@@ -37,17 +37,54 @@ async function mount(el: HTMLElement) {
     (el.querySelector(".fig-body") ?? el).append(note);
   }
 }
+// Starting a figure can hold the page for a tenth of a second, which in the middle of a scroll is a stutter. A
+// figure within two screens starts while the reader pauses; one within a screen starts at once, as it always did.
+// Figures waiting together start a moment apart, so their work never piles into one long stall.
+let scrolled = 0;
+addEventListener("scroll", () => (scrolled = performance.now()), { passive: true });
+const waiting = new Set<HTMLElement>();
+const started = new WeakSet<HTMLElement>();
+let next = 0;
+const start = (el: HTMLElement) => {
+  waiting.delete(el);
+  if (started.has(el)) return;
+  started.add(el);
+  near.unobserve(el);
+  close.unobserve(el);
+  void mount(el);
+};
+const pump = () => {
+  next = 0;
+  const [first] = waiting;
+  if (!first) return;
+  const still = performance.now() - scrolled;
+  if (still < 150) {
+    next = window.setTimeout(pump, 150 - still);
+    return;
+  }
+  start(first);
+  if (waiting.size) next = window.setTimeout(pump, 60);
+};
 const near = new IntersectionObserver(
   (entries) => {
     for (const e of entries) {
       if (!e.isIntersecting) continue;
-      near.unobserve(e.target);
-      void mount(e.target as HTMLElement);
+      waiting.add(e.target as HTMLElement);
+      next ||= window.setTimeout(pump, 0);
     }
+  },
+  { rootMargin: "1800px 0px" },
+);
+const close = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) if (e.isIntersecting) start(e.target as HTMLElement);
   },
   { rootMargin: "900px 0px" },
 );
-for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) near.observe(el);
+for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
+  near.observe(el);
+  close.observe(el);
+}
 
 const shown = new IntersectionObserver(
   (entries) => {
