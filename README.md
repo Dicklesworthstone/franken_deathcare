@@ -20,7 +20,7 @@ The [v0 demonstration](crates/fdcare-runtime/lab/skeleton_m0.rs) exercises bilat
 replay and receipt generation. It uses stand-ins for the first call, reservation, human act, service
 completion and financial event. BD-251 requires the M1 run to replace those five stages.
 
-The 60 active CLI commands cover **58 of the 66 commands in §39.2**. The other two active commands are
+The 61 active CLI commands cover **59 of the 66 commands in §39.2**. The other two active commands are
 `completions` and `key show`. Use `xtask check-allowlist --json` for the current counts and add
 `--strict-m0-commands` to list each missing or proposed command with its owning bead. The strict check
 refuses incomplete coverage with code 524. Operator-only proposals such as `ledger anchor` and
@@ -153,7 +153,7 @@ atlas and the authenticated simulation inputs.
 | [`crates/fdcare-sealer/`](crates/fdcare-sealer/) | Out-of-process sealer daemon & OS-user privilege boundary (`FMT-SEALER-1`, `INV-P1`) |
 | [`crates/fdcare-runtime/`](crates/fdcare-runtime/) | Single `asupersync =0.7.0` runtime boundary (`INV-CX-1`), `FilesystemStore`, and never-shipped `fdcare-lab` harness (`GATE-AS-RUN-01`, `GATE-AS-SEC-01`) |
 | [`crates/fdcare-gym/`](crates/fdcare-gym/) | Crate shell and [contract](crates/fdcare-gym/CONTRACT.md) for policy scoring and exploit resistance. Forecast scoring (`GATE-SCORE-01`) lives in [fdcare-ledger](crates/fdcare-ledger/src/score.rs). |
-| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (60 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status, rights and gap inspection, executable firewall diagnostics |
+| [`crates/fdcare-cli/`](crates/fdcare-cli/) | `fdcare` CLI (61 active M0 verbs projected from `registries/verbs.toml`; parity checked by `GATE-PARITY-DC-01`), orientation, world binding, reads, forecast & tape verbs, atlas discovery/inspection/gaps, demand discovery/counts/revisions, source status, rights and gap inspection, executable firewall diagnostics |
 | [`closures/ingest/`](closures/ingest/) | Isolated `fdcare-ingest` airlock closure (Day-1 snapshotter, WONDER TSV reader, StatCan 13-10-0768 adapter, law-source watch, `assetbase` builders, `FMT-VINTAGE-1` v2) |
 | [`registries/`](registries/) | Authoritative curated registries (`verbs.toml`, `refusals.toml`, `formats.toml`, `allowlist.toml`, `reserved_acts.toml`, `airlocks.toml`, `sources.toml`, etc.) |
 | [`gate_records/`](gate_records/), [`evidence/M0.toml`](evidence/M0.toml) | Filed M0 gate/audit/e2e records and offline-verifiable M0 evidence bundle (`FMT-EVIDBUNDLE-1`) |
@@ -564,6 +564,24 @@ The answer names the sources the rows use, their joined rights and the recorded 
 node with every input's role. An artifact whose node is missing or belongs to another one
 is refused (266). An ODbL layer is a derivative database: its public release is refused
 (267) until an ODbL release bundle exists, and none can be recorded at M0.
+
+### Published figures of public operators
+
+`fdcare public reproduce` adds up the totals SCI and Carriage print in their filings from the
+cells they are made of. It reads one `FMT-ISSUER-MIRROR-1` file written by `fdcare-ingest
+edgar-mirror`; set `FDCARE_ISSUER_MIRROR` to its absolute path and `FDCARE_ISSUER_MIRROR_DIGEST`
+to its BLAKE3 digest.
+
+```bash
+fdcare public reproduce --issuer SCI --json
+fdcare public reproduce --issuer SCI --kat 19 --json
+fdcare public reproduce --issuer SCI --kat 33 --json
+```
+
+Without `--kat` it lists every identity the mirror carries for that operator. `--kat 19` holds
+SCI's FY2025 report against its published amounts, with the two gaps nobody has explained kept
+open. `--kat 33` shows comparable services on their own base years and never as one series. No
+mirror of real filings is in this repository.
 
 For native WONDER and StatCan archives, keep the same `FDCARE_DEMAND_CONFIG`,
 world and tenant. Run `fdcare demand vintage list --json` and follow the

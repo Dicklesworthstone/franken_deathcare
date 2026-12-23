@@ -2868,7 +2868,7 @@ mod tests {
         // Compare the compiled identities to the reviewed set, including both
         // BD-059 additions. Counts alone cannot detect a proposed substitution.
         let names: BTreeSet<_> = compiled.verbs.iter().map(|v| v.name.as_str()).collect();
-        assert_eq!(compiled.verbs.len(), 60);
+        assert_eq!(compiled.verbs.len(), 61);
         assert_eq!(names.len(), compiled.verbs.len());
         assert_eq!(
             names,

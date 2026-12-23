@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "13eb6f072de7e2e733551e3ee45c6b87b241efb7efa6fbd8692cdac4095ca616"
+digest = "652154a0f9fe9540df8da7c96bfb5f4f45e0c92b213dcfd3315672924b0b02bf"
 
 [[verb]]
 id = "verb-doctor"
@@ -775,23 +775,23 @@ output_schema = "FMT-ENV-1"
 id_discovery = []
 latency = "batch"
 default_timeout_s = 30
-pagination = false
+pagination = true
 batch_stdin = false
-refusals = [255, 257, 259, 325, 346, 524]
-exits = [0]
+refusals = [108, 144, 235, 250, 251, 257, 260, 261, 265, 308, 325, 345, 346, 514, 524, 526]
+exits = [0, 4]
 idempotency = "naturally_idempotent"
 dry_run = "none"
 confirm_digest = false
 grant_flags = []
 args = []
-flags = ["--json", "--world"]
-summary = "Run deterministic public-filing reproduction check."
-examples = ["fdcare public reproduce --json"]
-mistakes = ["omitting --json when scripting `public reproduce`"]
+flags = ["--cursor", "--issuer", "--json", "--kat", "--limit", "--world"]
+summary = "Add up the totals SCI and Carriage published again from pinned filing cells, and show every residual."
+examples = ["fdcare public reproduce --issuer SCI --json", "fdcare public reproduce --issuer SCI --kat 19 --json", "fdcare public reproduce --issuer SCI --kat 33 --json"]
+mistakes = ["reading agreement as an audit or a forecast; it says only what the filings print"]
 dont = ["never pass raw personal data or target Real worlds (325)"]
-mcp = { cluster = "data", profile = "default" }
+mcp = { cluster = "data", profile = "extended" }
 bead = "BD-059"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-tape-show"

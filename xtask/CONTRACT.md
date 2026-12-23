@@ -395,6 +395,9 @@
     read the share-alike layer beside that core, which refuses release `267`; and read copies whose node is missing or
     another artifact's (`266`), changed (`235`), or whose manifest claims the other lane (`265`). The rows are the
     synthetic skeleton and the coordinates are made up. No release bundle exists at M0, so none is accepted here.
+    `e2e:data-verbs` (BD-059) puts the firewall, atlas and demand fixtures in one sandbox. Its phase `matrix-cells`
+    holds the 32 label checks `data rights show` prints for a core and for the layer beside it to the labels written
+    in `registries/lane_sink_matrix.toml`; `neg-unconfirmed-terms` refuses `260`.
   - `wp09` (`xtask/src/wp09.rs`, bead 1.87, `wp09-fixture`, `e2e:wp-09-m0`): the atlas skeleton, its census and the
     demand importer in one sandbox, seven synthetic sites whose places meet the synthetic releases in every way they
     can. The steps of BD-043, BD-044 and BD-045 file what the next one reads; the phases of this module then ask for
@@ -418,6 +421,10 @@
     comparable services on their own base years. The nine-month release (`sci::release`) is laid out like a filed
     exhibit and read by `edgar-locate` from labels. It reads the mirror with the codec in `fdcare-core` and writes each
     figure, expected and extracted, to `target/test-logs/gate-pub-01-figures.jsonl`. The gate needs the real filings.
+    `sci::public` (BD-059, `public-fixture`, `e2e:public-reproduce`) reads such a mirror with the compiled `fdcare public
+    reproduce` and compares its rows, page by page, with the tables the documents were made from. `fdcare` admits only
+    the ingest closure pinned in `registries/airlocks.toml`, so the scenario seals its mirror again under that pin; the
+    refusal of any other producer (`514`) is one of its steps.
     `sci::blind` (BD-041, `decide-pub-01 freeze|check|score`, `e2e:decide-pub-01`, phases `blind-*`) is the blind test of
     that reader on SCI's fourth quarter of 2026. `freeze` prints a registration of the question, the cells, the
     digests of the reader's source and the four-fifths rule. `check` derives it again and refuses what changed

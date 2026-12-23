@@ -640,3 +640,21 @@ fn decimals_keep_the_places_their_filing_prints() {
         assert!(Published::parse(text).is_err(), "{text:?}");
     }
 }
+
+#[test]
+fn decimals_add_exactly_or_not_at_all() {
+    let published = |text: &str| Published::parse(text).expect(text);
+    for (left, right, sign, sum) in [
+        ("8.52", "8.53", -1, "-0.01"),
+        ("3307.0", "3307", -1, "0.0"),
+        ("0", "17.01", 1, "17.01"),
+        ("-0.29", "0.3", 1, "0.01"),
+    ] {
+        let total = published(left).plus(published(right), sign);
+        assert_eq!(total.expect(sum).to_string(), sum);
+    }
+    let most = published(&i128::MAX.to_string());
+    assert_eq!(most.plus(published("1"), 1), None);
+    assert_eq!(most.plus(published("0.1"), 1), None);
+    assert_eq!(most.plus(published("0"), 1), Some(most));
+}

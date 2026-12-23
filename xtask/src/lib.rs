@@ -224,6 +224,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
             run_captured_subcommand(crossings::bench::execute_subcommand(&args[1..], repo_root))
         }
         "sci-fixture" => run_captured_subcommand(sci::execute_subcommand(&args[1..], repo_root)),
+        "public-fixture" => {
+            run_captured_subcommand(sci::public::execute_subcommand(&args[1..], repo_root))
+        }
         "decide-pub-01" => {
             run_captured_subcommand(sci::blind::execute_subcommand(&args[1..], repo_root))
         }
@@ -500,6 +503,7 @@ fn print_usage() {
            cdc-editions-fixture <phase> GATE-DATA-02 provisional exports read under their own editions (BD-222)\n\
            crossings-fixture <phase> Sound and altered ingest crossings for check-crossings (INV-SUB-1)\n\
            sci-fixture <phase>  KAT-DC-19 roll-forward and GATE-PUB-01's clauses through the fdcare-ingest binary (BD-006, BD-040)\n\
+           public-fixture <phase> SCI's published identities through `fdcare public reproduce` (BD-059)\n\
            decide-pub-01 freeze|check|score  The blind test of the filing reader on SCI's fourth quarter of 2026 (BD-041)\n\
            kpi-register freeze|outcome  Forecasts of an operator's next quarter as `fdcare forecast register` takes them, and their outcome (BD-042)\n\
            cli-reads-fixture <phase> `ask list` and `data verify-firewall` through the fdcare binary (BD-059, BD-060)\n\

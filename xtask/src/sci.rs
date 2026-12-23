@@ -13,6 +13,7 @@
 pub mod blind;
 pub mod gate;
 pub mod kpi;
+pub mod public;
 mod release;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -362,6 +363,7 @@ struct Printed {
 }
 
 /// A synthetic filing and the checks its recipe makes.
+#[derive(Clone, Copy)]
 struct Document {
     name: &'static str,
     accession: &'static str,

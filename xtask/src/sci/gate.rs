@@ -96,7 +96,7 @@ pub(super) const NINE_MONTHS: [Row; 20] = [
     ("trust-care", "trust-care", TRUST, BILLIONS, "2026-09-30", None, "2.47"),
 ];
 
-const PRIOR_REPORT: Document = Document {
+pub(super) const PRIOR_REPORT: Document = Document {
     name: "fy2024",
     accession: "0000089089-25-000001",
     form: "10-K",
@@ -139,7 +139,7 @@ pub(super) const NINE_MONTH_RELEASE: Document = Document {
 
 /// The eight identities of `KAT-DC-19` and the published sums each one is made of.
 #[rustfmt::skip]
-const EIGHT: [(&str, &[&str]); 8] = [
+pub(super) const EIGHT: [(&str, &[&str]); 8] = [
     ("roll-forward", &["closing-balance"]),
     ("trust-investments", &["trust-gross-sum", "trust-net-sum", "trust-total-sum"]),
     ("fair-value", &["fair-value-sum"]),
@@ -172,7 +172,7 @@ pub(super) fn printed(rows: &[Row]) -> Vec<Printed> {
 }
 
 /// The three documents in the order the scenario keeps their bundles.
-fn library() -> Result<Vec<(&'static Document, Vec<Printed>)>, String> {
+pub(super) fn library() -> Result<Vec<(&'static Document, Vec<Printed>)>, String> {
     let mut report = annual(as_published)?;
     report.extend(printed(&RESTATED));
     Ok(vec![
@@ -196,16 +196,26 @@ pub(super) fn series_id(cell: &Printed) -> String {
 pub(super) type Members = BTreeMap<String, (String, Vec<(String, &'static str)>)>;
 
 fn members(bundles: &[String]) -> Result<Members, String> {
+    let library = library()?;
+    let cells = library.iter().map(|(_, cells)| cells.as_slice());
+    Ok(members_of(bundles, cells))
+}
+
+/// The series of `documents`, each retained under the bundle in the same place.
+pub(super) fn members_of<'a>(
+    bundles: &[String],
+    documents: impl Iterator<Item = &'a [Printed]>,
+) -> Members {
     let mut all = Members::new();
-    for (bundle, (_, cells)) in bundles.iter().zip(library()?) {
+    for (bundle, cells) in bundles.iter().zip(documents) {
         for cell in cells {
-            all.entry(series_id(&cell))
+            all.entry(series_id(cell))
                 .or_insert_with(|| (cell.measure.to_owned(), Vec::new()))
                 .1
                 .push((bundle.clone(), cell.id));
         }
     }
-    Ok(all)
+    all
 }
 
 pub(super) fn mirror(ingest: &Ingest, members: &Members) -> Result<Output, String> {

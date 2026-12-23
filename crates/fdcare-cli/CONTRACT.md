@@ -820,6 +820,36 @@ no ODbL release bundle can be recorded at M0 (without that sink the read succeed
 source's capture; 308 fixture sources outside Sim or Replay; 325 the Real world. `atlas gaps`
 prints this command for the core it counted whenever it shows a row.
 
+## Published operator figures (BD-059, `GATE-PUB-01`)
+
+`public reproduce --issuer SCI|CSV [--kat 19|33] [--limit N] [--cursor TOKEN]` reads one
+`FMT-ISSUER-MIRROR-1` file: `FDCARE_ISSUER_MIRROR` is its absolute path and
+`FDCARE_ISSUER_MIRROR_DIGEST` its BLAKE3 pin. It needs a bound world, opens no ledger and fetches
+nothing. The codec has added every identity up from the rows before anything is shown, and the
+producer must be the ingest closure admitted at compile time.
+
+Each row of `data.reproduction.rows` has the printed total (`expected`), the signed sum of its
+parts (`observed`), the residual, the parts with their cells, and a verdict. `Exact`: they are
+equal. `RoundingResidual`: they differ by at most one unit of the total's last digit, and the
+difference is recorded. `Conflicted`: the issuer's own figures disagree and the gap stays open.
+Anything else refuses 144. The total is one claim about what the filing prints (Red, Uncalibrated,
+extracted); a sum is not a claim. `data.sources` names the mirror, recipe, lineage, joined rights
+and lane, and for each filing how it was captured.
+
+Without `--kat` the rows are the issuer's identities as the mirror carries them. `--kat 19` holds
+the FY2025 10-K against the amounts of `KAT-DC-19` compiled in here, fifteen sums for its eight
+identities, and the gaps of 17,106 and 14,559 thousand dollars. A mirror that agrees with itself on
+other amounts refuses 144. `--kat 33` holds SCI's comparable services against the amount published
+on each base year and shows that the measure cannot be read without naming one (261).
+
+Exit 4 while a gap is open, a filing was stale when it was read, or fewer than eight identities are
+exact; so `--kat 19` exits 4 on a sound mirror. Refusals: 108 a clock before the day a filing was
+read for; 235 a changed file; 250 no mirror file, identity or report; 251, 257, 260, 265 a file the
+codec does not admit; 308 made-up filings outside Sim or Replay; 325 the Real world; 345 no bound
+world; 346 usage or configuration; 514 another producer; 526 a row too long for a page.
+
+Agreement is no audit and no forecast. The accounting parity of plan §25.7 is not computed here.
+
 ## M0 atlas gaps (BD-044; atlas portion of BD-306)
 
 `atlas gaps [--state J] [--attr A] [--access K] [--limit N] [--cursor TOKEN]` reads a

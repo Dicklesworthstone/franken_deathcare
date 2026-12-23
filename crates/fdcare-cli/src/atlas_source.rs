@@ -52,14 +52,14 @@ fn required<'a>(env: &'a CliEnv, key: &str) -> Result<&'a str, ReadError> {
         .ok_or_else(|| ReadError(346, format!("set {key} to select a provisioned atlas snapshot")))
 }
 
-fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
+pub(super) fn absolute(raw: &str) -> Result<PathBuf, ReadError> {
     let path = PathBuf::from(raw);
     if !path.is_absolute()
         || path.components().any(|part| {
             !matches!(part, Component::RootDir | Component::Normal(_))
         })
     {
-        return Err(ReadError(346, "atlas input paths must be absolute without traversal".into()));
+        return Err(ReadError(346, "input paths must be absolute without traversal".into()));
     }
     Ok(path)
 }
@@ -100,9 +100,10 @@ fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
     first.len() == second.len() && first.modified().ok() == second.modified().ok()
 }
 
-fn read_sources(path: &Path) -> Result<Vec<u8>, ReadError> {
+/// Read one operator-selected plain file of at most `limit` bytes that nobody changes meanwhile.
+pub(super) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>, ReadError> {
     let before = metadata(path, false)?;
-    if before.len() > MAX_CATALOG_BYTES as u64 {
+    if before.len() > limit as u64 {
         return Err(corrupt());
     }
     let file = File::open(path).map_err(|_| corrupt())?;
@@ -111,11 +112,11 @@ fn read_sources(path: &Path) -> Result<Vec<u8>, ReadError> {
         return Err(corrupt());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_CATALOG_BYTES as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| corrupt())?;
     let after = metadata(path, false)?;
-    if bytes.len() > MAX_CATALOG_BYTES
+    if bytes.len() > limit
         || bytes.len() as u64 != after.len()
         || before.len() != after.len()
         || before.modified().ok() != after.modified().ok()
@@ -213,7 +214,7 @@ fn source_list(env: &CliEnv, key: &str, lane: LicenceLane) -> Result<SourceList,
         &parse_toml(include_str!("../../../registries/sources.toml")).map_err(|_| corrupt())?,
         Milestone::M0,
     ).map_err(|_| corrupt())?;
-    catalog_from_manifests(&read_sources(&path)?, &sources, lane)
+    catalog_from_manifests(&read_file(&path, MAX_CATALOG_BYTES)?, &sources, lane)
 }
 
 /// The share-alike sources of the ODbL layer. No core read needs them.
@@ -223,7 +224,7 @@ pub(super) fn load_odbl(env: &CliEnv) -> Result<SourceList, ReadError> {
 
 /// Only the compiled, admitted ingest closure may supply a new core crossing.
 /// Registry overrides and environment variables cannot substitute a producer.
-fn admitted_producer() -> Result<Digest32, ReadError> {
+pub(super) fn admitted_producer() -> Result<Digest32, ReadError> {
     let denied = || ReadError(514, "the compiled ingest airlock admission is invalid".into());
     let doc = parse_toml(include_str!("../../../registries/airlocks.toml"))
         .map_err(|_| denied())?;

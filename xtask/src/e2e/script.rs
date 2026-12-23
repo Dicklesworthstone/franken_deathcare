@@ -3467,19 +3467,19 @@ pub fn check_envelopes_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ENV-DC-01")))
         .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ENV-1")))
-        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(60)))
+        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(61)))
         .and_then(|e| e.with_json_path("/freeze_vectors_checked", JsonValue::Int(7)))
         .and_then(|e| e.with_json_path("/reviewed_extras_checked", JsonValue::Int(3)))
         .and_then(|e| {
             e.with_json_path(
                 "/goldens_manifest_digest",
-                JsonValue::str("d3978a646452e4177f1fdf659be6dc3d9c590462e1f2f710d3784c157f240a8b"),
+                JsonValue::str("2746aeadccba3a2fe4bfd41ef6504f28bbf82f69af9592b056824e3bb85128b2"),
             )
         })
         .and_then(|e| {
             e.with_json_path(
                 "/full_manifest_digest",
-                JsonValue::str("65cbd6c5248ac97568e9f2940c7524b22f24365baf9e0cff0620fb1939686188"),
+                JsonValue::str("77669c2ecf50f54b27f2c0fe3cdf344be80dcfeff64907d8d025c8919fe20870"),
             )
         })
         .and_then(|e| e.with_json_path("/n_minus_1_verified", JsonValue::Bool(true)))
@@ -7337,10 +7337,12 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::sci::gate::e2e_script(),
         crate::sci::blind::e2e_script(),
         crate::sci::kpi::e2e_script(),
+        crate::sci::public::e2e_script(),
         crate::cli_reads::ask_script(),
         crate::cli_reads::firewall_script(),
         crate::linked_reads::e2e_script(),
         crate::reads_access::e2e_script(),
+        crate::reads_access::data_verbs_script(),
         crate::reads_atlas::e2e_script(),
         crate::wp09::e2e_script(),
         crate::trust_base::script(),

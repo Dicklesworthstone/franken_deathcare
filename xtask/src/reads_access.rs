@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 
 use fdcare_core::ids::{Digest32, PolicyRef};
 use fdcare_core::refusal::RefusalCatalog;
-use fdcare_core::rights::AccessState;
+use fdcare_core::registry::{TomlDocument, TomlValue, parse_toml};
 use fdcare_core::rights::source_manifest::SourceManifest;
+use fdcare_core::rights::{AccessState, TermsStatus};
 
 use crate::atlas::{self, OBSERVED, Reader, answer, at, text, verdict};
 use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step};
@@ -25,7 +26,7 @@ use crate::wp09::{answered, list, only};
 const RIGHTS: [&str; 3] = ["data", "sources", "rights"];
 /// The second before the atlas sources were captured.
 const TOO_EARLY: &str = "1699999999";
-const USAGE: &str = "Usage: xtask reads-access-fixture <core|layer|layer-to-an-agent|neg-release|neg-node-gone|neg-node-changed|neg-node-of-another|neg-relabelled|neg-forbidden-source|neg-early|neg-undeclared>\n";
+const USAGE: &str = "Usage: xtask reads-access-fixture <core|layer|layer-to-an-agent|neg-release|neg-node-gone|neg-node-changed|neg-node-of-another|neg-relabelled|neg-forbidden-source|neg-unconfirmed-terms|matrix-cells|core-to-an-agent|neg-early|neg-undeclared>\n";
 
 type Output = (i32, String, String);
 
@@ -131,6 +132,24 @@ impl Asks<'_> {
         answer(command.env("FDCARE_ATLAS_ROOT", artifacts))
     }
 
+    /// The answer to `args` over the core's list of sources, the first one changed by `edit`.
+    fn relisted(
+        &self,
+        case: &str,
+        args: &[&str],
+        edit: impl FnOnce(&mut SourceManifest),
+    ) -> Result<Output, String> {
+        let sources = fs::read_to_string(self.0.dir.join("sources.jsonl")).map_err(err)?;
+        let (first, rest) = sources.split_once('\n').ok_or("no sources are listed")?;
+        let mut manifest = SourceManifest::from_json_line(first).map_err(|e| e.detail)?;
+        edit(&mut manifest);
+        let path = self.0.dir.join(format!("{case}.jsonl"));
+        let changed = format!("{}\n{rest}", manifest.to_canonical_json());
+        fs::write(&path, changed).map_err(err)?;
+        let mut command = self.0.command(args, OBSERVED)?;
+        answer(command.env("FDCARE_ATLAS_SOURCES", path))
+    }
+
     /// The seeded artifacts again, for `case` to change, without the folder `left_out`.
     fn copied(&self, case: &str, left_out: &str) -> Result<PathBuf, String> {
         let to = self.0.dir.join("access").join(case);
@@ -157,7 +176,7 @@ fn copy(from: &Path, to: &Path, left_out: &Path) -> Result<(), String> {
 }
 
 /// One line saying which of `facts` held, and whether all did.
-fn report(facts: &[(&str, bool)]) -> (bool, String) {
+pub(crate) fn report(facts: &[(&str, bool)]) -> (bool, String) {
     let ok = facts.iter().all(|(_, held)| *held);
     let each: String = facts
         .iter()
@@ -258,7 +277,70 @@ fn layer(asks: &Asks<'_>) -> Result<Output, String> {
     ])))
 }
 
-fn run(phase: &str, root: &Path, binary: Option<&Path>) -> Result<Output, String> {
+/// `[sink, encoding, "Allow" or the refusal code]` of the read path, as the matrix labels `class`.
+fn labelled(matrix: &TomlDocument, class: &str) -> BTreeSet<[String; 3]> {
+    let cells = matrix.get("cell").and_then(TomlValue::as_array);
+    cells
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|cell| {
+            let field = |name: &str| cell.get(name)?.as_str();
+            let refusal = cell.get("refusal").and_then(TomlValue::as_u16);
+            (field("class")? == class && field("path")? == "read").then_some([
+                field("sink")?.to_owned(),
+                field("encoding")?.to_owned(),
+                refusal.map_or_else(|| "Allow".to_owned(), |code| code.to_string()),
+            ])
+        })
+        .collect()
+}
+
+/// What `data rights show` says of the core and of the layer, against the labels of the matrix.
+fn matrix_cells(asks: &Asks<'_>, repo_root: &Path) -> Result<Output, String> {
+    let raw = fs::read_to_string(repo_root.join("registries/lane_sink_matrix.toml"));
+    let matrix = parse_toml(&raw.map_err(err)?).map_err(err)?;
+    let (mut cells, mut allowed) = (0, 0);
+    let mut differing = Vec::new();
+    for (class, pin) in [("L-CORE", "manifest.txt"), ("L-ODBL", "odbl-manifest.txt")] {
+        let shown = answered(asks.rights(&asks.artifact(pin)?, &[])?)?;
+        let printed = list(only(&shown, &RIGHTS)?, &["flow_checks"])?
+            .iter()
+            .map(|check| {
+                let field = |name: &str| text(check, &[name]);
+                let said = match field("label_verdict")?.as_str() {
+                    "Allow" => "Allow".to_owned(),
+                    _ => field("refusal_code")?,
+                };
+                Ok([field("sink")?, field("encoding")?, said])
+            })
+            .collect::<Result<BTreeSet<_>, String>>()?;
+        let expected = labelled(&matrix, class);
+        cells += expected.len();
+        allowed += expected.iter().filter(|cell| cell[2] == "Allow").count();
+        differing.extend(
+            expected
+                .symmetric_difference(&printed)
+                .map(|cell| format!("\"{class} {}\"", cell.join(" "))),
+        );
+    }
+    let ok = differing.is_empty() && allowed > 0 && allowed < cells;
+    Ok(verdict((
+        ok,
+        format!(
+            "{{\"ok\":{ok},\"cells\":{cells},\"allowed\":{allowed},\"forbidden\":{},\"differing\":{},\"first\":[{}]}}\n",
+            cells - allowed,
+            differing.len(),
+            differing[..differing.len().min(4)].join(",")
+        ),
+    )))
+}
+
+fn run(
+    phase: &str,
+    root: &Path,
+    repo_root: &Path,
+    binary: Option<&Path>,
+) -> Result<Output, String> {
     let binary = binary.ok_or("the compiled fdcare binary is required (FDCARE_BIN)")?;
     let dir = root.join(atlas::DIR);
     let asks = Asks(Reader { root, dir, binary });
@@ -312,22 +394,23 @@ fn run(phase: &str, root: &Path, binary: Option<&Path>) -> Result<Output, String
         }
         // A source nobody may acquire is no gap to fill: the census that lists it is not made.
         "neg-forbidden-source" => {
-            let mut lines = String::new();
-            let sources = fs::read_to_string(asks.0.dir.join("sources.jsonl")).map_err(err)?;
-            for (index, line) in sources.lines().enumerate() {
-                let mut manifest = SourceManifest::from_json_line(line).map_err(|e| e.detail)?;
-                if index == 0 {
-                    let policy = PolicyRef::mint("synthetic-policy").map_err(err)?;
-                    manifest.access = AccessState::Forbidden { policy };
-                }
-                lines.push_str(&manifest.to_canonical_json());
-                lines.push('\n');
-            }
-            let path = asks.0.dir.join("forbidden-sources.jsonl");
-            fs::write(&path, lines).map_err(err)?;
-            let mut command = asks.0.command(&["atlas", "gaps"], OBSERVED)?;
-            answer(command.env("FDCARE_ATLAS_SOURCES", path))
+            let policy = PolicyRef::mint("synthetic-policy").map_err(err)?;
+            asks.relisted(phase, &["atlas", "gaps"], |first| {
+                first.access = AccessState::Forbidden { policy };
+            })
         }
+        "neg-unconfirmed-terms" => {
+            let artifact = asks.artifact("manifest.txt")?;
+            let args = ["data", "rights", "show", "--artifact", &artifact];
+            asks.relisted(phase, &args, |first| {
+                first.rights.terms = TermsStatus::Unconfirmed;
+            })
+        }
+        "matrix-cells" => matrix_cells(&asks, repo_root),
+        "core-to-an-agent" => asks.rights(
+            &asks.artifact("manifest.txt")?,
+            &["--sink", "agent_context"],
+        ),
         "neg-early" => {
             let artifact = asks.artifact("manifest.txt")?;
             asks.0.read(
@@ -353,7 +436,7 @@ fn run(phase: &str, root: &Path, binary: Option<&Path>) -> Result<Output, String
 pub fn execute_in_sandbox(
     args: &[String],
     world_dir: &Path,
-    _repo_root: &Path,
+    repo_root: &Path,
     fdcare_bin: Option<&Path>,
 ) -> Output {
     let [phase] = args else {
@@ -362,7 +445,7 @@ pub fn execute_in_sandbox(
     world_dir
         .canonicalize()
         .map_err(err)
-        .and_then(|root| run(phase, &root, fdcare_bin))
+        .and_then(|root| run(phase, &root, repo_root, fdcare_bin))
         .unwrap_or_else(|e| {
             (
                 5,
@@ -385,40 +468,62 @@ pub fn execute_subcommand(args: &[String], repo_root: &Path) -> Output {
     execute_in_sandbox(args, &world_dir, repo_root, path("FDCARE_BIN").as_deref())
 }
 
+fn yes() -> JsonValue {
+    JsonValue::Bool(true)
+}
+
+fn int(value: i128) -> JsonValue {
+    JsonValue::Int(value)
+}
+
+fn s(value: &str) -> JsonValue {
+    JsonValue::str(value)
+}
+
+fn step(
+    name: &str,
+    expect: Expect,
+    [fixture, phase]: [&str; 2],
+    facts: &[(&str, JsonValue)],
+) -> Step {
+    let expect = facts
+        .iter()
+        .try_fold(expect, |expect, (path, value)| {
+            expect.with_json_path(path, value.clone())
+        })
+        .expect("reads-access expectation");
+    let argv = ["xtask", fixture, phase].map(str::to_owned);
+    Step::new(name, argv.to_vec(), expect)
+}
+
+fn passes(name: &str, from: [&str; 2], facts: &[(&str, JsonValue)]) -> Step {
+    step(name, Expect::ok(), from, facts)
+}
+
+fn refuses(name: &str, from: [&str; 2], code: u16) -> Step {
+    let exit = RefusalCatalog::embedded_m0()
+        .exit_for_code(code)
+        .expect("a registered refusal")
+        .as_i32();
+    let expect = Expect::ok()
+        .with_exit(exit)
+        .with_refusal(RefusalCode::from_u16(code));
+    let named = s(&format!("FDCARE-REF-{code:03}"));
+    let facts = [("/status", s("refused")), ("/refusal/code", named)];
+    step(name, expect, from, &facts)
+}
+
+fn here(phase: &str) -> [&str; 2] {
+    ["reads-access-fixture", phase]
+}
+
+fn holds(phase: &str) -> Step {
+    passes(phase, here(phase), &[("/ok", yes())])
+}
+
 /// `e2e:m0-reads-access`: each refusal beside a read of the same source that succeeds.
 #[must_use]
 pub fn e2e_script() -> Script {
-    let yes = || JsonValue::Bool(true);
-    let int = |value: i128| JsonValue::Int(value);
-    let s = |value: &str| JsonValue::str(value);
-    let step =
-        |name: &str, expect: Expect, [fixture, phase]: [&str; 2], facts: &[(&str, JsonValue)]| {
-            let expect = facts
-                .iter()
-                .try_fold(expect, |expect, (path, value)| {
-                    expect.with_json_path(path, value.clone())
-                })
-                .expect("reads-access expectation");
-            let argv = ["xtask", fixture, phase].map(str::to_owned);
-            Step::new(name, argv.to_vec(), expect)
-        };
-    let passes = |name: &str, from: [&str; 2], facts: &[(&str, JsonValue)]| {
-        step(name, Expect::ok(), from, facts)
-    };
-    let refuses = |name: &str, from: [&str; 2], code: u16| {
-        let exit = RefusalCatalog::embedded_m0()
-            .exit_for_code(code)
-            .expect("a registered refusal")
-            .as_i32();
-        let expect = Expect::ok()
-            .with_exit(exit)
-            .with_refusal(RefusalCode::from_u16(code));
-        let named = s(&format!("FDCARE-REF-{code:03}"));
-        let facts = [("/status", s("refused")), ("/refusal/code", named)];
-        step(name, expect, from, &facts)
-    };
-    let here = |phase: &'static str| ["reads-access-fixture", phase];
-    let holds = |phase: &'static str| passes(phase, here(phase), &[("/ok", yes())]);
     Script {
         name: "m0-reads-access".to_owned(),
         description: "The access and rights reads of M0 through the compiled binary: every access state of the census against the generating rule; the census's own command to the rights, sources and recorded lineage node of the core it counted; the share-alike layer beside it, which may not be released without its bundle; an artifact whose node is missing, changed or another's is refused; signed demand revisions and a protected count that stays withheld; law topics by their plan names, a misspelt one corrected and a later milestone's refused".to_owned(),
@@ -493,6 +598,61 @@ pub fn e2e_script() -> Script {
     }
 }
 
+/// `e2e:data-verbs` (BD-059): GATE-DATA-01's arms, one release refused and one flow allowed, a source
+/// with unconfirmed terms and a protected count, all through the data commands of `fdcare`.
+#[must_use]
+pub fn data_verbs_script() -> Script {
+    let firewall = |phase| ["cli-reads-fixture", phase];
+    Script {
+        name: "data-verbs".to_owned(),
+        description: "The data verbs of M0 through the compiled binary: `data verify-firewall` runs all 664 checks of GATE-DATA-01 and fails on one planted false allow and one false denial; `data rights show` gives the verdict the lane and sink matrix has for each of the 32 cells of a core and of the share-alike layer beside it; a share-alike release refuses 267 and a source with unconfirmed terms 260; a count from 1 to 9 refuses 255".to_owned(),
+        world_id: "sim-data-verbs-001".to_owned(),
+        seed: 59,
+        steps: vec![
+            passes("seed-firewall", firewall("seed"), &[("/ok", yes()), ("/provenance", s("Sim"))]),
+            passes(
+                "firewall",
+                firewall("firewall-full"),
+                &[("/same_as_builder", yes()), ("/arm-a", s("224")), ("/arm-b", s("384")), ("/arm-c", s("47")), ("/arm-d", s("9"))],
+            ),
+            refuses("neg-false-allow", firewall("neg-false-allow"), 259),
+            refuses("neg-false-denial", firewall("neg-false-denial"), 236),
+            passes("seed-atlas", ["atlas-fixture", "seed"], &[("/provenance", s("Sim")), ("/sources", int(3))]),
+            passes(
+                "matrix-cells",
+                here("matrix-cells"),
+                &[("/ok", yes()), ("/cells", int(32)), ("/allowed", int(11)), ("/forbidden", int(21)), ("/differing", int(0))],
+            ),
+            passes(
+                "core-to-an-agent",
+                here("core-to-an-agent"),
+                &[
+                    ("/verb", s("data rights show")),
+                    ("/data/sources/rights/0/stored_lane", s("CoreT0T1")),
+                    ("/data/sources/rights/0/flow_checks/0/label_verdict", s("Allow")),
+                    ("/data/sources/rights/0/flow_checks/1/label_verdict", s("Allow")),
+                ],
+            ),
+            refuses("neg-release", here("neg-release"), 267),
+            refuses("neg-unconfirmed-terms", here("neg-unconfirmed-terms"), 260),
+            passes(
+                "atlas-unchanged",
+                ["atlas-fixture", "unchanged"],
+                &[("/ledger_unchanged", yes()), ("/artifacts_unchanged", yes())],
+            ),
+            passes("seed-demand", ["demand-fixture", "seed"], &[("/provenance", s("Sim")), ("/wonder_vintages", int(5))]),
+            passes(
+                "protected",
+                ["demand-fixture", "cli-protected"],
+                &[("/states/US-NV/0", s("Protected")), ("/counts_shown", int(0))],
+            ),
+            refuses("neg-small-count", ["demand-fixture", "neg-small-count"], 255),
+        ],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,10 +683,10 @@ mod tests {
 
     #[test]
     fn every_refusal_step_names_its_code_and_an_unknown_phase_is_a_usage_error() {
-        let script = e2e_script();
-        for step in script
-            .steps
+        let steps = [e2e_script(), data_verbs_script()].map(|script| script.steps);
+        for step in steps
             .iter()
+            .flatten()
             .filter(|step| step.name.starts_with("neg-"))
         {
             assert!(step.expect.refusal.is_some(), "{}", step.name);

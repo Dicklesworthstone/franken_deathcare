@@ -667,6 +667,10 @@ pub fn build_m0_seed_verb_envelopes(
             "ask list", "upstream_asks", "INV-UA-1",
             "registry digest does not match its contents",
         ),
+        (
+            "public reproduce", "issuer_mirror", "ADR-DATA-04;GATE-PUB-01",
+            "the issuer mirror does not match its pinned digest",
+        ),
     ] {
         let missing_capture = catalog
             .raise(

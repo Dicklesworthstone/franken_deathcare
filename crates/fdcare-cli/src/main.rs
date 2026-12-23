@@ -54,6 +54,7 @@ mod forecast_score;
 mod key_read;
 mod law_pack;
 mod ledger_read;
+mod public_read;
 mod reference_read;
 mod rights_atlas;
 mod rights_native;
@@ -184,6 +185,8 @@ impl CliEnv {
             "FDCARE_ATLAS_VINTAGE",
             "FDCARE_ATLAS_SOURCES",
             "FDCARE_ATLAS_ODBL_SOURCES",
+            "FDCARE_ISSUER_MIRROR",
+            "FDCARE_ISSUER_MIRROR_DIGEST",
             "FDCARE_TENANT",
             "FDCARE_WORLD_ID",
             "FDCARE_WORLD",
@@ -437,10 +440,10 @@ const LAW_VALUE_FLAGS: [&str; 6] = [
 ];
 /// Value flags of the BD-058 reference reads (`calendar show`, `clock explain`, `units cards`)
 /// and the source-status, capacity, atlas, demand and rights reads (BD-059/BD-228/BD-306/BD-307).
-const READ_VALUE_FLAGS: [&str; 20] = [
+const READ_VALUE_FLAGS: [&str; 22] = [
     "--site", "--from", "--to", "--card", "--class", "--state", "--attr", "--access",
     "--geo", "--since", "--artifact", "--sink", "--kind", "--basis", "--domain",
-    "--attribute", "--matrix", "--out", "--protected-after", "--repo",
+    "--attribute", "--matrix", "--out", "--protected-after", "--repo", "--issuer", "--kat",
 ];
 
 const FORECAST_VALUE_FLAGS: [&str; 7] = [
@@ -1185,6 +1188,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
         | "verb-demand-show"
         | "verb-demand-revisions" => Some(demand_inspect::handle),
         "verb-data-rights-show" => Some(rights_read::handle),
+        "verb-public-reproduce" => Some(public_read::handle),
         "verb-data-status" => Some(data_status::handle),
         "verb-data-verify-firewall" => Some(|row, rest, parsed, regs, env, _| {
             firewall_read::execute(row, rest, parsed, env, regs)

@@ -369,7 +369,7 @@ pub fn run_script(
             || (s.argv.first().map(String::as_str) == Some("xtask")
                 && matches!(
                     s.argv.get(1).map(String::as_str),
-                    Some("tape-faults" | "sci-fixture")
+                    Some("tape-faults" | "sci-fixture" | "public-fixture")
                 ))
     });
     let ingest_bin = if needs_ingest {
@@ -413,6 +413,7 @@ pub fn run_script(
                             | "reads-access-fixture"
                             | "reads-atlas-fixture"
                             | "wp09-fixture"
+                            | "public-fixture"
                             | "m0-verb-behavior"
                     )
                 ))
@@ -1784,7 +1785,7 @@ fn run_xtask_inproc_fallback(
             }
         }
         "atlas-fixture" | "demand-fixture" | "cli-reads-fixture" | "linked-reads-fixture"
-        | "reads-access-fixture" | "reads-atlas-fixture" | "wp09-fixture" => {
+        | "reads-access-fixture" | "reads-atlas-fixture" | "wp09-fixture" | "public-fixture" => {
             let run = match args[0].as_str() {
                 "atlas-fixture" => crate::atlas::execute_in_sandbox,
                 "demand-fixture" => crate::demand::execute_in_sandbox,
@@ -1792,6 +1793,7 @@ fn run_xtask_inproc_fallback(
                 "reads-access-fixture" => crate::reads_access::execute_in_sandbox,
                 "reads-atlas-fixture" => crate::reads_atlas::execute_in_sandbox,
                 "wp09-fixture" => crate::wp09::execute_in_sandbox,
+                "public-fixture" => crate::sci::public::execute_in_sandbox,
                 _ => crate::cli_reads::execute_in_sandbox,
             };
             let (exit_code, stdout, stderr) =

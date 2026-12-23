@@ -1,4 +1,4 @@
-fdcare robot-docs examples (active_verbs=60 verbs_digest=13eb6f072de7e2e733551e3ee45c6b87b241efb7efa6fbd8692cdac4095ca616)
+fdcare robot-docs examples (active_verbs=61 verbs_digest=652154a0f9fe9540df8da7c96bfb5f4f45e0c92b213dcfd3315672924b0b02bf)
 [doctor] Inspect substrate, anchor separation, and changes to pinned law sources.
   $ fdcare doctor --component law_pack --json
   $ fdcare doctor --component anchor --json
@@ -75,6 +75,11 @@ fdcare robot-docs examples (active_verbs=60 verbs_digest=13eb6f072de7e2e733551e3
   $ fdcare data rights show --artifact <tape-entry-id> --sink public_release --json
   $ fdcare data rights show --artifact atlas:<manifest-digest> --json
   avoid: omitting --json when scripting `data rights show`
+[public reproduce] Add up the totals SCI and Carriage published again from pinned filing cells, and show every residual.
+  $ fdcare public reproduce --issuer SCI --json
+  $ fdcare public reproduce --issuer SCI --kat 19 --json
+  $ fdcare public reproduce --issuer SCI --kat 33 --json
+  avoid: reading agreement as an audit or a forecast; it says only what the filings print
 [tape show] Display vintage tape captures for a forecast lane.
   $ fdcare tape show --json
   avoid: omitting --json when scripting `tape show`

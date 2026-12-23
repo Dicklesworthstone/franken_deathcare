@@ -12,7 +12,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "a535f94e2e2134cb71249a5ef1cb695dd49509183f1b2706c0d73d44d57f8496"
+digest = "48a58bdf86792f341078ea713a262f5e2be39dd49a18c7503a333d9cf1c4f0c8"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -30,7 +30,7 @@ decoder_crate = "fdcare-cli"
 decoder_module = "fdcare_cli::envelope"
 fuzz_target = "fuzz:fmt-env-1"
 golden_dir = "crates/fdcare-cli/tests/goldens/envelopes"
-golden_manifest_digest = "65cbd6c5248ac97568e9f2940c7524b22f24365baf9e0cff0620fb1939686188"
+golden_manifest_digest = "77669c2ecf50f54b27f2c0fe3cdf344be80dcfeff64907d8d025c8919fe20870"
 golden_digests = [
     "ask_list.golden.json:64bb90be98824e760a26497523403e0d35729cb12653273ef2848032d0374f59",
     "atlas_gaps.golden.json:90bfe4415e9c714e699689cdb90353b0eb98b8bf1d429ff7f38787e151b8446d",
@@ -77,9 +77,10 @@ golden_digests = [
     "ledger_anchor.golden.json:372feb247040ef0935e6700979f083c71219fb03b41b28b31fa90a61d930c2fe",
     "ledger_head.golden.json:a0aacfef00c4f6b16f9fdd4d66538e4d3addf9381f40c6b95fd2714ed9ce4492",
     "ledger_verify.golden.json:ea4ccee44696dfae003e88b4a5b2e743f37c537b0e0bc58a1e796a132f3adb38",
-    "next.golden.json:3f55096b018977ef66e81b78b4d926576c5d15a1520aeb0498c364e87c851863",
+    "next.golden.json:cd0dab23c62e9eb4f1729892a8e83eb7fabf1fe3517563d7532c6e136b41427f",
     "ops_capacity_show.golden.json:f517a6367a40af05e1e28601ebd772cbab26038244cb11d9339e0987f633f32e",
     "ops_snapshot.golden.json:d31027db87d61636a85afef69f7cd1e846d4049f681a47cda796198aaa35333a",
+    "public_reproduce.golden.json:a91b9ee834b1aeedee4bafb55171a97a137c566f444a0fb3b01de5ede9e9c8ae",
     "refclass_list.golden.json:6fe57068c2e306d544bbd4ba8626da3ea7077cf531cf7894630e01d66bd81af2",
     "replay.golden.json:ebf5b203ad9bb792d447b9af286a12dee12a2165ee47a6cd61789b37eadca165",
     "robot_docs.golden.json:1e4b63d7ee21c492844a89d231081b46c800b3d60e711bba48c7b5c7034de1e6",
@@ -93,7 +94,7 @@ golden_digests = [
     "tape_show.golden.json:c081db28fa5a6815bb34ed399fb5178bef0c0cfb059ecc447028f64457d8d427",
     "tape_status.golden.json:5fc62aae13e84116134ab27c387541b989e722143cbb0ffb52169e7b50fdb0c7",
     "time_show.golden.json:53054caa52623d0a8fa374210175c38fa7aa8eafa2c09c75adb09ce56a886297",
-    "triage.golden.json:b59f982e3e5eee28460d0d3e76021fc96d24fb598bb8767e1e83ffa9c262eaee",
+    "triage.golden.json:cca76583a30482fbc098b8be960dd545ccb246cb184fc59cae2297be60fc70e2",
     "units_cards.golden.json:b3c3efbc285e62ad44bf10aa19ea09a2829354dc44f48c13799baa04d2bfaa54",
     "units_dialect_show.golden.json:7a05e9bd714c21fef72ce1555dae07d7b4ee4726f32a15be2ee0c86ce019872b",
     "units_show.golden.json:a0ea8dcfaeca3bfb6515c1b54c2084c5d187ef689c2bfc48aa758ceac4379fa1",

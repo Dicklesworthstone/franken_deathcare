@@ -141,6 +141,16 @@ impl Published {
         }
     }
 
+    /// `self` plus or minus `other`, exactly. `None` when the digits do not fit.
+    pub fn plus(self, other: Self, sign: i8) -> Option<Self> {
+        let places = self.places.max(other.places);
+        let other = other.at(places)?.checked_mul(i128::from(sign))?;
+        Some(Self {
+            coefficient: self.at(places)?.checked_add(other)?,
+            places,
+        })
+    }
+
     fn at(self, places: u8) -> Option<i128> {
         let shift = places.checked_sub(self.places)?;
         self.coefficient
@@ -884,33 +894,24 @@ fn foot(
         {
             return Err(invalid(format!("`{id}` cannot add `{name}`")));
         }
-        terms.push((term.value, i128::from(*sign)));
+        terms.push((term.value, *sign));
     }
     if terms.is_empty() {
         return Err(invalid(format!("`{id}` adds nothing")));
     }
-    let places = terms
-        .iter()
-        .map(|(value, _)| value.places())
-        .fold(total.value.places(), u8::max);
     let left = terms
-        .iter()
-        .fold(total.value.at(places), |left, (value, sign)| {
-            left?.checked_sub(value.at(places)?.checked_mul(*sign)?)
-        })
+        .into_iter()
+        .try_fold(total.value, |left, (value, sign)| left.plus(value, -sign))
         .ok_or_else(|| invalid(format!("`{id}` is too large to add exactly")))?;
     let allowed = match identity.rounding {
         Rounding::Exact => 0,
-        Rounding::LastDigit => 10u128.pow(u32::from(places - total.value.places())),
+        Rounding::LastDigit => 10u128.pow(u32::from(left.places - total.value.places)),
         Rounding::Conflicted => u128::MAX,
     };
-    if left.unsigned_abs() > allowed {
+    if left.coefficient.unsigned_abs() > allowed {
         return Err(plugged(format!("`{id}` does not foot")));
     }
-    Ok(Published {
-        coefficient: left,
-        places,
-    })
+    Ok(left)
 }
 
 /// A JSON object of the header. Unknown and repeated keys are caught when the file is written again.

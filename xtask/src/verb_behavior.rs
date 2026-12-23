@@ -34,7 +34,7 @@ use crate::e2e::{
 type Output = (i32, String, String);
 
 /// The scenarios that drive `fdcare` over known inputs.
-const SCENARIOS: [&str; 17] = [
+const SCENARIOS: [&str; 18] = [
     "atlas-gaps",
     "atlas-skeleton",
     "demand-importer",
@@ -48,6 +48,7 @@ const SCENARIOS: [&str; 17] = [
     "m0-reads-custody",
     "m0-reads-law",
     "orientation-m0",
+    "public-reproduce",
     "scope-status",
     "skeleton-m0",
     "statcan-stale",

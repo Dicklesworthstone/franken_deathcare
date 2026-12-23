@@ -55,7 +55,7 @@ pub(crate) fn only<'a>(value: &'a JsonValue, path: &[&str]) -> Result<&'a JsonVa
 }
 
 /// The one number that the claim `id` of `answer` states.
-fn stated(answer: &JsonValue, id: &str) -> Result<String, String> {
+pub(crate) fn stated(answer: &JsonValue, id: &str) -> Result<String, String> {
     let claim = list(answer, &["data", "claims"])?
         .iter()
         .find(|claim| text(claim, &["id"]).is_ok_and(|held| held == id))
