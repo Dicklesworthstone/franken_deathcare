@@ -36,7 +36,7 @@ const features = ["bulk-memory", "bulk-memory-opt", "multivalue", "mutable-globa
 mkdirSync(pkg, { recursive: true });
 
 for (const b of builds.filter((x) => !only || x.package === only)) {
-  const cargo = ["cargo", "build", "--release", "-j", "2", "--target", b.triple, "--manifest-path", "web/wasm/Cargo.toml", "-p", b.package];
+  const cargo = ["cargo", "build", "--release", "-j", "1", "--target", b.triple, "--manifest-path", "web/wasm/Cargo.toml", "-p", b.package];
   await sh([...(Bun.which("rch") ? ["rch", "exec", "--"] : []), "env", `CARGO_TARGET_DIR=${target}`, ...cargo]);
   for (const name of b.modules) {
     const built = join(target, b.triple, "release", `${name}.wasm`);
