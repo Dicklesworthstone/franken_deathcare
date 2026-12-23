@@ -7297,6 +7297,7 @@ pub fn registered_scripts() -> Vec<Script> {
         tape_faults_e2e_script(),
         tape_register_e2e_script(),
         thc_internal_terms_script(),
+        crate::web_scope::script(),
         crate::web_vintage::script(),
         why_e2e_script(),
         crate::wonder_lane::e2e_script(),

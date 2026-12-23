@@ -1,5 +1,62 @@
 /* The national twin: the live map, its readings, the two-stop journeys, the assumptions and the five scales. */
 
+.winter-study {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(25rem, 1fr);
+  align-items: center;
+  gap: 1.2rem 2rem;
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line-2);
+}
+.winter-study h4 {
+  font-size: 1.25rem;
+  letter-spacing: -0.03em;
+}
+.winter-study p,
+.winter-study caption {
+  color: var(--soft);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.winter-study > p {
+  grid-column: 1 / -1;
+}
+.winter-study div p {
+  margin: 0.55rem 0 0.85rem;
+}
+.winter-study table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: clamp(0.8rem, 1.2vw, 1rem);
+  font-variant-numeric: tabular-nums;
+}
+.winter-study caption {
+  text-align: left;
+  margin-bottom: 0.35rem;
+}
+.winter-study th, .winter-study td {
+  text-align: right;
+  padding: 0.65rem 0 0.65rem 0.45rem;
+  border-bottom: 1px solid var(--line-2);
+}
+.winter-study th:first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.winter-study thead th {
+  color: var(--soft);
+  font-weight: 550;
+}
+.winter-study tr[data-network="tract"] {
+  color: var(--c);
+}
+@media (max-width: 850px) {
+  .winter-study {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---------- The opener ---------- */
 .on-twin .opener-art img {
   object-position: 60% 40%;

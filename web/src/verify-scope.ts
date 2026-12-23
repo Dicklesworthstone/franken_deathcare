@@ -1,0 +1,161 @@
+/** Execute a fresh private build without a network or publisher. Each
+ * assertion below uses the packaged bytes, including the CLI reading the
+ * same in-memory custody register as the shift. */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import { checkSiteScope } from "./check-scope";
+import { bind } from "./client/engine";
+import { Practice, type Entry } from "./client/practice";
+import { checkLocalPolicy, digest, freshOutput, verifiedSite, webRoot } from "./distribution";
+import { finding } from "./figures/audit";
+import { initial, request, type Answer } from "./figures/day";
+import { people } from "./model/shift";
+import { Twin } from "./model/twin";
+import { studyDate } from "./proximity";
+import { siteHandler } from "./serve";
+
+export function privateBuild() {
+  const box = freshOutput(webRoot, ".preview/demo-scope-" + crypto.randomUUID());
+  const out = join(box, "site");
+  const built = Bun.spawnSync({
+    cmd: [process.execPath, "--no-install", "--no-env-file", "src/build.ts"],
+    env: { PATH: dirname(process.execPath), HOME: box, BUN_CONFIG_NO_INSTALL: "1", OUT_DIR: out, CI: "1" },
+    cwd: webRoot,
+    stdin: "ignore", stdout: "pipe", stderr: "pipe",
+  });
+  if (built.exitCode !== 0) throw Error("Local build failed. Inspect bun run build before crediting a browser example.");
+  return out;
+}
+
+export function verifyExamples(out: string) {
+  const site = verifiedSite(webRoot, out);
+  const files = Object.keys(site.files);
+  const { home, network, packed, comparison } = checkSiteScope(out, files);
+  const serve = siteHandler(out);
+  const get = (path: string) => serve(new Request("http://127.0.0.1:8788/" + path));
+  assert.equal(get("operations/").status, 404);
+  for (const path of files.filter((p) => p.endsWith("/index.html"))) {
+    assert.equal(get(path.replace(/index\.html$/, "")).status, 200);
+  }
+  const load = (name: keyof typeof site.modules) => {
+    const path = site.modules[name];
+    assert.equal(get(path).status, 200);
+    const bytes = readFileSync(join(out, path));
+    assert.equal(digest(bytes), site.files[path]);
+    return new WebAssembly.Module(bytes);
+  };
+  const p = new Practice(load("company"), load("fdcare"));
+  const engine = bind(load("engine"));
+  const planner = () => engine<Answer>(request(initial));
+  const schedule = planner();
+  assert.equal(schedule.cycles.length, initial.cases);
+  assert(schedule.makespan <= schedule.inOrder.makespan && schedule.evaluated > 0);
+  const run = (...args: string[]) => {
+    const result = p.fdcare([...args, "--json"]);
+    assert.equal(result.code, 0, args.join(" "));
+    const json = JSON.parse(result.out);
+    assert.equal(json.status, "ok");
+    assert.equal(json.world.kind, "sim");
+    assert.equal(json.world.instance, "W-night");
+    return json.data;
+  };
+  const ledger = () => run("ledger", "verify").cells as { cell: string; head_digest: string; record_count: string }[];
+  const original = ledger();
+  const first = p.night;
+  const initialBytes = p.peek();
+  assert.equal(first.records, 72);
+  assert.equal(original.reduce((total, cell) => total + Number(cell.record_count), 0), first.records);
+  assert(home.includes(`data-proof="${first.output}"`), "Stale practice replay on the home page");
+  const entries: Entry[] = [...first.entries];
+  function move(id: string, code?: number) {
+    const answer = p.move(id);
+    assert.equal(answer.id, id);
+    assert.equal(answer.ok, code === undefined, id);
+    assert.equal(answer.code, code, id);
+    if (answer.ok) {
+      assert.match(answer.digest!, /^[0-9a-f]{64}$/);
+      entries.push(answer);
+    }
+    return answer;
+  }
+  function occupied(want: number) {
+    const [site] = run("ops", "capacity", "show", "--site", "S-10").capacity.sites;
+    assert.equal(site.site, "S-10");
+    assert.equal(site.rated_bays, "3");
+    assert.equal(site.refrigerated_occupancy, String(want));
+    assert.equal(site.free_bays, String(3 - want));
+    assert.equal(people(entries).filter((person) => typeof person.spot === "number").length, want);
+    return Number(site.refrigerated_occupancy);
+  }
+  const start = occupied(3);
+  const full = move("cool-1004", 123);
+  move("cool-1004", 123);
+  assert.deepEqual(ledger(), original, "A refused retry wrote to the Sim ledger");
+  move("release-1001");
+  const released = occupied(2);
+  move("cool-1004");
+  const cooled = occupied(3);
+  move("countersign-1005");
+  assert.equal(people(entries).find(({ id }) => id === "1005")?.spot, "receiving");
+  const changed = ledger();
+  assert.notDeepEqual(changed, original);
+  const second = move("release-1001", 120);
+  assert.deepEqual(ledger(), changed);
+
+  const twin = new Twin(gunzipSync(packed), network.meta);
+  const { event, extra, tract, fine } = comparison;
+  assert.equal(twin.apply(event).out, tract.outside);
+  assert.equal(twin.recover(extra).cut, tract.best);
+  const nextDay = { ...event, day: event.day + 1 };
+  const other = twin.apply(nextDay);
+  const alternative = twin.recover(extra);
+  assert.notEqual(other.out, tract.outside);
+  assert.equal(alternative.best, alternative.cut);
+  assert.deepEqual(ledger(), changed, "A map change reached the company");
+  assert.deepEqual(planner(), schedule, "The map or the shift changed an independent schedule");
+
+  // Tampering with the practice disk must be visible from the CLI, unlike
+  // changing a map slider. A restart must also discard this corruption.
+  p.flip(p.peek().from);
+  assert.notEqual(p.fdcare(["ledger", "verify"]).code, 0);
+  p.restart();
+  assert.deepEqual(p.night.entries, first.entries);
+  assert.equal(p.night.cert, first.cert);
+  assert.equal(p.night.output, first.output);
+  assert.equal(p.night.records, first.records);
+  assert.deepEqual(p.peek(), initialBytes);
+  assert.deepEqual(ledger(), original);
+  const replay = p.fdcare(["replay", first.cert]);
+  assert.equal(replay.code, 0);
+  assert(replay.out.includes(first.output));
+  assert(finding("replay", replay, 0, first).includes("finding yes"));
+  assert(finding("replay", replay, 0, { ...first, records: first.records + 1 }).includes("finding no"));
+  assert.deepEqual(twin.recover(extra), alternative, "A company restart reset the map");
+  move("cool-1004", 123);
+  assert.deepEqual(ledger(), original);
+  assert.deepEqual(verifiedSite(webRoot, out), site);
+
+  return {
+    role: "owner-local-sim", records: p.night.records, replay_output: p.night.output,
+    company_sha256: site.files[site.modules.company], cli_sha256: site.files[site.modules.fdcare],
+    engine_sha256: site.files[site.modules.engine], network_sha256: digest(packed),
+    metadata_sha256: digest(readFileSync(join(webRoot, "data/twin.json"))),
+    control_sha256: digest(readFileSync(join(webRoot, "data/twin-check.json"))),
+    study_sha256: digest(readFileSync(join(webRoot, "../scripts/US_ATLAS.md"))),
+    study_date: studyDate, extra, freezing_days: event.threshold,
+    tract_outside: tract.outside, flow: tract.best, cut: tract.cut,
+    study_outside: fine.outside, study_flow: fine.best, alternate_outside: other.out,
+    full_refusal: full.code, repeat_release_refusal: second.code,
+    occupied: [start, released, cooled], reset_verified: true, independent_views: true,
+  };
+}
+
+if (import.meta.main) {
+  assert.equal(process.argv.length, 2);
+  const registry = checkLocalPolicy();
+  const result = verifyExamples(privateBuild());
+  assert.equal(checkLocalPolicy(), registry);
+  console.log(JSON.stringify(result));
+}

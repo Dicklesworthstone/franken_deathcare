@@ -51,7 +51,7 @@ export function verdict(m: Move | undefined, e: (Entry & { ms?: number }) | unde
 const tone: Record<string, string> = { "CELL-CUST": "custody", "CELL-CASE": "company", "CELL-SPACE": "atlas", "CELL-CONTRACT": "boundary", "CELL-TRUST": "money" };
 /** The night's record as a chain: one link for each entry, in the color of the ledger it went to. */
 export const chain = (entries: Entry[]) =>
-  `<ol class="chain" aria-label="The ledger, ${entries.length} entries">${entries
+  `<ol class="chain" aria-label="Shift history, ${entries.length} accepted events">${entries
     .map((e, i) => `<li class="on-${tone[e.cell] ?? "company"}${i >= 36 ? " mine" : ""}"><button type="button" data-link="${i}" aria-label="Entry ${i + 1}, ${clock(minute(e))}: ${esc(happened[e.id] ?? options.find((m) => m.id === e.id)?.name ?? e.id)}"></button></li>`)
     .join("")}</ol>`;
 export const link = (e: Entry, i: number) =>
@@ -72,7 +72,7 @@ export function view(n: Pick<Night, "entries">, done: Entry[], codes: Codes, cho
     )
     .join("")}</div>
 <div class="shift-out" aria-live="polite">${verdict(options.find((m) => m.id === chosen), last, codes, entries.length)}</div>
-<div class="shift-chain"><p>The ledger<b>${entries.length} sealed entries</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries.at(-1)!, entries.length - 1)}</p></div></div>`;
+<div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries.at(-1)!, entries.length - 1)}</p></div></div>`;
 }
 
 export default function mount(root: HTMLElement) {
@@ -83,6 +83,7 @@ export default function mount(root: HTMLElement) {
   let chosen: string | undefined;
   let last: (Entry & { ms: number }) | undefined;
   let busy = false;
+  const reset = $<HTMLButtonElement>(root, "[data-restart]");
   const draw = () => {
     const focus = document.activeElement?.closest<HTMLElement>("[data-move]")?.dataset.move;
     // On a phone the moves swipe sideways, and a redraw shouldn't send them back to the start.
@@ -106,6 +107,7 @@ export default function mount(root: HTMLElement) {
     }
     const id = target.closest<HTMLElement>("[data-move]")?.dataset.move;
     if (!id || busy) return;
+    reset.disabled = true;
     busy = true;
     try {
       last = await move(id);
@@ -115,11 +117,19 @@ export default function mount(root: HTMLElement) {
     } catch (error) {
       $(out, ".shift-out").textContent = `The engine stopped: ${error instanceof Error ? error.message : error}`;
     } finally {
-      busy = false;
+      busy = reset.disabled = false;
     }
   });
-  $(root, "[data-restart]").addEventListener("click", async () => {
+  reset.addEventListener("click", async () => {
+    if (busy) return;
+    busy = reset.disabled = true;
     chosen = last = undefined;
-    await restart();
+    try {
+      await restart();
+    } catch (error) {
+      $(out, ".shift-out").textContent = `Restart failed. ${error instanceof Error ? error.message : error}`;
+    } finally {
+      busy = reset.disabled = false;
+    }
   });
 }

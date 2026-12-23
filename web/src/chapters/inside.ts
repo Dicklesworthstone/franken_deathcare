@@ -19,26 +19,26 @@ export const chapter: Chapter = {
   id: "inside",
   number: "09",
   label: "Inside",
-  title: "Nothing here *asks for your trust*.",
-  thesis: `${grouped(lines)} lines of Rust and ${grouped(tests)} tests. The five crates that make decisions use no outside packages and forbid unsafe code. Same inputs, same bytes, on any machine: run it yourself and compare the digest.`,
+  title: "Check *one night’s replay*.",
+  thesis: `${grouped(lines)} lines of Rust and ${grouped(tests)} tests. These counts describe the source tree. The digest below comes from one scripted Sim night. Repeat that night in the terminal to compare your own result.`,
   facts: [
     [grouped(lines), "lines of Rust"],
     [grouped(tests), "tests"],
     ["0", "outside packages in the five kernels"],
-    ["256 bits", "in the digest that proves a replay"],
+    ["256 bits", "in the practice replay digest"],
   ],
   sections: [
     ["proof", "How it proves itself"],
     ["code", "Where the code is"],
     ["family", "The Franken suite"],
   ],
-  blurb: `${grouped(lines)} lines of Rust, ${grouped(tests)} tests, no outside packages in the kernels, and the same digest on every machine that runs it.`,
-  alt: "The whole town seen from above at night, beside the words: Nothing here asks for your trust. Below is the digest of one night.",
+  blurb: `Inspect the code and compare the scripted practice night with the digest calculated by this local build.`,
+  alt: "The town seen from above at night with the replay digest of a scripted Sim ledger.",
 };
 
 /* ---------- How it proves itself ---------- */
 const proofs: [tone: string, value: string, name: string, text: string, art: string][] = [
-  ["custody", "3", "browser engines, one digest", "Chromium, WebKit and Firefox each run your night from scratch and end on these 64 characters.", `<code class="long">${night.output.match(/.{16}/g)!.join("<br>")}</code>`],
+  ["custody", String(night.records), "records in the scripted replay", "The build ran the packaged company. Restart the shift and choose Run the night again in the terminal to check the original digest.", `<code class="long">${night.output.match(/.{16}/g)!.join("<br>")}</code>`],
   ["boundary", String(actCount + forges.length), "forgeries the compiler rejects", "Each is a test that passes only when the build fails with the expected error.", `<div class="grid-marks">${`<i>${icon("cross")}</i>`.repeat(actCount + forges.length)}</div>`],
   ["agents", String(goldens), "replies held to the byte", "Recorded command-line output. If a character changes, the test fails and somebody has to explain it.", '<div class="sheet"><i style="--w:72%"></i><i style="--w:46%"></i><i style="--w:88%"></i><i style="--w:60%"></i><i style="--w:34%"></i></div>'],
   ["money", "0", "floating-point numbers in the law", "Money is whole cents and rates are exact fractions, rounded half to even. A third of $100.00 is never $33.333.", '<div class="sum-art"><b>1/3</b><span>of</span><b>$100.00</b><i></i><b>$33.33</b></div>'],

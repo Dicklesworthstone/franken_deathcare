@@ -30,10 +30,10 @@ export const chapter: Chapter = {
   id: "company",
   number: "02",
   label: "Company",
-  title: "It’s six in the morning. *You have the keys.*",
-  thesis: `Five people came in overnight. The cooler is full, a relative has objected, one tag doesn’t match and nobody signed for the last van. Everything below runs the project’s own Rust, compiled for your browser. Make a move and the engine answers.`,
+  title: "Six in the morning. *Try the Sim shift.*",
+  thesis: `Five people arrived during a scripted night. Your shift, the audit and the terminal share a practice ledger in this tab. Restarting the shift restores its ${night.records} records. Each event also has a journal record. The planners below and the US map keep separate state.`,
   facts: [
-    [String(night.entries.length), "ledger entries since six last night"],
+    [String(night.entries.length), "scripted events before your shift"],
     [String(moves.length), "moves to try"],
     [String(refused), "kinds of refusal waiting for you"],
     [String(day.evaluated.toLocaleString("en-US")), "eligible job orders for one crematory day"],
@@ -45,16 +45,16 @@ export const chapter: Chapter = {
     ["trade", "Beat the solver"],
     ["desk", "Staff the phones"],
   ],
-  blurb: "Take over a funeral company at six in the morning. Every move goes to the project’s own Rust engine, running in your browser.",
-  alt: "A brick funeral home at night with its windows lit and a van in the drive, beside the words: It’s six in the morning. You have the keys. Below are six moves: five refused with a code, one allowed.",
+  blurb: "Try a scripted shift using a local WebAssembly ledger. A simulated human supplies the signatures. Restart to discard changes.",
+  alt: "A brick funeral home at night with its windows lit and a van in the drive, with six example moves. The practice ledger refuses five and accepts a scripted Sim release.",
 };
 
 export const render = () =>
   chapterOpen(chapter) +
   section({
     id: "shift",
-    title: "Run it for *five minutes*.",
-    kicker: "Try the reckless ones first. Each refusal comes from the engine with a code and a reason, and a refused move leaves the ledger exactly as it was.",
+    title: "Take the *practice shift*.",
+    kicker: "Try moving 1004 into the full cooler. A refusal leaves the ledger alone. For a release or a receipt, you play back a scripted human decision. This grants no legal authority and signs nothing outside the simulation.",
     body: figure({
       name: "shift",
       todo: "Pick a move",
@@ -67,7 +67,7 @@ export const render = () =>
   section({
     id: "audit",
     title: "Now try to *cook the books*.",
-    kicker: "These bytes are the custody ledger from your shift, as they sit on disk. Each record carries a checksum and the digest of the one before it, so a quiet edit breaks the chain.",
+    kicker: "These bytes come from your shift’s in-memory custody ledger. Editing them also affects the terminal. Restart the shift to restore the original night. Each record carries a checksum and the digest of the one before it, so a quiet edit breaks the chain.",
     body: figure({
       name: "audit",
       todo: "Press a byte, then check the books",
@@ -79,7 +79,7 @@ export const render = () =>
   section({
     id: "day",
     title: "The same finish can take *less gas*.",
-    kicker: "Paperwork clears at different hours. Waiting a few minutes before one cycle can keep the retort warm for the next. The planner finds the earliest finish, then the least gas for that finish. An operator decides when to start each cycle.",
+    kicker: "Paperwork clears at different hours. Waiting a few minutes before one cycle can keep the retort warm for the next. For three to eight jobs on two modeled retorts, the planner minimizes finish time, then gas for that finish. Changing the schedule leaves your shift alone.",
     body: figure({
       name: "day",
       todo: "Shuffle the morning",
@@ -93,7 +93,7 @@ export const render = () =>
       id: "trade",
       layout: "half",
       title: "Think you can *beat the solver*?",
-      kicker: "A busy day, eight cases and room for four. Keep the ones that save the most and send the rest to a partner.",
+      kicker: "Eight example cases, four slots. Maximize the sum of the listed savings for the four cases you keep.",
       body: figure({
         name: "trade",
         todo: "Pick four to keep in house",
@@ -106,7 +106,7 @@ export const render = () =>
       id: "desk",
       layout: "half",
       title: "How many people *answer at 2 am*?",
-      kicker: "A family that can’t get through calls somebody else. Set the night and see how many hang up.",
+      kicker: "Change call volume, service time and patience to estimate how many callers would hang up in this queue model.",
       body: figure({
         name: "desk",
         todo: "Set the night",

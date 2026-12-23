@@ -13,21 +13,21 @@ export const chapter: Chapter = {
   id: "atlas",
   number: "07",
   label: "Atlas",
-  title: "Open a funeral home *in any county*.",
+  title: "Model a cooler *in a US county*.",
   thesis:
-    "Pick a place and the engine plans for it: how many families will call, how full the cooler gets in the worst week of winter, how many bays to build and what neighbors save by sharing. Behind it is an atlas of every US county and 440,011 listed funeral homes, cemeteries and crematories.",
+    "Choose a US county and a hypothetical share of deaths. Estimate winter occupancy and compare sharing under these assumptions. This calculator changes neither the map nor the practice company. Canadian national rates below are historical figures only.",
   facts: [
-    [grouped(countyCount), "US counties to plan for"],
+    [grouped(countyCount), "US counties in the calculator"],
     ["440,011", "listings joined in the atlas"],
     [`${pace} s`, "between deaths in the US, on average"],
     ["331M", "residents measured to the nearest listing"],
   ],
   sections: [
-    ["county", "Plan a funeral home"],
+    ["county", "Model a cooler"],
     ["nation", "The country in numbers"],
   ],
-  blurb: `Plan a funeral home in any of ${grouped(countyCount)} US counties from Census deaths and CDC seasons, sized by the project’s own queueing kernels in your browser.`,
-  alt: "The United States drawn as thousands of candle-like lights, one per county, beside the words: Open a funeral home in any county.",
+  blurb: `Explore example cooler demand for ${grouped(countyCount)} US counties using Census deaths, CDC seasons and a queue model.`,
+  alt: "The United States drawn as points of light, one per county. Choose a county for a cooler demand scenario.",
 };
 const art = `<div class="lights" data-fig="lights"><img src="/media/scene/atlas.webp" width="1600" height="1000" alt="" loading="lazy" decoding="async"><canvas class="still" aria-hidden="true"></canvas><canvas class="moving" aria-hidden="true"></canvas><div class="tip" hidden></div></div>`;
 
@@ -71,7 +71,7 @@ export const render = () =>
   section({
     id: "county",
     title: "How many bays *does it take*?",
-    kicker: "A cooler sized for an average day turns families away on a bad one. Choose a county and the home’s share of its deaths, and the kernels size the cooler for the worst week of winter.",
+    kicker: "Choose a county and the home’s share of deaths to estimate cooler size for a modeled winter peak. Reload to start over.",
     body: figure({
       name: "county",
       todo: "Search, or press the map",

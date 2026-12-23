@@ -1816,12 +1816,14 @@ fn run_xtask_inproc_fallback(
         | "crossings-fixture"
         | "admission-fixture"
         | "owner-distribution"
+        | "web-demo-scope"
         | "web-vintage-replay" => {
             let run = match args[0].as_str() {
                 "wonder-lane-fixture" => crate::wonder_lane::execute_in_sandbox,
                 "cdc-editions-fixture" => crate::cdc_editions::execute_in_sandbox,
                 "crossings-fixture" => crate::crossings::bench::execute_in_sandbox,
                 "owner-distribution" => crate::owner_m0::distribution_in_sandbox,
+                "web-demo-scope" => crate::web_scope::execute_in_sandbox,
                 "web-vintage-replay" => crate::web_vintage::execute_in_sandbox,
                 _ => crate::scope::transition::execute_in_sandbox,
             };

@@ -1,4 +1,5 @@
 import { icon } from "./parts";
+import { overview } from "./scope";
 
 export const origin = "https://franken-deathcare.com";
 export const repo = "https://github.com/Dicklesworthstone/franken_deathcare";
@@ -30,7 +31,7 @@ export interface Shell {
 }
 
 export const tagline =
-  "A flight simulator for funeral companies, with a digital twin of 331 million US residents. AI agents run the coolers and crews, people sign for the dead, and you can take the controls in your browser.";
+  overview;
 
 const site = () =>
   [
@@ -70,7 +71,7 @@ export function shell(o: Shell) {
     o.index ? `<button type="button" class="finder-open" data-find aria-label="Search this site">${icon("search")}<span>Search</span><kbd>/</kbd></button>` : ""
   }<a class="btn go sm" href="${repo}">GitHub${icon("out")}</a><details class="menu"><summary aria-label="Menu">${icon("menu")}</summary><nav aria-label="Menu">${(o.nav ?? "") + site()}<a class="btn go" href="${repo}">GitHub${icon("out")}</a></nav></details></div></div><span class="progress" aria-hidden="true"><i></i></span></header>
 <main id="main">${o.body}</main>
-<footer class="end"><div class="wrap"><div class="end-grid"><div class="end-brand">${brand}<p>A flight simulator for funeral companies, open source and written in Rust.</p></div>${column("Chapters", o.chapters ?? [["/", "Overview"]])}${column("Project", [
+<footer class="end"><div class="wrap"><div class="end-grid"><div class="end-brand">${brand}<p>Local exercises in deathcare simulation. Reloading clears this tab’s practice company and calculations.</p></div>${column("Chapters", o.chapters ?? [["/", "Overview"]])}${column("Project", [
     [repo, "Source code"],
     [planUrl, "The plan"],
     [readmeUrl, "README"],

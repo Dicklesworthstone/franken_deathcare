@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { currentSite } from "./distribution";
+import { checkSiteScope } from "./check-scope";
 
 const root = join(import.meta.dir, "..");
 const out = currentSite(root);
@@ -67,6 +68,7 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
   }
 }
 
+checkSiteScope(out, files.map((file) => relative(out, file)));
 if (problems.length) {
   console.error(problems.map((p) => `  ✗ ${p}`).join("\n"));
   console.error(`check: ${problems.length} problem${problems.length > 1 ? "s" : ""} in ${relative(root, out)}/`);

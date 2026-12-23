@@ -11,11 +11,11 @@ export const chapter: Chapter = {
   id: "agents",
   number: "08",
   label: "Agents",
-  title: "A command line *an agent can work from*.",
+  title: "Try the *Sim terminal*.",
   thesis:
-    "An agent that has just arrived types `fdcare next` and gets a ranked list of what needs doing, with the command for each. Every reply says what it rests on. Every refusal carries a code and the way forward, so the agent never has to guess.",
+    "You choose each command. Run `fdcare next` to see a ranked list from the practice ledger. This WebAssembly build runs inside your tab. Autonomous policies, independent operating-system isolation and native deployment are outside this exercise.",
   facts: [
-    [String(verbsActive), "commands, all typed"],
+    [String(verbsActive), "active registry entries"],
     [String(refusalCount), `refusal codes in ${refusalFamilies} families`],
     ["32 KB", "most a reply can weigh"],
     [String(flowCount), "data routes checked, one by one"],
@@ -26,8 +26,8 @@ export const chapter: Chapter = {
     ["commands", "The command map"],
     ["firewall", "Where data may go"],
   ],
-  blurb: "Run the project’s real command line in your browser: ranked next steps, replayable answers and refusals that name the way forward.",
-  alt: "The lit windows of a funeral home’s offices at night, beside the words: A command line an agent can work from. Below, the first three lines of fdcare next.",
+  blurb: "Use the WebAssembly command line with a local Sim ledger. You run the commands yourself. Browse the registry separately.",
+  alt: "Lit office windows and the first three suggestions from fdcare next on the scripted Sim night.",
 };
 
 /* ---------- The terminal's first screen ---------- */
@@ -111,17 +111,17 @@ export const render = (urls: { refusals: string; verbs: string }) =>
   chapterOpen(chapter) +
   section({
     id: "terminal",
-    title: "This is *the actual program*.",
-    kicker: "The same `fdcare` binary, compiled for WebAssembly and pointed at your practice company. Release somebody on the shift board and run `next` again: the answer changes. Anything highlighted is a command you can press.",
+    title: "Ask the *practice company*.",
+    kicker: "Check free bays, simulate the release of 1001 on the shift board, then check again. This terminal shares the shift and audit disk. Restarting the shift clears changes, while earlier replies remain in the scrollback. Reload to clear the tab.",
     body: figure({
       name: "terminal",
       todo: "Run a command",
       kind: "rust",
       source: "crates/fdcare-cli/src/lib.rs",
       className: "bare",
-      body: `<div class="terminal"><div class="term-starts" role="group" aria-label="Commands to try">${starts
+      body: `<div class="terminal"><div class="term-starts" role="group" aria-label="Commands for this Sim ledger">${starts
         .map(([command, does], i) => `<button type="button" data-run="${escape(command)}" aria-pressed="${i === 0}"><b>${does}</b><code>${escape(command.replace(" $CERT", ""))}</code></button>`)
-        .join("")}</div><div class="term-window"><p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>fdcare, in this tab</span></p><div class="term-screen" data-screen tabindex="0" role="log" aria-label="What the program printed">${entry({ command: FIRST_COMMAND, run: firstRun })}</div><form class="term-form"><label><span aria-hidden="true">$ fdcare</span><span class="sr">A command for fdcare</span><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="why 126"></label><button type="submit" class="btn go sm">Run</button></form></div></div>`,
+        .join("")}</div><div class="term-window"><p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>fdcare, in this tab</span></p><div class="term-screen" data-screen tabindex="0" role="log" aria-label="Sim terminal history, including past states">${entry({ command: FIRST_COMMAND, run: firstRun })}</div><form class="term-form"><label><span aria-hidden="true">$ fdcare</span><span class="sr">A command for fdcare</span><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="why 126"></label><button type="submit" class="btn go sm">Run</button></form></div></div>`,
     }),
   }) +
   section({
@@ -142,8 +142,8 @@ export const render = (urls: { refusals: string; verbs: string }) =>
   }) +
   section({
     id: "commands",
-    title: `${verbsActive} commands, *one kind of answer*.`,
-    kicker: "Every command returns the same JSON envelope: what happened, which world it read, how to replay it, and what to run next.",
+    title: `${verbsActive} commands *in the registry*.`,
+    kicker: "This directory lists active registry entries and their examples. A command can still refuse in this build or world. Selecting an entry only shows its description.",
     body: figure({
       name: "verbs",
       todo: "Pick a command",
@@ -156,7 +156,7 @@ export const render = (urls: { refusals: string; verbs: string }) =>
   section({
     id: "firewall",
     title: "Personal data has *no open route*.",
-    kicker: `The project lists every route data could take: ${flowCount} combinations of source, destination and form. ${flowAllowed} are open. None of them carries personal data, and none leads to a public release.`,
+    kicker: `The policy table covers ${flowCount} combinations of source, destination and form. It admits ${flowAllowed}. None admits personal data or public release. This view reads rules without moving data or testing host isolation.`,
     body: figure({
       name: "firewall",
       todo: "Pick a square",

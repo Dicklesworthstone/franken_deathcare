@@ -15,6 +15,7 @@ import { chapters, home, homeNav } from "./home";
 import { moduleBytes, modules } from "./kernel";
 import { origin, shell, type Shell } from "./layout";
 import { icon, introduced } from "./parts";
+import { scopeAt, searchEntry } from "./scope";
 
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 1 || args[0] !== "--serve")) denyDistribution();
@@ -85,7 +86,7 @@ const index: Entry[] = [
   ...commandItems.map(([name, summary]): Entry => ["Command", name, summary, "agents", "#commands", "verbs", name]),
   ...refusalItems.map(([code, name, , hint]): Entry => ["Refusal", `${code} ${name}`, hint, "agents", "#refusals", "refusals", String(code)]),
 ];
-const indexUrl = hashed("find", JSON.stringify(index));
+const indexUrl = hashed("find", JSON.stringify(index.map(searchEntry)));
 
 /* ---------- Styles ---------- */
 const css = ["home", "engine", "figures", "twin"].map((name) => readFileSync(join(root, `static/${name}.css`), "utf8")).join("\n");
@@ -164,8 +165,8 @@ const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ 
 const common = { body, nav: homeNav, index: indexUrl, chapters: chapters.map((c): [string, string] => [`/${c.id}/`, c.label]) };
 page({
   path: "/",
-  title: "FrankenDeathcare · AI agents that can’t sign for the dead",
-  share: share("home", "A small town at night with a brick funeral home, a crematory and a cemetery on the hill, beside the words: AI agents that can run a funeral company but can’t sign for the dead. 41 acts wait for a person, 360 refusals explain themselves, 331 million residents in a national twin."),
+  title: "FrankenDeathcare · A funeral company you can rehearse",
+  share: share("home", "A funeral home at night. Scripted Sim practice and a separate model of US residents at census tract centers."),
   ...common,
   head: `<link rel="preload" as="image" href="/media/scene/hero.webp" media="(min-width: 861px)"><link rel="preload" as="image" href="/media/scene/hero-tall.webp" media="(max-width: 860px)">${head}`,
 });
@@ -192,8 +193,8 @@ for (const c of chapters) {
   page({
     path: `/${c.id}/`,
     title: plain(c.title).replace(/\.$/, ""),
-    description: c.blurb,
-    share: share(c.id, c.alt),
+    description: `${scopeAt(c.id)}. ${c.blurb}`,
+    share: share(c.id, `${scopeAt(c.id)}. ${c.alt}`),
     ...common,
     body:
       above.replace(` fetchpriority="high"`, ` fetchpriority="low"`) +

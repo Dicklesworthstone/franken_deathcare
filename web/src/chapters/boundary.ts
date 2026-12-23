@@ -13,7 +13,7 @@ export const chapter: Chapter = {
   number: "03",
   label: "Boundary",
   title: "The agent *can’t sign*.",
-  thesis: `Releasing someone to cremation can’t be taken back. It is one of ${actCount} acts that FrankenDeathcare keeps for people. The agent gathers the evidence, a person decides, and agent code that tries to skip that step doesn’t compile.`,
+  thesis: `Releasing someone to cremation can’t be taken back. It is one of ${actCount} acts that FrankenDeathcare keeps for people. Inspect the evidence required of a person and see compiler examples. The simulated door has a local switch. It grants no legal authorization.`,
   facts: [
     [String(actCount), "acts kept for people"],
     [String(permanent), "of them can’t be undone"],
@@ -114,10 +114,10 @@ export const render = () =>
   section({
     id: "hoist",
     title: "310 kilos of door, and *nobody has signed*.",
-    kicker: "This is the door of a cremation chamber. A brake motor turns a 90 to 1 gear train, and two roller chains lift the steel and firebrick against a counterweight. Ask for the door and the hoist refuses. Sign, and the bolt draws, the brake lets go and the load goes onto the teeth.",
+    kicker: "In this separate mechanical model a motor turns a 90 to 1 gear train. Two roller chains lift the door against a counterweight. Simulate a signature to release the brake here. The shift ledger stays unchanged.",
     body: figure({
       name: "hoist",
-      todo: "Ask for the door, then sign for it",
+      todo: "Simulate a request and signature",
       kind: "rust",
       source: "web/works/src/hoist.rs",
       note: "The mechanics are [FrankenSim](https://frankensim.org/), compiled for this page: involute gear teeth, a spring-set brake, chain and counterweight, and heat moving through the door. The drawing only puts each part where the engine says it is.",

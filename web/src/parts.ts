@@ -1,15 +1,16 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { escape, repo } from "./layout";
+import { scopeAt } from "./scope";
 
 const repoRoot = resolve(import.meta.dir, "../..");
 
 /** What a figure is. `rust` runs the project's compiled code in the page, `live` computes in the page, `registry` was read from the repository when the site was built. */
 export type Kind = "rust" | "live" | "registry";
 const KIND: Record<Kind, string> = {
-  rust: "Real Rust, in your browser",
-  live: "Computed in this page",
-  registry: "From the source code",
+  rust: "WASM",
+  live: "In this tab",
+  registry: "Fixed",
 };
 
 export const ICONS = {
@@ -67,7 +68,7 @@ export interface Chapter {
 export const chapterOpen = (c: Chapter, art = "") => `
 <div class="chapter on-${c.id}" data-chapter="${c.id}">
 <section class="opener" aria-labelledby="${c.id}-title"><div class="opener-art">${art || `<img src="/media/scene/${c.id}.webp" width="1600" height="900" alt="" loading="lazy" decoding="async">`}</div>
-<div class="wrap" id="${c.id}"><div class="opener-copy reveal"><p class="joint"><i></i><b>${c.number}</b>${escape(c.label)}</p><h2 class="d2" id="${c.id}-title">${title(c.title)}</h2><p class="lede">${copy(c.thesis)}</p></div><b class="opener-n" aria-hidden="true">${c.number}</b>
+<div class="wrap" id="${c.id}"><div class="opener-copy reveal"><p class="joint"><i></i><b>${c.number}</b>${escape(c.label)} · <span data-scope="${c.id}">${escape(scopeAt(c.id))}</span></p><h2 class="d2" id="${c.id}-title">${title(c.title)}</h2><p class="lede">${copy(c.thesis)}</p></div><b class="opener-n" aria-hidden="true">${c.number}</b>
 <dl class="facts reveal">${c.facts.map(([v, l]) => `<div><dt>${escape(l)}</dt><dd>${escape(v)}</dd></div>`).join("")}</dl>
 <ul class="jump reveal">${c.sections.map(([id, label]) => `<li><a class="chip" href="#${id}">${escape(label)}${icon("down")}</a></li>`).join("")}</ul></div></section>`;
 export const chapterClose = "</div>";
@@ -91,7 +92,7 @@ export function figure(o: { name: string; todo: string; kind: Kind; source?: str
     ? `<a class="src" href="${o.source.startsWith("http") ? o.source : `${repo}/blob/main/${o.source}`}" title="${escape(o.source)}">${escape(o.sourceLabel ?? name!)}${icon("out")}</a>`
     : "";
   return `<figure class="fig reveal ${o.className ?? ""}" id="fig-${o.name}" data-fig="${o.name}"${o.data ?? ""}>
-<div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags">${source}<span class="kind ${o.kind}">${o.kind === "rust" ? icon("bolt") : ""}${KIND[o.kind]}${o.kind === "rust" ? "<b data-took></b>" : ""}</span></p></div>
+<div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags">${source}<span class="kind ${o.kind}">${o.kind === "rust" ? icon("bolt") : ""}<span data-scope="${o.name}">${escape(scopeAt(o.name))}</span> · ${KIND[o.kind]}${o.kind === "rust" ? "<b data-took></b>" : ""}</span></p></div>
 <div class="fig-body">${o.body}</div>${o.note ? `
 <figcaption class="fig-foot">${copy(o.note)}</figcaption>` : ""}</figure>`;
 }

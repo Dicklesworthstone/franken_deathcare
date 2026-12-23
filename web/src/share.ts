@@ -24,6 +24,7 @@ import { outcome, recovery } from "./nation";
 import { grouped, ICONS, title } from "./parts";
 import { serve } from "./serve";
 import { currentSite } from "./distribution";
+import { headline, scopeAt } from "./scope";
 import { studio, working, type MachineShot, type Still } from "./stills";
 
 const root = resolve(import.meta.dir, "..");
@@ -50,7 +51,7 @@ const stats = `<dl class="stats">${(
   [
     [String(actCount), "acts wait for a person"],
     [String(refusalCount), "refusals that explain themselves"],
-    ["331M", "residents in a live national twin"],
+    ["331M", "residents in a separate US tract model"],
   ] as const
 )
   .map(([n, what]) => `<div><dt>${what}</dt><dd>${n}</dd></div>`)
@@ -90,11 +91,11 @@ const list = [...desk.fdcare(["next"]).out.matchAll(/^\d+\. (fdcare case show \S
 if (list.length < 3) throw Error("`fdcare next` no longer lists three cases");
 const agents = `<div class="glass term"><p><i>$</i> fdcare next</p>${list.map(([, command, why], i) => `<p>${i + 1}. <b>${escape(command!)}</b> ${escape(why!)}</p>`).join("")}</div>`;
 
-const inside = `<div class="glass seal"><code>${night.output.slice(0, 32)}<br>${night.output.slice(32)}</code><p>One night at the practice company, run in your browser, ends on these 64 characters every time.</p></div>`;
+const inside = `<div class="glass seal"><code>${night.output.slice(0, 32)}<br>${night.output.slice(32)}</code><p>This build replayed ${night.records} records from one scripted Sim night. Compare its digest in the terminal.</p></div>`;
 
 /** What the coldest day does, and what the plan gives back. */
 const million = (n: number) => (n / 1e6).toFixed(1);
-const storm = `<dl class="stats storm"><div class="out"><dt>people lose every funeral home within ten miles</dt><dd>${million(outcome.out)}M</dd></div><div class="back"><dt>placed by the best plan with ${recovery.extra}% more room</dt><dd>${million(recovery.best)}M</dd></div><div><dt>if everyone goes to the nearest open door</dt><dd>${million(recovery.nearest)}M</dd></div></dl><p class="credit">January 23, 2025, if three freezing days close a home. 2020 Census, NOAA GHCN-Daily, Overture Maps.</p>`;
+const storm = `<dl class="stats storm"><div class="out"><dt>modeled residents lose all listings within ten miles</dt><dd>${million(outcome.out)}M</dd></div><div class="back"><dt>maximum recovery at ${recovery.extra}% extra proximity capacity</dt><dd>${million(recovery.best)}M</dd></div><div><dt>using the nearest open cell only</dt><dd>${million(recovery.nearest)}M</dd></div></dl><p class="credit">January 23, 2025 scenario. Tract centers and rounded listings. 2020 Census, NOAA GHCN-Daily, Overture Maps.</p>`;
 
 const pin = (x: number, y: number, tone: string, head: string, text: string) => `<div class="pin ${tone}" style="left:${x}px;top:${y}px"><b>${head}</b><span>${text}</span></div>`;
 
@@ -112,14 +113,14 @@ const cards: Record<string, Card> = {
   custody: { shot: { machine: { ...working.custody!, shift: [0.2, 0.05], room: 1.32 } }, width: 560, size: 84, body: custody },
   evidence: { shot: { look: "street", shift: [0.04, -0.2], driven: 12.8 }, width: 700, size: 84, body: evidence },
   money: { shot: { machine: { ...working.money!, shift: [0.2, 0.2], room: 1.2 } }, width: 760, size: 64, body: money },
-  atlas: { shot: { lights: [500, 122, 672] }, width: 430, size: 64, body: '<p class="cap long">Pick any light. The engine sizes the cooler for the worst week of its winter.</p><p class="credit">One light per US county, as bright as its deaths in the year to June 2025. US Census Bureau, Vintage 2025.</p>' },
+  atlas: { shot: { lights: [500, 122, 672] }, width: 430, size: 64, body: '<p class="cap long">Choose a US county to model winter cooler demand.</p><p class="credit">One light per US county, as bright as its deaths in the year to June 2025. US Census Bureau, Vintage 2025.</p>' },
   agents: { shot: { look: "office", shift: [0.2, -0.12] }, width: 660, size: 80, body: agents },
   inside: { shot: { look: "plan", shift: [0.12, -0.06] }, width: 640, size: 84, body: inside },
 };
 
 const jobs = [
-  { id: "home", number: "", label: "Open source, in Rust", headline: "AI agents that can run a funeral company *but can’t sign for the dead*." },
-  ...chapters.map((c) => ({ id: c.id, number: c.number, label: c.label, headline: c.title })),
+  { id: "home", number: "", label: scopeAt("home"), headline },
+  ...chapters.map((c) => ({ id: c.id, number: c.number, label: scopeAt(c.id), headline: c.title })),
 ].filter((j) => !only.size || only.has(j.id));
 for (const j of jobs) if (!cards[j.id]) throw Error(`No card for ${j.id}`);
 

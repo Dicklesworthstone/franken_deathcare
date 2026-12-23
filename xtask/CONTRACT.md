@@ -273,6 +273,16 @@
     The original Give and Receive evidence must decode from the signed handoff,
     verify as a pair and match the case receipt before any 342 trial. After all
     22 refusals the unchanged Receive leg must reproduce the recorded holder and bay.
+  - `e2e:web-demo-scope` builds a fresh owner-local site offline with Bun. The
+    packaged Sim company and CLI must agree on bay counts, refusals and the
+    original 72-record replay after a reset. The January 22 tract calculation
+    must reproduce the independent control and equal its network cut. The
+    separate block-group totals come from the published study. Source revision,
+    input digests and observed results go to `web-demo-scope.json` in the Sim
+    sandbox and `target/test-logs/web-demo-scope.jsonl` in the shared harness.
+    A local Chrome check of the controls runs with `bun src/verify-scope-browser.ts`
+    from `web` using the build's `OUT_DIR` and the owner's `CHROME` executable.
+    Both checks leave distribution closed.
   - `e2e:web-vintage-replay` runs the local browser engine on the retained
     national revision table. The Sim step checks the two input digests,
     source revision, issue and event weeks, three matched percentage errors,

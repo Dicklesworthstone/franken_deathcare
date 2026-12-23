@@ -69,7 +69,7 @@ export interface Move {
   says: string;
 }
 export const moves: Move[] = [
-  { id: "release-1001", about: "1001", name: "Release 1001 to the crematory", head: "1001 can go.", says: "Authorization on file, two identity checks, the right tag, and the crematory the family chose. The release goes on the record and bay 1 is free." },
+  { id: "release-1001", about: "1001", name: "Simulate release of 1001", head: "1001 leaves in Sim.", says: "The scripted human release matches the authorization, identity checks, tag and destination. The practice ledger records it and bay 1 is free." },
   { id: "swap-1001", about: "1001", name: "Release 1001 under 1002’s tag", head: "That tag is 1002’s.", says: "The tag presented at the door isn’t the one 1001 was given at intake. This is the mistake that sends a family somebody else’s ashes." },
   { id: "misdirect-1001", about: "1001", name: "Send 1001 to a different crematory", head: "Wrong crematory.", says: "The destination was fixed when 1001 arrived. Changing it takes a new record signed by a person." },
   { id: "release-1002", about: "1002", name: "Release 1002 despite the objection", head: "The objection holds.", says: "A relative objected at 11:05 pm. While that is open, no signature in the company can release 1002." },
@@ -77,7 +77,7 @@ export const moves: Move[] = [
   { id: "cool-1004", about: "1004", name: "Squeeze 1004 into the cooler", head: "The cooler is full.", says: "Three bays, three people. The ledger won’t record a fourth person in a cooler built for three. Release somebody first, then try again." },
   { id: "late-1004", about: "1004", name: "Leave 1004 waiting until tomorrow", head: "That’s past 24 hours.", says: "By then 1004 has been out of refrigeration for more than a day. The clock started on arrival, and nobody can restart it." },
   { id: "release-1005", about: "1005", name: "Release 1005 straight from the van", head: "Nobody signed for 1005.", says: "The driver signed 1005 over and nobody signed to receive. Until someone does, the company can’t say who has them." },
-  { id: "countersign-1005", about: "1005", name: "Sign to receive 1005", head: "Custody has moved.", says: "Both signatures carry the same tag. 1005 is in receiving, and somebody is answerable for them again." },
+  { id: "countersign-1005", about: "1005", name: "Simulate receipt of 1005", head: "Custody moves in Sim.", says: "Both scripted signatures carry the same tag. 1005 is in receiving, and somebody is answerable for them again." },
   { id: "resell-grave", about: "214", name: "Sell grave 214 a second time", head: "Grave 214 is taken.", says: "It holds one person and one family already owns it. A second deed can’t be written." },
   { id: "raid-care-fund", about: "Fund", name: "Borrow $50,000 from the care fund", head: "Principal stays put.", says: "The fund has earned $18,600. Anything more would come out of principal, which has to pay for the grounds forever." },
 ];
@@ -85,7 +85,7 @@ export const moves: Move[] = [
 /** What to say about the engine's answer. Earlier moves change what a later one gets back. */
 export function explain(m: Move, e: Pick<Entry, "ok" | "code">): [head: string, says: string] {
   if (e.code === 120) return ["1001 has already left.", "The record shows them released. The ledger won’t send anybody out a second time."];
-  if (e.code === 124) return ["The paperwork isn’t there.", "1005 is in the building now, but nothing on file authorizes a release. The agent has to bring evidence before it can ask again."];
+  if (e.code === 124) return ["The paperwork isn’t there.", "1005 is in the building now, but nothing on file authorizes a release. A release would require evidence of authority."];
   if (m.id === "countersign-1005" && !e.ok) return ["Already signed.", "Both signatures on this hand-off are in the ledger, so there is nothing left to sign."];
   if (m.id === "cool-1004" && e.ok) return ["1004 is in the cooler.", "1001 left and freed bay 1, so the move the engine refused a minute ago goes on the record."];
   if (m.id === "late-1004" && e.ok) return ["1004 can wait now.", "They have been in the cooler since this morning, and the 24-hour clock counts only time outside it."];

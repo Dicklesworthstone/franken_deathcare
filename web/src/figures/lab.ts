@@ -44,14 +44,14 @@ const timed = (ms: number | null | undefined, said: (time: string) => string) =>
 /** Everyone in the country, in five groups. Without a plan the third one waits its turn. */
 export function readout(o: Outcome, plan?: Recovery, ms?: number | null) {
   const rows: [key: keyof typeof COLORS, label: string, n: number | undefined][] = [
-    ["same", "Nearest home still open", o.same],
-    ["placed", plan ? "Placed at another open home" : "Another home open in range", plan ? plan.best : o.moved],
-    ["full", "Another is open, but it’s full", plan ? plan.reachable - plan.best : undefined],
-    ["out", "Nothing open within ten miles", o.out],
+    ["same", "Nearest listing still open", o.same],
+    ["placed", plan ? "Reassigned within range" : "Another listing in range", plan ? plan.best : o.moved],
+    ["full", "Beyond modeled extra room", plan ? plan.reachable - plan.best : undefined],
+    ["out", "No listing within ten miles", o.out],
     ["far", "Farther than ten miles already", o.far],
   ];
-  return `<p class="lab-big"><b>${millions(o.out)}</b><span>people lose every funeral home within ten miles</span></p>
-<p class="lab-closed"><b>${fmt(o.closed)}</b> of ${fmt(LISTINGS)} listings closed${timed(ms, (time) => `. Whole country rechecked in <b>${time}</b>`)}</p>
+  return `<p class="lab-big"><b aria-label="${fmt(o.out)}">${millions(o.out)}</b><span>modeled residents lose all listings within ten miles</span></p>
+<p class="lab-closed"><b>${fmt(o.closed)}</b> of ${fmt(LISTINGS)} listings closed${timed(ms, (time) => `. Model updated in <b>${time}</b>`)}</p>
 <div class="lab-bar" aria-hidden="true">${rows.map(([key, , n]) => `<i style="flex-grow:${((n ?? 0) / EVERYONE).toFixed(5)};background:${css(COLORS[key])}"></i>`).join("")}</div>
 <ul class="lab-key">${rows.map(([key, label, n]) => `<li${n === undefined ? ' class="wait"' : ""}><i style="background:${css(COLORS[key])}"></i><span>${label}</span><b>${n === undefined ? "" : short(n)}</b></li>`).join("")}</ul>`;
 }
@@ -71,9 +71,9 @@ export function planView(o: Outcome, plan: Recovery, ms?: number | null) {
       : ratio >= 1.05
         ? `Choosing who goes where places <b>${ratio.toFixed(1)} times</b> as many as sending each to the nearest one.`
         : "Here the nearest open door is about as good as it gets.";
-  return `<div class="plan-bars">${bar("Best plan", plan.best, "best")}${bar("Nearest open door", plan.nearest, "near")}</div>
-<p class="plan-say">${short(plan.reachable)} displaced people have a home open in range. ${say}</p>
-<p class="plan-proof"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/></svg><span><b>Proved best.</b> A cut through the network holds ${fmt(plan.cut)}, so no plan can place more.${timed(ms, (time) => ` <em>${time}</em>`)}</span></p>`;
+  return `<div class="plan-bars">${bar("Maximum flow", plan.best, "best")}${bar("Nearest open cell", plan.nearest, "near")}</div>
+<p class="plan-say">${short(plan.reachable)} modeled residents have another listing in range. ${say}</p>
+<p class="plan-proof"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 19 6v5.500c0 4.4-2.9 7.6-7 9.3-4.1-1.7-7-4.9-7-9.300V6z"/><path d="m9 12 2.2 2.200L15.2 10"/></svg><span><b>Tract model.</b> The minimum cut equals the maximum flow of ${fmt(plan.cut)} residents under these assumptions.${timed(ms, (time) => ` <em>${time}</em>`)}</span></p>`;
 }
 
 /** The two highest days, at least ten days apart. */
@@ -174,13 +174,14 @@ export default async function mount(root: HTMLElement) {
         again = undefined;
         if (!next.replan || !outcome) {
           const e = event();
+          const heading = title();
           const [[{ outcome: o, state }, ms], sky] = await Promise.all([ask("apply", { event: e }), e.kind === "cold" || e.kind === "snow" ? ask("readings", { kind: e.kind, day: e.day }) : undefined]);
           outcome = o;
           nation.field = sky && { kind: (e as { kind: Hazard }).kind, values: sky[0].values };
           nation.marks = e.kind === "circle" ? [{ lat: e.lat, lon: e.lon, km: e.km }] : e.kind === "county" ? [{ lat: lat[e.county]!, lon: lon[e.county]!, label: name[e.county]! }] : [];
           const from = e.kind === "circle" ? e : { lat: lat[county]!, lon: lon[county]!, km: 60 };
           nation.show(state, undefined, next.spread && !reduced && mode !== "winter" ? from : undefined);
-          label.innerHTML = title();
+          label.innerHTML = heading;
           spent = ms;
           paint();
         }
@@ -193,7 +194,7 @@ export default async function mount(root: HTMLElement) {
           plan.innerHTML = planView(outcome, recovery, ms);
         } else {
           out.innerHTML = readout(outcome, undefined, spent);
-          if (!outcome.closed) plan.innerHTML = planView(outcome, { extra, best: 0, nearest: 0, cut: 0, reachable: 0 });
+          plan.innerHTML = outcome.closed ? '<p class="plan-say">Pause to solve this day.</p>' : planView(outcome, { extra, best: 0, nearest: 0, cut: 0, reachable: 0 });
         }
         paint();
         next = again;
@@ -207,14 +208,18 @@ export default async function mount(root: HTMLElement) {
   const chart = $(root, "[data-season]");
   const scrub = $<HTMLInputElement>(root, "[data-scrub]");
   const play = $<HTMLButtonElement>(root, "[data-play]");
+  let selection = 0;
   const setDay = (d: number) => {
+    selection++;
     day = d;
     scrub.value = String(d);
     scrub.style.setProperty("--p", `${(d / (meta.days - 1)) * 100}%`);
     scrub.setAttribute("aria-valuetext", longDate(d));
   };
   async function year() {
-    const [{ out: days }] = await ask("season", { kind, threshold: threshold[kind] });
+    const chosen = { kind, threshold: threshold[kind] };
+    const [{ out: days }] = await ask("season", chosen);
+    if (kind !== chosen.kind || threshold[kind] !== chosen.threshold) return day;
     chart.innerHTML = season(days);
     return peaks(days)[0]?.[1] ?? PEAK;
   }
@@ -271,8 +276,8 @@ export default async function mount(root: HTMLElement) {
   });
   const ruleButtons = $$(root, '[data-seg="rule"] button');
   const rule = seg(root, "rule", (v) => void change(kind, Number(v)));
-  seg(root, "hazard", (v) => void change(v as Hazard, threshold[v as Hazard]));
-  async function change(k: Hazard, t: number) {
+  const hazard = seg(root, "hazard", (v) => void change(v as Hazard, threshold[v as Hazard]));
+  async function change(k: Hazard, t: number, fixedDay?: number) {
     touched = true;
     stop();
     kind = k;
@@ -282,7 +287,11 @@ export default async function mount(root: HTMLElement) {
       ruleButtons[i]!.textContent = text;
     });
     rule.set(String(t));
-    setDay(await year());
+    // A slow seasonal sweep must not replace a later click on the calendar.
+    const mine = ++selection;
+    const peak = await year();
+    if (mine !== selection) return;
+    setDay(fixedDay ?? peak);
     void answer();
   }
 
@@ -422,11 +431,23 @@ export default async function mount(root: HTMLElement) {
     if (m === "circle" && !lists.circle.list.length) void search();
     if (m === "county" && !lists.county.list.length) void ask("sweep", { counties: name.length }).then(([{ out: lost }, ms]) => rank("county", lost, ms));
   }
-  range(root, "extra", (v) => `${v}%`, (v) => {
+  const room = range(root, "extra", (v) => `${v}%`, (v) => {
     extra = v;
     replan();
   });
   const replan = soon(() => void answer(false, true));
+  const compare = $<HTMLButtonElement>(root, "[data-compare]");
+  compare.addEventListener("click", () => {
+    stop();
+    modes.set("winter");
+    hazard.set("cold");
+    extra = EXTRA;
+    room.set(extra);
+    if (mode !== "winter") enter("winter");
+    void change("cold", 3, Number(compare.dataset.compare));
+    scrub.focus({ preventScroll: true });
+    canvas.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "smooth" });
+  });
 
   /* ---------- Starting ---------- */
   let touched = false;
