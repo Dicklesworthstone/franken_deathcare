@@ -507,7 +507,8 @@ fn a_percentage_is_read_as_printed_and_never_as_money() {
     let read = |text: &str, unit: &str| {
         let mut f = Fixture::new(&[("funeral", text), ("cemetery", "0"), ("total", "0")]);
         f.cell_mut("funeral").insert("unit".into(), s(unit));
-        fields(&mut f.recipe).insert("identities".into(), JsonValue::Array(Vec::new()));
+        // A recipe reproduces at least one identity; this one leaves the percentage out of it.
+        f.check_mut().insert("terms".into(), JsonValue::Array(vec![term("cemetery", 1)]));
         f.read().map(|report| {
             let cell = report.cells().iter().find(|cell| cell.id() == "funeral").unwrap();
             (cell.value().coefficient(), cell.value().decimal_places(), cell.unit().to_owned())
