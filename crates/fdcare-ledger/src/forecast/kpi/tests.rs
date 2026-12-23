@@ -451,7 +451,7 @@ fn the_vector_holds_every_forecast_with_its_references() {
             "",
             "",
             "",
-            "seasonal-naive+persistence",
+            "persistence+seasonal-naive",
             "persistence",
             "persistence"
         ]

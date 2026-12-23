@@ -822,11 +822,14 @@ fn record(
     seen: &str,
     author: Principal,
     purpose: ForecastPurpose,
-    required_baselines: Vec<String>,
+    mut required_baselines: Vec<String>,
     distribution: ForecastDistribution,
     code_digest: Digest32,
 ) -> Result<ForecastRecord, KpiRefusal> {
     let lane = Section10Lane::IssuerKpiSciCarriage.lane_id();
+    // The ledger stores the baselines as a set, in name order: built that way, a record equals what is read back.
+    required_baselines.sort();
+    required_baselines.dedup();
     let record = ForecastRecord {
         question: QuestionId::parse(&binding.question).map_err(invalid)?,
         slot: SlotId::parse(&binding.slot)?,
