@@ -250,17 +250,22 @@ fn main() -> ProcessExitCode {
 }
 
 fn load_catalog_or_embedded(reg_dir: Option<&Path>) -> RefusalCatalog {
-    if let Some(dir) = reg_dir
-        && let (Ok(r), Ok(f), Ok(v)) = (
-            fs::read_to_string(dir.join("refusals.toml")),
-            fs::read_to_string(dir.join("refusal_families.toml")),
-            fs::read_to_string(dir.join("verbs.toml")),
-        )
-        && let Ok(cat) = RefusalCatalog::from_toml(&r, &f, &v, Milestone::M0)
-    {
-        return cat;
-    }
-    RefusalCatalog::embedded_m0().clone()
+    reg_dir
+        .and_then(|dir| catalog_from_dir(dir).ok())
+        .unwrap_or_else(|| RefusalCatalog::embedded_m0().clone())
+}
+
+/// The refusal catalog of `dir`, or why its loader refuses it.
+fn catalog_from_dir(dir: &Path) -> Result<RefusalCatalog, String> {
+    let read = |file: &str| {
+        fs::read_to_string(dir.join(file)).map_err(|e| format!("registries/{file}: {e}"))
+    };
+    let (r, f, v) = (
+        read("refusals.toml")?,
+        read("refusal_families.toml")?,
+        read("verbs.toml")?,
+    );
+    RefusalCatalog::from_toml(&r, &f, &v, Milestone::M0).map_err(|e| e.to_string())
 }
 
 /// The arguments that ask something. `--json` only shapes the answer, and the world only says which

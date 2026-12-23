@@ -667,7 +667,11 @@ The command never creates a witness, backdates a registration, or enables Real.
   `<= 32,768 B` without ever cutting `refusal`, `effect_state`, or `flags`.
 - **INV-P3 / ODR-02:** Real deployment lane (`--world real*` / `prod*`) is closed (`FDCARE-REF-325`, exit `7`); Sim,
   Replay, and Shadow only.
-- **INV-P8:** Zero CLI verbs exist for reserved human acts; `prepare` verbs only assemble evidence packets.
+- **INV-P8:** Zero CLI verbs exist for reserved human acts; `prepare` verbs only assemble evidence packets. A name or
+  an alias whose last words spell a reserved act is refused `340` at load unless its row is an `attest` verb. A
+  registry directory can reserve more acts than the embedded list, never fewer.
+- **Refused registries:** when `verbs.toml` or `refusals.toml` of `FDCARE_REGISTRIES_DIR` is refused by its loader, the
+  embedded copy answers and `doctor` reports `registries` as `unhealthy` / `refused` with the file and the reason.
 - **INV-SCOPE-1 / `GATE-PARITY-DC-01`:** Every CLI leaf matches an active M0 row in `registries/verbs.toml` with
   zero hand-kept verb list; completions, all 12 `robot-docs` topics, help pages (`< 80` lines + 4-line
   `AGENT/AUTOMATION` footer), and `mcp_projection.json` regenerate with zero drift. Unknown verb/flag/id/topic/shell

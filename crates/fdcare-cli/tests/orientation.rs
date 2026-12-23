@@ -13,6 +13,7 @@ use std::{
 use fdcare_cli::envelope::{Envelope, JsonObject, JsonValue, VerifyOptions};
 use fdcare_cli::verbs::{PINNED_RESERVED_ACTS_TOML, VerbRegistry, extract_reserved_act_ids};
 use fdcare_core::ids::{Digest32, MeasurandId, ModelFamilyId, TenantId, WorldKind};
+use fdcare_core::registry::{canonical_digest, load_meta, parse_toml};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::forecast::{
     CutoffRule, ErrorAllocation, ErrorAllocationMethod, FiltrationSpec, ForecastDistribution,
@@ -610,5 +611,103 @@ fn orientation_verbs_are_read_only_and_rank_due_forecasts() {
             .filter(|l| l.contains("\"world_id\":\"sim:W-orient\""))
             .count()
             >= 8
+    );
+}
+
+/// The reviewed registries with `from` replaced by `to` in `file`, sealed again with its own digest.
+fn registries_with(root: &Path, file: &str, from: &str, to: &str) -> PathBuf {
+    let dir = root.join("registries");
+    fs::create_dir_all(&dir).unwrap();
+    let reviewed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registries");
+    for entry in fs::read_dir(reviewed).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "toml") {
+            fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let path = dir.join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches(from).count(), 1, "{from}");
+    let text = text.replace(from, to);
+    let doc = parse_toml(&text).unwrap();
+    let held = load_meta(&doc).unwrap().digest_raw.unwrap();
+    let sealed = canonical_digest(&doc).to_hex();
+    assert_ne!(held, sealed);
+    fs::write(&path, text.replacen(&held, &sealed, 1)).unwrap();
+    dir
+}
+
+/// The reviewed registries with one alias more on `case show`.
+fn registries_with_alias(root: &Path, alias: &str) -> PathBuf {
+    registries_with(
+        root,
+        "verbs.toml",
+        "name = \"case show\"\naliases = []\n",
+        &format!("name = \"case show\"\naliases = [\"{alias}\"]\n"),
+    )
+}
+
+/// A registry that the loader refuses is not in use, and `doctor` has to say so. The one beside it
+/// differs by an alias that names nothing reserved.
+#[test]
+fn a_refused_registry_directory_is_not_reported_as_in_use() {
+    let epoch = "1700000000";
+    let doctor = ["doctor", "--component", "registries", "--json"];
+    let component = |envelope: &Envelope| {
+        obj(
+            obj(envelope.data().get("doctor"), "doctor").get("component"),
+            "component",
+        )
+        .clone()
+    };
+
+    let root = sandbox("registry-alias");
+    let dir = registries_with_alias(&root, "case look");
+    let env = [("FDCARE_REGISTRIES_DIR", dir.as_path())];
+    let (_, looked) = run(&env, epoch, &["case", "look", "C-1-1", "--json"], 2);
+    assert_eq!(looked.refusal().unwrap().code.as_u16(), 345);
+    let (_, healthy) = run(&env, epoch, &doctor, 0);
+    assert_eq!(text(&component(&healthy), "state"), "verified");
+
+    let root = sandbox("registry-reserved-alias");
+    let dir = registries_with_alias(&root, "disposition released");
+    let env = [("FDCARE_REGISTRIES_DIR", dir.as_path())];
+    let (_, unknown) = run(
+        &env,
+        epoch,
+        &["disposition", "released", "C-1-1", "--json"],
+        2,
+    );
+    assert_eq!(unknown.refusal().unwrap().code.as_u16(), 346);
+    let (_, unhealthy) = run(&env, epoch, &doctor, 4);
+    let report = component(&unhealthy);
+    assert_eq!(text(&report, "status"), "unhealthy");
+    assert_eq!(text(&report, "state"), "refused");
+    let detail = text(&report, "detail");
+    assert!(
+        detail.contains("verbs.toml (FDCARE-REF-340")
+            && detail.contains("disposition released")
+            && detail.contains("DispositionReleased"),
+        "{detail}"
+    );
+
+    // An intact refusals.toml that its loader refuses: the first row cites an undeclared family.
+    let root = sandbox("registry-unknown-family");
+    let dir = registries_with(
+        &root,
+        "refusals.toml",
+        "code = 100\nname = \"UnregisteredUnit\"\nfamily = \"UNITS\"\n",
+        "code = 100\nname = \"UnregisteredUnit\"\nfamily = \"NO-SUCH-FAMILY\"\n",
+    );
+    let env = [("FDCARE_REGISTRIES_DIR", dir.as_path())];
+    let (_, unhealthy) = run(&env, epoch, &doctor, 4);
+    let report = component(&unhealthy);
+    assert_eq!(text(&report, "state"), "refused");
+    let detail = text(&report, "detail");
+    assert!(
+        detail
+            .contains("refusals.toml (code 100 cites undeclared refusal family 'NO-SUCH-FAMILY')")
+            && !detail.contains("verbs.toml"),
+        "{detail}"
     );
 }

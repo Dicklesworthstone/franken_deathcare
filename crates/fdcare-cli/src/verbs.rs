@@ -587,26 +587,41 @@ impl VerbRegistry {
     /// `verbs.toml` (falling back to embedded M0 when absent).
     #[must_use]
     pub fn from_dir_or_embedded(dir: Option<&Path>) -> Self {
-        if let Some(d) = dir
-            && let Ok(verbs_raw) = fs::read_to_string(d.join("verbs.toml"))
-        {
-            let reserved_raw = fs::read_to_string(d.join("reserved_acts.toml"))
-                .unwrap_or_else(|_| PINNED_RESERVED_ACTS_TOML.to_owned());
-            let refusals_raw = fs::read_to_string(d.join("refusals.toml"))
-                .unwrap_or_else(|_| fdcare_core::refusal::PINNED_REFUSALS_TOML.to_owned());
-            if let (Ok(reserved_acts), Ok(active_codes)) = (
-                extract_reserved_act_ids(&reserved_raw),
-                extract_active_refusal_codes(&refusals_raw),
-            ) && let Ok(reg) = Self::from_toml(
-                &verbs_raw,
-                Some(&reserved_acts),
-                Some(&active_codes),
-                VerbLoadOptions::default(),
-            ) {
-                return reg;
-            }
-        }
-        Self::embedded_m0().clone()
+        dir.and_then(|dir| Self::from_dir(dir).ok())
+            .unwrap_or_else(|| Self::embedded_m0().clone())
+    }
+
+    /// Load `verbs.toml` of `dir` against the reserved acts and refusals beside it. The directory
+    /// can reserve more acts than the embedded list, never fewer.
+    pub fn from_dir(dir: &Path) -> Result<Self, VerbRegistryError> {
+        let unusable = |file: &str, detail: String| {
+            VerbRegistryError::new(
+                526,
+                "fmt-verbs-1.read",
+                format!("registries/{file}"),
+                detail,
+            )
+        };
+        let verbs_raw = fs::read_to_string(dir.join("verbs.toml"))
+            .map_err(|e| unusable("verbs.toml", e.to_string()))?;
+        let reserved_raw = fs::read_to_string(dir.join("reserved_acts.toml"))
+            .unwrap_or_else(|_| PINNED_RESERVED_ACTS_TOML.to_owned());
+        let refusals_raw = fs::read_to_string(dir.join("refusals.toml"))
+            .unwrap_or_else(|_| fdcare_core::refusal::PINNED_REFUSALS_TOML.to_owned());
+        let mut reserved_acts = extract_reserved_act_ids(&reserved_raw)
+            .map_err(|e| unusable("reserved_acts.toml", e))?;
+        reserved_acts.extend(
+            extract_reserved_act_ids(PINNED_RESERVED_ACTS_TOML)
+                .expect("pinned reserved_acts.toml valid"),
+        );
+        let active_codes = extract_active_refusal_codes(&refusals_raw)
+            .map_err(|e| unusable("refusals.toml", e))?;
+        Self::from_toml(
+            &verbs_raw,
+            Some(&reserved_acts),
+            Some(&active_codes),
+            VerbLoadOptions::default(),
+        )
     }
 
     /// Parse and strictly validate a `FMT-VERBS-1` (or N-1 `FMT-VERBS-0` when permitted) document.
@@ -2256,6 +2271,20 @@ fn validate_verb_invariants(
 
     // Reserved acts (`INV-P8`): never representable as an action_class; prepares_for only on prepare.
     if let Some(acts) = reserved_acts {
+        // Nor may a name or an alias spell one, whatever the verb behind it does. An `attest` verb
+        // may: it is a person's, and no agent surface shows it.
+        if row.kind != VerbKind::Attest
+            && let Some((path, act)) = std::iter::once(&row.name)
+                .chain(&row.aliases)
+                .find_map(|path| Some((path, spelled_act(path, acts)?)))
+        {
+            return Err(VerbRegistryError::new(
+                340,
+                "fmt-verbs-1.reserved_act_name",
+                &ctx,
+                format!("'{path}' spells the reserved human act {act} (INV-P8)"),
+            ));
+        }
         if acts.contains(&row.action_class) {
             return Err(VerbRegistryError::new(
                 340,
@@ -2472,6 +2501,16 @@ pub fn extract_active_refusal_codes(refusals_toml: &str) -> Result<BTreeSet<u16>
     Ok(set)
 }
 
+/// The reserved act that the last words of a command path spell, whatever their case and dashes.
+fn spelled_act<'a>(path: &str, acts: &'a BTreeSet<String>) -> Option<&'a String> {
+    let words: Vec<&str> = path.split_whitespace().collect();
+    let tails: Vec<String> = (0..words.len())
+        .map(|from| words[from..].concat().replace(['-', '_'], ""))
+        .collect();
+    acts.iter()
+        .find(|act| tails.iter().any(|tail| tail.eq_ignore_ascii_case(act)))
+}
+
 /// Extract the unique set of reserved act IDs from `reserved_acts.toml`.
 pub fn extract_reserved_act_ids(reserved_acts_toml: &str) -> Result<BTreeSet<String>, String> {
     let doc =
@@ -2558,5 +2597,43 @@ mod tests {
         assert_eq!(report.cap_breaches, 0);
         assert!(report.valid_roundtrips >= 3);
         assert!(report.rejected_malformed >= 20);
+    }
+
+    /// `INV-P8`: no name leads an agent to a verb that calls itself a reserved act.
+    #[test]
+    fn neither_a_name_nor_an_alias_spells_a_reserved_act() {
+        let acts = extract_reserved_act_ids(PINNED_RESERVED_ACTS_TOML).expect("reserved acts");
+        let load = |from: &str, to: &str| {
+            let toml = build_minimal_fmt_verbs_1_toml(false);
+            assert_eq!(toml.matches(from).count(), 1, "{from}");
+            let opts = VerbLoadOptions {
+                verify_digest: false,
+                ..VerbLoadOptions::default()
+            };
+            VerbRegistry::from_toml(&toml.replace(from, to), Some(&acts), None, opts)
+        };
+        for alias in [
+            "DispositionReleased",
+            "disposition released",
+            "disposition-released",
+            "case Disposition-Released",
+            "reclaim",
+        ] {
+            let refused = load("aliases = []", &format!("aliases = [\"{alias}\"]"))
+                .expect_err("a reserved act as an alias");
+            assert_eq!(
+                (refused.refusal_code, refused.rule),
+                (340, "fmt-verbs-1.reserved_act_name"),
+                "{alias}: {refused}"
+            );
+        }
+        let refused = load("name = \"doctor\"", "name = \"custody transfer\"")
+            .expect_err("a reserved act as a name");
+        assert_eq!(refused.refusal_code, 340, "{refused}");
+        // Words that only contain one, or come before other words, are another command.
+        for alias in ["disposition release", "custody transfer list", "reclaimed"] {
+            load("aliases = []", &format!("aliases = [\"{alias}\"]"))
+                .unwrap_or_else(|e| panic!("{alias}: {e}"));
+        }
     }
 }

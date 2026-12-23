@@ -1042,16 +1042,58 @@ impl ComponentProbe for RegistriesProbe {
         } else {
             "embedded"
         };
+        // A file can be intact and still be refused by its loader, which then answers from the
+        // embedded copy. What counts is the digest the program is using.
+        let mut refused = Vec::new();
+        for (file, in_use) in [
+            ("verbs.toml", ctx.regs.verbs.digest()),
+            ("refusals.toml", ctx.regs.catalog.refusals_digest()),
+        ] {
+            let held = digests.get(file).cloned();
+            if held.is_none() || held == Some(JsonValue::Str(in_use.to_owned())) {
+                continue;
+            }
+            let reason = dir.and_then(|dir| match file {
+                "verbs.toml" => VerbRegistry::from_dir(dir).err().map(|e| e.to_string()),
+                _ => catalog_from_dir(dir).err(),
+            });
+            refused.push(match reason {
+                Some(reason) => format!("{file} ({reason})"),
+                None => file.to_owned(),
+            });
+            digests.insert(file, JsonValue::Str(in_use.to_owned()));
+            fallbacks.push(JsonValue::Str(file.to_owned()));
+        }
         let report = if !bad.is_empty() {
+            let also = if refused.is_empty() {
+                String::new()
+            } else {
+                format!("; also not in use: {}", refused.join(", "))
+            };
             ComponentReport::new(
                 "registries",
                 Health::Unhealthy,
                 "digest_mismatch",
                 format!(
-                    "[meta].digest does not match the canonical digest of: {}",
+                    "[meta].digest does not match the canonical digest of: {}{also}",
                     bad.join(", ")
                 ),
             )
+            .action(
+                "restore the reviewed registries and run `xtask registries check`",
+                None,
+            )
+        } else if !refused.is_empty() {
+            ComponentReport::new(
+                "registries",
+                Health::Unhealthy,
+                "refused",
+                format!(
+                    "FDCARE_REGISTRIES_DIR holds registries that are not in use: {}",
+                    refused.join(", ")
+                ),
+            )
+            .fallback("the embedded registries answer for the refused files")
             .action(
                 "restore the reviewed registries and run `xtask registries check`",
                 None,
