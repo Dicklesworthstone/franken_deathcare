@@ -20,7 +20,8 @@ use fdcare_core::ids::{
 };
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::rights::assetbase::{
-    AssetbaseCatalog, AssetbaseCore, AttributeRef, CatalogSource, CoreSiteRecord, SiteKindTag,
+    ArtifactProvenance, AssetbaseCatalog, AssetbaseCore, AssetbaseOdbl, AttributeRef,
+    CatalogSource, CoreSiteRecord, OdblGeom, OsmFeatureKind, SiteKindTag,
 };
 use fdcare_core::rights::{AccessState, InputRole, LineageNode, OdblClass, SourceRights};
 use fdcare_core::time::{DcInstant, Interval, RecordRef, TemporalStamp};
@@ -30,7 +31,8 @@ use fdcare_ledger::ledger::{
     AppendRequest, CellId, CellMacKey, LedgerWriter, NoopTraceSink, RecordKind, RecordTime,
 };
 use fdcare_runtime::atlas::{
-    AtlasReadError, AtlasReadRequest, LoadedAtlas, MAX_ATLAS_MANIFEST_BYTES, load_atlas,
+    AtlasReadError, AtlasReadRequest, LoadedAtlas, MAX_ATLAS_MANIFEST_BYTES, load_atlas, open_core,
+    open_odbl, recorded_lineage,
 };
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::atlas::AttributeValue;
@@ -665,6 +667,69 @@ fn symlinked_roots_directories_and_manifests_are_refused() {
             .unwrap();
         assert_eq!(error.code(), 235);
     }
+}
+
+/// No ledger is opened here: both layers and their nodes are read by the operator's pins alone.
+#[test]
+fn both_layers_and_their_lineage_nodes_open_by_their_pins() {
+    let fixture = Fixture::new();
+    let root = fixture.artifact_root();
+    let mut source = fixture.source.clone();
+    source.source = SourceId::mint("synthetic-geometry").unwrap();
+    source.lineage.odbl = OdblClass::DerivativeDatabase;
+    source.rights = SourceRights::odbl_t1_sa(
+        Digest32::blake3(b"geometry"),
+        Digest32::blake3(b"terms"),
+        Digest32::blake3(b"attribution"),
+    );
+    let geometry = OdblGeom {
+        source: source.source.clone(),
+        source_vintage: source.vintage.clone(),
+        feature: OsmFeatureKind::Way,
+        osm_id: 42,
+        latitude_e7: 300_000_000,
+        longitude_e7: -970_000_000,
+    };
+    let catalog = AssetbaseCatalog::new(vec![source]).unwrap();
+    let rows = vec![(fixture.core.sites()[0].id, geometry)];
+    let layer = AssetbaseOdbl::build(&fixture.core, rows, &catalog, fixture.producer).unwrap();
+    let file = |path: String, bytes: &[u8]| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    };
+    file(
+        format!("odbl/manifests/{}.json", layer.digest()),
+        &layer.manifest_bytes(),
+    );
+    let content = format!("odbl/jsonl/{}.jsonl", Digest32::blake3(layer.content()));
+    file(content.clone(), layer.content());
+
+    let core = open_core(
+        &root,
+        fixture.core.digest(),
+        fixture.producer,
+        &fixture.catalog,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(core, fixture.core);
+    let open = |producer| open_odbl(&root, layer.digest(), producer, &catalog, &core);
+    assert_eq!(open(fixture.producer).ok().as_ref(), Some(&layer));
+    let stranger = Digest32::blake3(b"another closure");
+    assert_eq!(open(stranger).err().unwrap().code(), 514);
+
+    for (lane, provenance) in [("core", core.provenance()), ("odbl", layer.provenance())] {
+        let read = |of: &ArtifactProvenance| recorded_lineage(&root, of);
+        let node = provenance.lineage();
+        let path = format!("{lane}/lineage/{}.bin", node.digest());
+        assert!(matches!(read(provenance), Ok(None)), "nothing is on file yet");
+        file(path.clone(), &node.to_canonical_bytes());
+        assert_eq!(read(provenance).ok().flatten().as_ref(), Some(node));
+        file(path, b"another node");
+        assert_eq!(read(provenance).err().unwrap().code(), 235);
+    }
+    file(content, b"{}\n");
+    assert_eq!(open(fixture.producer).err().unwrap().code(), 235);
 }
 
 #[test]

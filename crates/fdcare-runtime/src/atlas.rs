@@ -5,6 +5,9 @@
 //! source catalog, and admitted producer closure. Neither source rights nor claim
 //! knowledge states are trusted from the CSV. Claim references must resolve through
 //! a dependency-closed, MAC-verified `CELL-CLAIM` anchor in the bound world.
+//! What an artifact was made from can be asked without its claims: [`open_core`] and
+//! [`open_odbl`] authenticate the crossing alone, and [`recorded_lineage`] reads the
+//! `FMT-LINEAGE-1` node filed beside it.
 //!
 //! This adapter requires an already read-only store. Even a corrupt ledger can
 //! therefore produce only in-memory quarantine diagnostics, never disk mutations.
@@ -14,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,8 +25,10 @@ use fdcare_claim::envelope::parse_json_bounded;
 use fdcare_claim::{Claim, ClaimDecodeError, KnowledgeState, Producer, RefClassRegistry, UuTerm};
 use fdcare_core::ids::{ClaimId, Digest32, VintageRef, WorldKind};
 use fdcare_core::rights::assetbase::{
-    AssetbaseCatalog, AssetbaseCore, AssetbaseError, CorePart, CoreSiteRecord, MAX_CONTENT_BYTES,
+    ArtifactProvenance, AssetbaseCatalog, AssetbaseCore, AssetbaseError, AssetbaseOdbl, CorePart,
+    CoreSiteRecord, MAX_CONTENT_BYTES,
 };
+use fdcare_core::rights::{LicenceLane, LineageNode};
 use fdcare_ledger::cas::{BoundedCasReadError, read_cas_verified_bounded};
 use fdcare_ledger::claims::{ClaimLedgerView, ClaimReadError};
 use fdcare_ledger::ledger::{Anchor, CellId, LedgerReader, RecordKind, TraceSink};
@@ -136,41 +141,13 @@ pub fn load_atlas(
             "atlas reads require an authenticated claim cell",
         ));
     }
-    if request.producer == Digest32::from_bytes([0; 32]) {
-        return Err(AtlasReadError::new(
-            514,
-            8,
-            "an admitted atlas producer closure is required",
-        ));
-    }
-    checked_directory(request.artifact_root)?;
-    let (manifests, contents) = (
-        request.artifact_root.join("core/manifests"),
-        request.artifact_root.join("core/csv"),
-    );
-    let core = AssetbaseCore::open_with(request.manifest, request.catalog, |digest| {
-        let manifest = read_bounded(
-            &manifests.join(format!("{}.json", digest.to_hex())),
-            MAX_ATLAS_MANIFEST_BYTES,
-        )?;
-        if Digest32::blake3(&manifest) != digest {
-            return Err(corrupt());
-        }
-        let content = content_digest(&manifest)?;
-        let content = read_bounded(
-            &contents.join(format!("{}.csv", content.to_hex())),
-            MAX_CONTENT_BYTES,
-        )?;
-        Ok((manifest, content))
-    })?;
+    let core = open_core(
+        request.artifact_root,
+        request.manifest,
+        request.producer,
+        request.catalog,
+    )?;
     let content = Digest32::blake3(core.content());
-    if core.contract().producer != request.producer {
-        return Err(AtlasReadError::new(
-            514,
-            8,
-            "atlas crossing producer differs from the admitted closure",
-        ));
-    }
     let world = store.identity().world().clone();
     let view = ClaimLedgerView::open(store, world.kind(), cells, sink).map_err(|error| {
         AtlasReadError::new(
@@ -314,6 +291,116 @@ fn inventory_models(
         }
     }
     Ok(models)
+}
+
+/// Authenticate one core crossing, and every part of it, by the caller's own pins. No ledger is
+/// opened, so nothing is said of the claims its rows name.
+pub fn open_core(
+    artifact_root: &Path,
+    manifest: Digest32,
+    producer: Digest32,
+    catalog: &AssetbaseCatalog,
+) -> Result<AssetbaseCore, AtlasReadError> {
+    let lane = lane_folder(artifact_root, "core", producer)?;
+    let core = AssetbaseCore::open_with(manifest, catalog, |digest| crossing(&lane, "csv", digest))?;
+    admitted(core.contract().producer, producer)?;
+    Ok(core)
+}
+
+/// Authenticate the ODbL layer of an opened core by the caller's own pins.
+pub fn open_odbl(
+    artifact_root: &Path,
+    manifest: Digest32,
+    producer: Digest32,
+    catalog: &AssetbaseCatalog,
+    core: &AssetbaseCore,
+) -> Result<AssetbaseOdbl, AtlasReadError> {
+    let lane = lane_folder(artifact_root, "odbl", producer)?;
+    let (bytes, content) = crossing(&lane, "jsonl", manifest)?;
+    let layer = AssetbaseOdbl::open(&bytes, manifest, &content, catalog, core)?;
+    admitted(layer.contract().producer, producer)?;
+    Ok(layer)
+}
+
+/// The lineage node filed for an opened artifact, or `None` when there is none under the digest its
+/// contract states. Whether it is the right one is for [`ArtifactProvenance::check_recorded`].
+pub fn recorded_lineage(
+    artifact_root: &Path,
+    provenance: &ArtifactProvenance,
+) -> Result<Option<LineageNode>, AtlasReadError> {
+    let lane = if provenance.lane() == LicenceLane::OdblT1Sa {
+        "odbl"
+    } else {
+        "core"
+    };
+    let digest = provenance.lineage().digest();
+    let path = artifact_root
+        .join(lane)
+        .join("lineage")
+        .join(format!("{}.bin", digest.to_hex()));
+    if matches!(fs::symlink_metadata(&path), Err(error) if error.kind() == ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    let bytes = read_bounded(&path, MAX_ATLAS_MANIFEST_BYTES)?;
+    if Digest32::blake3(&bytes) != digest {
+        return Err(corrupt());
+    }
+    LineageNode::decode_canonical(&bytes)
+        .map(Some)
+        .map_err(|_| malformed())
+}
+
+fn lane_folder(
+    artifact_root: &Path,
+    lane: &str,
+    producer: Digest32,
+) -> Result<PathBuf, AtlasReadError> {
+    if producer == Digest32::from_bytes([0; 32]) {
+        return Err(AtlasReadError::new(
+            514,
+            8,
+            "an admitted atlas producer closure is required",
+        ));
+    }
+    checked_directory(artifact_root)?;
+    Ok(artifact_root.join(lane))
+}
+
+fn admitted(wrote: Digest32, producer: Digest32) -> Result<(), AtlasReadError> {
+    if wrote == producer {
+        Ok(())
+    } else {
+        Err(AtlasReadError::new(
+            514,
+            8,
+            "atlas crossing producer differs from the admitted closure",
+        ))
+    }
+}
+
+/// The manifest filed under `digest`, and the content it names. Only the first is authenticated here.
+fn crossing(
+    lane: &Path,
+    extension: &str,
+    digest: Digest32,
+) -> Result<(Vec<u8>, Vec<u8>), AtlasReadError> {
+    let manifest = read_bounded(
+        &lane
+            .join("manifests")
+            .join(format!("{}.json", digest.to_hex())),
+        MAX_ATLAS_MANIFEST_BYTES,
+    )?;
+    if Digest32::blake3(&manifest) != digest {
+        return Err(corrupt());
+    }
+    let content = content_digest(&manifest)?;
+    let content = read_bounded(
+        &lane
+            .join(extension)
+            .join(format!("{}.{extension}", content.to_hex())),
+        MAX_CONTENT_BYTES,
+    )?;
+    Ok((manifest, content))
 }
 
 /// Read every claim the sites name once, with its size. The sites stand in artifacts of `counts`

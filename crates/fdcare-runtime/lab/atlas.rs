@@ -3,7 +3,8 @@
 //! `GATE-ATLAS-00` reads (BD-043, BD-044, plan §13.8).
 //!
 //! The seed writes `truth.tsv` from the generating rule before any claim exists, then commits the
-//! claims to a real Sim ledger and publishes the core crossing the shipped reader opens. The render
+//! claims to a real Sim ledger and publishes the core crossing the shipped reader opens, with a small
+//! share-alike layer of made-up coordinates beside it. The render
 //! pass opens that crossing through `fdcare_runtime::atlas::load_atlas`, plants scenario values and
 //! records what the real renderer returned. It judges nothing: `xtask` compares the two files.
 //! Every source, site and value here is synthetic and labelled as a fixture.
@@ -28,7 +29,8 @@ use fdcare_core::ids::{
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::registry::parse_toml;
 use fdcare_core::rights::assetbase::{
-    AssetbaseCatalog, AssetbaseCore, AttributeRef, CatalogSource, CoreSiteRecord, SiteKindTag,
+    ArtifactProvenance, AssetbaseCatalog, AssetbaseCore, AssetbaseOdbl, AttributeRef,
+    CatalogSource, CoreSiteRecord, OdblGeom, OsmFeatureKind, SiteKindTag,
 };
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
 use fdcare_core::rights::{
@@ -51,6 +53,7 @@ const VINTAGE: &str = "synthetic-skeleton-v1";
 const SITE_WITNESS: &[u8] = b"synthetic site-register evidence";
 // This model is scoped to the seven-site Sim example. It is never a live registry.
 const PLACES_WITNESS: &[u8] = include_bytes!("atlas_inventory.toml");
+const TERMS: &[u8] = b"synthetic atlas terms";
 /// Capture and evidence instant. Reads observe one hour later, after the short validities expire.
 const CAPTURED: i64 = 1_700_000_000;
 const OBSERVED: i64 = CAPTURED + 3_600;
@@ -75,37 +78,38 @@ fn manifests() -> Result<Vec<SourceManifest>, String> {
         ("2.08", AccessState::OperatorControlled),
     ]
     .into_iter()
-    .map(|(id, access)| {
-        let bytes = format!("synthetic atlas source {id}; no publisher bytes");
-        let terms = b"synthetic atlas terms";
-        let content = Digest32::blake3(bytes.as_bytes());
-        Ok(SourceManifest {
-            wire_version: ManifestVersion::V2,
-            resolver: None,
-            source_id: id.to_owned(),
-            tape_lane: "synthetic-atlas".to_owned(),
-            domain: "synthetic".to_owned(),
-            lane: LicenceLane::CoreT0T1,
-            pull_date_utc: CivilDate::new(2023, 11, 14).map_err(err)?,
-            fetched: instant(CAPTURED)?,
-            data_vintage: format!("synthetic-atlas-{}-v1", id.replace('.', "-")),
-            pop_vintage: None,
-            cas_blake3: content,
-            content_sha256: Sha256::digest(bytes.as_bytes()),
-            terms_sha256: Sha256::digest(terms),
-            rights: SourceRights::public_core(content, Digest32::blake3(terms)),
-            edition: None,
-            access,
-            acquisition: None,
-            pii_stripped_attestation: None,
-            freshness: FreshnessState::Current,
-            capture_status: CaptureStatus::Fixture {
-                fixture_id: format!("atlas-skeleton-{id}"),
-                byte_len: bytes.len() as u64,
-            },
-        })
-    })
+    .map(|(id, access)| manifest(id, access))
     .collect()
+}
+
+fn manifest(id: &str, access: AccessState) -> Result<SourceManifest, String> {
+    let bytes = format!("synthetic atlas source {id}; no publisher bytes");
+    let content = Digest32::blake3(bytes.as_bytes());
+    Ok(SourceManifest {
+        wire_version: ManifestVersion::V2,
+        resolver: None,
+        source_id: id.to_owned(),
+        tape_lane: "synthetic-atlas".to_owned(),
+        domain: "synthetic".to_owned(),
+        lane: LicenceLane::CoreT0T1,
+        pull_date_utc: CivilDate::new(2023, 11, 14).map_err(err)?,
+        fetched: instant(CAPTURED)?,
+        data_vintage: format!("synthetic-atlas-{}-v1", id.replace('.', "-")),
+        pop_vintage: None,
+        cas_blake3: content,
+        content_sha256: Sha256::digest(bytes.as_bytes()),
+        terms_sha256: Sha256::digest(TERMS),
+        rights: SourceRights::public_core(content, Digest32::blake3(TERMS)),
+        edition: None,
+        access,
+        acquisition: None,
+        pii_stripped_attestation: None,
+        freshness: FreshnessState::Current,
+        capture_status: CaptureStatus::Fixture {
+            fixture_id: format!("atlas-skeleton-{id}"),
+            byte_len: bytes.len() as u64,
+        },
+    })
 }
 
 /// What the generating rule says about one declared attribute.
@@ -402,24 +406,74 @@ fn identity(selector: &WorldSelector) -> Result<StoreIdentity, String> {
     ))
 }
 
+/// File an artifact and its lineage node in the folder `lane`, as the writer does.
+fn file(
+    lane: &Path,
+    rows: &str,
+    manifest: &[u8],
+    content: &[u8],
+    provenance: &ArtifactProvenance,
+) -> Result<(), String> {
+    let node = provenance.lineage().to_canonical_bytes();
+    for (folder, extension, bytes) in [
+        (rows, rows, content),
+        ("lineage", "bin", node.as_slice()),
+        ("manifests", "json", manifest),
+    ] {
+        fs::create_dir_all(lane.join(folder)).map_err(err)?;
+        let name = format!("{}.{extension}", Digest32::blake3(bytes));
+        fs::write(lane.join(folder).join(name), bytes).map_err(err)?;
+    }
+    Ok(())
+}
+
 /// File `core` where the shipped reader looks for it under `root`, and return its pin.
 fn publish(root: &Path, core: &AssetbaseCore) -> Result<String, String> {
-    let artifacts = root.join("core");
-    fs::create_dir_all(artifacts.join("manifests")).map_err(err)?;
-    fs::create_dir_all(artifacts.join("csv")).map_err(err)?;
-    let manifest = core.digest().to_hex();
-    fs::write(
-        artifacts.join("manifests").join(format!("{manifest}.json")),
-        core.manifest_bytes(),
-    )
-    .map_err(err)?;
-    let content = Digest32::blake3(core.content()).to_hex();
-    fs::write(
-        artifacts.join("csv").join(format!("{content}.csv")),
+    file(
+        &root.join("core"),
+        "csv",
+        &core.manifest_bytes(),
         core.content(),
-    )
-    .map_err(err)?;
-    Ok(manifest)
+        core.provenance(),
+    )?;
+    Ok(core.digest().to_hex())
+}
+
+/// The share-alike layer of `core`: made-up coordinates for its first three sites, from a source of
+/// its own. `odbl-sources.jsonl` lists that source and `odbl-manifest.txt` names the layer.
+fn publish_layer(dir: &Path, core: &AssetbaseCore, producer: Digest32) -> Result<(), String> {
+    let mut source = manifest("4.03", AccessState::BulkDownload)?;
+    source.lane = LicenceLane::OdblT1Sa;
+    source.rights = SourceRights::odbl_t1_sa(
+        source.cas_blake3,
+        Digest32::blake3(TERMS),
+        Digest32::blake3(b"synthetic attribution"),
+    );
+    let listed = CatalogSource::from_snapshot(&source).map_err(err)?;
+    let mut rows = Vec::new();
+    for (site, step) in core.sites().iter().zip(0..3_i32) {
+        let geometry = OdblGeom {
+            source: listed.source.clone(),
+            source_vintage: listed.vintage.clone(),
+            feature: OsmFeatureKind::Way,
+            osm_id: 900_000_001 + u64::from(step.unsigned_abs()),
+            latitude_e7: 300_000_000 + step * 1_000,
+            longitude_e7: -970_000_000 - step * 1_000,
+        };
+        rows.push((site.id, geometry));
+    }
+    let catalog = AssetbaseCatalog::new(vec![listed]).map_err(err)?;
+    let layer = AssetbaseOdbl::build(core, rows, &catalog, producer).map_err(err)?;
+    file(
+        &dir.join("artifacts/odbl"),
+        "jsonl",
+        &layer.manifest_bytes(),
+        layer.content(),
+        layer.provenance(),
+    )?;
+    let line = format!("{}\n", source.to_canonical_json());
+    fs::write(dir.join("odbl-sources.jsonl"), line).map_err(err)?;
+    fs::write(dir.join("odbl-manifest.txt"), layer.digest().to_hex()).map_err(err)
 }
 
 /// Provision `dir` with the `planned` sites and return the one-line JSON summary. Beside them, each
@@ -601,6 +655,7 @@ fn seed(
     fs::write(dir.join("catalog.toml"), worlds.to_toml()).map_err(err)?;
     let manifest = publish(&dir.join("artifacts"), &core)?;
     fs::write(dir.join("manifest.txt"), &manifest).map_err(err)?;
+    publish_layer(dir, &core, producer)?;
     Ok(format!(
         "{{\"ok\":true,\"phase\":\"seed\",\"provenance\":\"Sim\",\"world\":\"{WORLD}\",\"sites\":{count},\"attributes\":{rows},\"claims\":{claims},\"sources\":{},\"lane\":\"CoreT0T1\"}}",
         manifests.len()

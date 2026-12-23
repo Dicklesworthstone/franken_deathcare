@@ -63,6 +63,9 @@
     anchor supplies its descriptive reference model. Reads verify CAS bytes bounded at
     64 KiB per witness and 256 MiB combined. Missing or mismatched models leave the
     interval unsupported (706). The lab's unverified seven-site example stays in its partition.
+  - `open_core` and `open_odbl` authenticate one crossing (`core/csv`, `odbl/jsonl`) by the same pins without a ledger,
+    so they say nothing of its claims. `recorded_lineage` reads the node filed at `<lane>/lineage/<digest>.bin`: `None`
+    when there is none under the digest the contract states, 235 when its bytes are others, 251 when they do not decode.
   - Reads reject writable handles (346), missing/uncommitted/corrupt artifacts or claims (235),
     malformed or oversized inputs (251), and an absent or mismatched producer (514); other
     ledger and atlas refusals retain their code. Symlinked paths, traversal and changed file
