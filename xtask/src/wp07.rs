@@ -836,12 +836,20 @@ fn tape(
     let registration = RegistrationPayload::decode_canonical(&registration)?;
     let (settled, settlement) = find(&forecasts, RecordKind::Resolution)?;
     let settlement = ResolutionPayload::decode_canonical(&settlement)?;
-    let (resolved, resolution) = find(&tape, RecordKind::Resolution)?;
+    // The tape holds its resolutions as tape entries too, told apart from its captures by the body's magic (tape.rs
+    // `record_resolution`, as `reencoded` reads them).
+    let capture = |body: &[u8]| body.starts_with(&FMT_TAPE_MAGIC);
+    let (resolved, resolution) = tape
+        .records
+        .iter()
+        .find(|(record, body)| record.kind == RecordKind::TapeEntry && !capture(body))
+        .cloned()
+        .ok_or("no resolution is on the tape")?;
     let resolution = Resolution::decode_canonical(&resolution)?;
 
     let mut entries = Vec::new();
     for (record, body) in &tape.records {
-        if record.kind == RecordKind::TapeEntry {
+        if record.kind == RecordKind::TapeEntry && capture(body) {
             let entry = TapeEntry::decode_canonical(body)?;
             entries.push((entry.entry_id()?, entry));
         }
