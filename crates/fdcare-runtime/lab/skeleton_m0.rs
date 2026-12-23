@@ -437,6 +437,7 @@ pub fn run_skeleton(dir: &Path, registries: &Path) -> Result<String, String> {
             tag,
             disposition_role,
             destination_digest,
+            t_release,
             &mut NoopCustodyTraceSink,
         )
         .map_err(err)?;

@@ -267,9 +267,10 @@
   - `fdcare-lab --skeleton-m0-run <dir> <registries>` (BD-226, binary-private module `lab/skeleton_m0.rs`): runs
     the M0 Walking Skeleton v0 demonstration trace (`e2e:skeleton-m0`) across all eight §39.1 stages inside the
     sealed Sim world `sim:W-skel-m0` under explicitly `Synthetic` law (`US-TX-PRENEED-2026-SYNTH`), committing
-    register events through `RegisterLedgerEngine`, exercising real two-leg `BilateralCustodyLedger` conservation
-    (`CUSTODY_HARM_MARGIN == 0`, residual `0`), minting a real `FMT-CERT-1` `Exact` replay certificate stored in
-    CAS, and writing `stages.txt` (`demonstration=true`, `replaces_machinery_gate=false`, `consumer_facing_bytes=0`).
+    register events through `RegisterLedgerEngine`. The signed ledger uses the register's release instant
+    and exercises two-leg `BilateralCustodyLedger` conservation
+    (`CUSTODY_HARM_MARGIN == 0`, residual `0`). The run mints a real `FMT-CERT-1` `Exact` replay certificate stored in
+    CAS and writes `stages.txt` (`demonstration=true`, `replaces_machinery_gate=false`, `consumer_facing_bytes=0`).
     It fetches nothing, writes zero consumer-facing bytes, refuses an already-provisioned directory, and replaces
     no machinery gate.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).
