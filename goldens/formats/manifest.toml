@@ -5,7 +5,7 @@ schema = "fdcare.formats_manifest/1"
 format = "golden:formats-m0"
 owner = "§12.4"
 milestone = "M0"
-digest = "8793005972b7c8059ef6caf7617372865c1e013183d74a64713721b5ca6ca490"
+digest = "0dbd0a99d6186da8bcd34d0e17f046f10b874de0f86ba67ac9e4bf29b16e450f"
 
 [[golden]]
 format_id = "FMT-LEDGER-1"
@@ -232,6 +232,14 @@ path = "goldens/formats/FMT-CLOSURE-1.golden.toml"
 blake3 = "6d210ce9788dd5942bfd50f953dfa77a1d2a94f5b76b14ec343c2bf23c7d647c"
 schema_digest = "0d20bceb5ebf5766de20e2ffb3b0aeb5f94ea7cab6cdac8f6dcb86a84c539861"
 source_digest = "f1a0906dcc2fdee73cc39fcabb66833f8c770e19986a7b19b4082153c2724d02"
+
+[[golden]]
+format_id = "FMT-ISSUER-MIRROR-1"
+kind = "text_csv"
+path = "goldens/formats/FMT-ISSUER-MIRROR-1.golden.toml"
+blake3 = "6e94b640e49bbbdc1fef8b42267c0f7d9d28b9d7ff47f194168d1c53707536a4"
+schema_digest = "d71c7dfc0668a7f9d6e5d3a31d0eaa3947e3fac571bd60a51146eb26f11458be"
+source_digest = "83a7a9f6d4cc8db1185e93deada9aedcab535b0219bf9a2d656770c2a9be8492"
 
 [[golden]]
 format_id = "FMT-ASSETBASE-CORE-1"
