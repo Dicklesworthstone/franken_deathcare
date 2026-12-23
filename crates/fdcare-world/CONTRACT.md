@@ -364,6 +364,13 @@
     (provider-scoped `(OperatorId, CaseId)`), `LineageEventId`, `CaseEvent`, `CustodyEvent`, `CustodyState`,
     `CustodyLocation`, `RemainsForm`, `DiscrepancyKind`, `SplitChildSpec`, `TransformOutputSpec`, `SpaceEvent`,
     `ContractEvent`, `ContractStatusTag`, `SimMaturityEvidence`, `TrustEvent`, `TrustKindTag`.
+  - M0 contract cohorts accept two exact ASCII series. The quarterly trust series
+    (`2026Q1-65_74-F-TRUST`) uses Q1 through Q4, a ten-year band starting in 5
+    and `F` or `M`. The annual preneed series (`age-70-79-v2026-preneed`) uses
+    a ten-year band starting in 0 and no sex field. Both bounds have two digits
+    and each vintage is a four-digit year. Product and period classify the contract.
+    Only age band and sex describe a cohort member (INV-PN-5). The generic S0
+    opaque ID and its wire encoding are unchanged.
   - Contract wire tags 1 through 4 retain their original bytes. Tag 5, `ObserveSimMaturity`,
     records a completed match as a Sim input only. Its beneficiary, full provider case, decedent,
     occurrence, evidence and performed act stay bound to one contract. The act must follow both
@@ -565,8 +572,10 @@
 - `FDCARE-REF-153` (`InfeasibleItinerary`, exit 3): demand exceeds available internal + trade capacity; returns
   `InfeasibilityWitness` naming demand, capacity, deficit, and affected cases; fix:
   `fdcare ops card <cand> --witness`.
-- `FDCARE-REF-175` (`CohortKeyPiiField`, exit 7): direct identifier inside contract `CohortKey`; fix:
-  age band + sex only.
+- `FDCARE-REF-175` (`CohortKeyPiiField`, exit 7) rejects an unapproved cohort
+  in typed projection and canonical contract decoding. Use an aggregate series
+  above. No trimming or normalization occurs. Explicit register PII markers
+  retain refusal 215 and take precedence.
 - `FDCARE-REF-176` (`PaymentAllocationInvalid`, exit 3): duplicate contract/payment or payment on closed contract;
   fix: cite a valid award or commitment.
 - `FDCARE-REF-179` (`MaturityMatchUnattested`, exit 3): contract maturity missing performed act attestation; fix:

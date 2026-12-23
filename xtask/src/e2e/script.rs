@@ -5225,7 +5225,7 @@ pub fn wp13_m0_e2e_script() -> Script {
             expect,
         )
     };
-    let mut maturity_expect = Expect::ok()
+    let sim_contract = Expect::ok()
         .with_json_path("/role", JsonValue::str("sim-input"))
         .and_then(|e| {
             e.with_json_path(
@@ -5238,8 +5238,27 @@ pub fn wp13_m0_e2e_script() -> Script {
                 ),
             )
         })
-        .expect("maturity source identity")
-        .with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
+        .expect("contract source identity");
+    let mut cohort_expect = sim_contract
+        .clone()
+        .with_json_path("/initial_series", JsonValue::str("age-70-79-v2026-preneed"))
+        .and_then(|e| e.with_json_path("/retry_series", JsonValue::str("2026Q2-75_84-M-TRUST")))
+        .expect("contract cohort identities")
+        .with_evidence(PathPat::Exact("wp13/cohort.json".to_owned()));
+    for (path, value) in [
+        ("/rejected", 175),
+        ("/exit", 7),
+        ("/rights_after_refusal", 1),
+        ("/rights", 2),
+        ("/contracts", 2),
+        ("/space_events", 6),
+    ] {
+        cohort_expect = cohort_expect
+            .with_json_path(path, JsonValue::Int(value))
+            .expect("contract cohort replay expectation");
+    }
+    let mut maturity_expect =
+        sim_contract.with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
     for (path, value) in [
         ("/rejected_179", 5),
         ("/replacement", 176),
@@ -5550,6 +5569,7 @@ pub fn wp13_m0_e2e_script() -> Script {
             ),
             bare_step("holding-recovery-cli", "holding-recovery", recovery_expect),
             bare_step("performed-contract-maturity", "contract-maturity", maturity_expect),
+            bare_step("aggregate-contract-cohort", "contract-cohort", cohort_expect),
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,

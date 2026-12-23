@@ -210,6 +210,11 @@
     with the same local case number. It checks the unchanged anchor after every refusal,
     retries the payment and match together, then reopens all three cuts including settlement.
     It distinguishes the performed, effective and registered times in `wp13/maturity.json`.
+    The `aggregate-contract-cohort` step rejects an unapproved cohort in a mixed
+    space and contract operation (175, exit 7). It checks the original heads,
+    event counts, right and stored bytes, then retries the same operation ID.
+    Cold projections and every file must match a clean control. The public
+    results in `wp13/cohort.json` identify both accepted aggregate series.
     The `holding-recovery-cli` step runs `fdcare-lab` out of process against two fresh Sim
     partitions, then verifies the compiled `case show` and `ops snapshot` envelopes. The
     comparisons include the exact recovery times, custody digest, occupancy, the independent

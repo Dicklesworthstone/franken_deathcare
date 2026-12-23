@@ -1185,6 +1185,8 @@ impl RegisterPayload {
                 (Self::Space(ev), rest)
             }
             RegisterCellKind::Contract => {
+                // Preserve 215 ahead of the narrower cohort refusal, including direct decodes.
+                audit_payload_bytes_for_pii(cell, input)?;
                 let (ev, rest) = decode_contract_event(body)?;
                 (Self::Contract(ev), rest)
             }
@@ -1568,26 +1570,64 @@ pub fn audit_payload_bytes_for_pii(
     Ok(())
 }
 
+fn invalid_cohort(contract: ContractId) -> RegisterRefusal {
+    RegisterRefusal::CohortKeyPiiField {
+        contract,
+        detail: "use the registered aggregate age band, optional sex and product vintage only"
+            .to_owned(),
+    }
+}
+
+// M0's two existing series use different decade boundaries. Compare the complete ASCII
+// spelling, including fixed separators. Neither the opaque slug codec nor an absence of
+// familiar PII markers grants permission to add a dimension (INV-PN-5).
 fn validate_cohort_key_no_pii(
     contract: ContractId,
     cohort: &CohortKey,
 ) -> Result<(), RegisterRefusal> {
-    let raw = cohort.as_str();
-    let lower = raw.to_ascii_lowercase();
-    if raw.contains('@')
-        || lower.contains("name=")
-        || lower.contains("dob=")
-        || lower.contains("ssn=")
-        || lower.contains("addr=")
-        || lower.contains("t3_")
-    {
-        return Err(RegisterRefusal::CohortKeyPiiField {
-            contract,
-            detail: "cohort key may carry age-band, sex, vintage, and product tokens only"
-                .to_owned(),
-        });
+    fn vintage(year: &str) -> bool {
+        matches!(
+            year.as_bytes(),
+            [b'1'..=b'9', b'0'..=b'9', b'0'..=b'9', b'0'..=b'9']
+        )
     }
-    Ok(())
+    fn decade(low: &str, high: &str, start: u8) -> bool {
+        let two_digits = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit());
+        two_digits(low)
+            && two_digits(high)
+            && low.as_bytes()[1] == start
+            && low
+                .parse::<u8>()
+                .is_ok_and(|n| high.parse::<u8>() == Ok(n + 9))
+    }
+
+    let mut fields = cohort.as_str().split('-');
+    let permitted = match (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) {
+        (Some(period), Some(band), Some("F" | "M"), Some("TRUST"), None) => {
+            period.split_once('Q').is_some_and(|(year, quarter)| {
+                vintage(year) && matches!(quarter, "1" | "2" | "3" | "4")
+            }) && band
+                .split_once('_')
+                .is_some_and(|(low, high)| decade(low, high, b'5'))
+        }
+        (Some("age"), Some(low), Some(high), Some(period), Some("preneed")) => {
+            fields.next().is_none()
+                && period.strip_prefix('v').is_some_and(vintage)
+                && decade(low, high, b'0')
+        }
+        _ => false,
+    };
+    if permitted {
+        Ok(())
+    } else {
+        Err(invalid_cohort(contract))
+    }
 }
 
 // ============================================================================
@@ -6748,7 +6788,8 @@ fn decode_contract_event(input: &[u8]) -> Result<(ContractEvent, &[u8]), Registe
                 PriceListDigest::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
             let (contract_total, rest) = dec_positive_money(rest, cell)?;
             let (cohort, rest) =
-                CohortKey::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
+                CohortKey::decode_canonical(rest).map_err(|_| invalid_cohort(contract))?;
+            validate_cohort_key_no_pii(contract, &cohort)?;
             let (act_ref, rest) =
                 Digest32::decode_canonical(rest).map_err(|e| invalid_id(cell, e))?;
             let (at, rest) = dec_instant(rest, cell, "at")?;

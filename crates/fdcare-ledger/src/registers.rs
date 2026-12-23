@@ -22,11 +22,13 @@ use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::hash::Blake3;
 use fdcare_world::registers::{
     CaseEvent, ContractEvent, ContractStatusTag, CustodyEvent, CustodyState, NoopRegisterTraceSink,
-    RegisterCellKind, RegisterPayload, RegisterRefusal, SpaceEvent, TrustEvent,
-    WorldRegisterProjection, audit_payload_bytes_for_pii, payload_bytes_digest,
+    REGISTER_CELL_MAGIC, RegisterCellKind, RegisterPayload, RegisterRefusal, SpaceEvent,
+    TrustEvent, WorldRegisterProjection, audit_payload_bytes_for_pii, payload_bytes_digest,
 };
 
-use crate::cas::{MetadataContract, RetentionClass};
+use crate::cas::{
+    MetadataContract, MetadataLabelFailure, RetentionClass, scan_for_direct_identifiers,
+};
 use crate::ledger::{
     Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader,
     LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport, PlannedCellWrite,
@@ -75,7 +77,7 @@ pub const fn register_kind_for_cell(cell: CellId) -> Option<RegisterCellKind> {
 }
 
 /// Combined refusal type surfacing either a K-layer register invariant refusal (`120..129`,
-/// `130..135`, `140..142`, `175..179`, `215`, `750..754`) or an S1 ledger refusal (`215`, `216`,
+/// `130..135`, `140..142`, `175..179`, `215`, `750..754`) or an S1 ledger refusal (`175`, `215`, `216`,
 /// `220..221`, `230..236`, `243`, `244`, `248`, `618`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RegisterLedgerError {
@@ -129,6 +131,7 @@ impl From<LedgerRefusal> for RegisterLedgerError {
 /// Build the exact `ADR-LEDGER-06` / `INV-ID-4` [`MetadataContract`] for a typed register payload,
 /// explicitly binding every persistent pseudonymous key (`CaseId`, `TenantDecedentKey`,
 /// `TenantPartyKey`, `RemainsUnitId`, `TagDigest`) to its registered retention class.
+/// This describes the required labels. The ledger checks the actual encoded body independently.
 #[must_use]
 pub fn metadata_for_register_payload(payload: &RegisterPayload) -> MetadataContract {
     match payload {
@@ -260,6 +263,123 @@ pub fn metadata_for_register_payload(payload: &RegisterPayload) -> MetadataContr
     }
 }
 
+fn decode_register_body(
+    cell: CellId,
+    at: Option<(CellId, u64)>,
+    bytes: &[u8],
+) -> Result<RegisterPayload, LedgerRefusal> {
+    if let Some(detector) = scan_for_direct_identifiers(bytes) {
+        return Err(LedgerRefusal::PiiInRegister { cell, detector });
+    }
+    let kind = register_kind_for_cell(cell).ok_or_else(|| LedgerRefusal::InvalidInput {
+        detail: "register payload outside a register cell".to_owned(),
+    })?;
+    let payload = audit_payload_bytes_for_pii(kind, bytes)
+        .and_then(|()| RegisterPayload::decode_canonical(bytes))
+        .map_err(|err| match err {
+            RegisterRefusal::CohortKeyPiiField { .. } => LedgerRefusal::CohortKeyPiiField { at },
+            RegisterRefusal::PiiInRegister { .. } => LedgerRefusal::PiiInRegister {
+                cell,
+                detector: "register_schema_pii_audit",
+            },
+            _ => LedgerRefusal::InvalidInput {
+                detail: format!("invalid {} payload at {at:?}: {err}", cell.canonical_id()),
+            },
+        })?;
+    if payload.cell_kind() != kind {
+        return Err(LedgerRefusal::InvalidInput {
+            detail: format!(
+                "register cell mismatch at {at:?} on {}",
+                cell.canonical_id()
+            ),
+        });
+    }
+    Ok(payload)
+}
+
+fn validate_contract_metadata(
+    payload: &RegisterPayload,
+    metadata: &MetadataContract,
+) -> Result<(), LedgerRefusal> {
+    if let Some(detector) = scan_for_direct_identifiers(metadata.purpose.as_bytes()) {
+        return Err(LedgerRefusal::PiiInRegister {
+            cell: CellId::Contract,
+            detector,
+        });
+    }
+    let required = metadata_for_register_payload(payload);
+    let reason = if metadata.label != required.label || !metadata.carries_pseudonymous_keys {
+        MetadataLabelFailure::MissingProtectedLabel
+    } else if metadata.purpose != required.purpose {
+        MetadataLabelFailure::MissingPurpose
+    } else if metadata.retention != required.retention {
+        MetadataLabelFailure::MissingRetentionClass
+    } else {
+        return Ok(());
+    };
+    Err(LedgerRefusal::MetadataUnlabelled {
+        cell: CellId::Contract,
+        reason,
+    })
+}
+
+// The generic ledger also carries non-register bodies. A canonical contract remains a
+// contract even if a low-level caller changes the destination or supplies its own label.
+fn contract_frame(cell: CellId, bytes: &[u8]) -> bool {
+    bytes.starts_with(&REGISTER_CELL_MAGIC)
+        && (cell == CellId::Contract || bytes.get(6) == Some(&RegisterCellKind::Contract.tag()))
+}
+
+pub(crate) fn validate_contract_write(
+    cell: CellId,
+    at: Option<(CellId, u64)>,
+    bytes: &[u8],
+    metadata: &MetadataContract,
+) -> Result<(), LedgerRefusal> {
+    if contract_frame(cell, bytes) {
+        let payload = decode_register_body(cell, at, bytes)?;
+        validate_contract_metadata(&payload, metadata)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_contract_cas(cell: CellId, bytes: &[u8]) -> Result<(), LedgerRefusal> {
+    if contract_frame(cell, bytes) {
+        decode_register_body(cell, None, bytes)?;
+    }
+    Ok(())
+}
+
+/// Verify the actual referenced body, even when the caller supplies empty request
+/// bytes. Retain only a header for unrelated blobs. The header itself may straddle chunks.
+pub(crate) fn verify_stored_contract_write<S: Store>(
+    store: &S,
+    world: WorldKind,
+    cell: CellId,
+    at: Option<(CellId, u64)>,
+    digest: Digest32,
+    metadata: &MetadataContract,
+) -> Result<(), LedgerRefusal> {
+    const HEADER: usize = 7;
+    let mut bytes = Vec::with_capacity(HEADER);
+    let length = crate::cas::verify_stored_cas_chunks(store, world, cell, digest, |part| {
+        let prefix = HEADER.saturating_sub(bytes.len()).min(part.len());
+        bytes.extend_from_slice(&part[..prefix]);
+        if bytes.len() >= HEADER && contract_frame(cell, &bytes) {
+            let space = crate::cas::MAX_CAS_OBJECT_BYTES.saturating_sub(bytes.len());
+            let remaining = &part[prefix..];
+            bytes.extend_from_slice(&remaining[..space.min(remaining.len())]);
+        }
+    })?;
+    if contract_frame(cell, &bytes) && length > bytes.len() as u64 {
+        return Err(LedgerRefusal::OversizeFrame {
+            len: u32::try_from(length).unwrap_or(u32::MAX),
+            max: crate::cas::MAX_CAS_OBJECT_BYTES as u32,
+        });
+    }
+    validate_contract_write(cell, at, &bytes, metadata)
+}
+
 // ============================================================================
 // Exact ReplayKernels for Individual Register Cells and Unified 5-Cell Replay
 // ============================================================================
@@ -337,34 +457,7 @@ impl ReplayKernel for SingleCellRegisterKernel {
                 ),
             });
         }
-        audit_payload_bytes_for_pii(self.cell_kind, body_bytes).map_err(|e| {
-            LedgerRefusal::PiiInRegister {
-                cell: self.target_cell,
-                detector: match e {
-                    RegisterRefusal::PiiInRegister { .. } => "register_schema_pii_audit",
-                    _ => "register_pii_audit",
-                },
-            }
-        })?;
-        let payload = RegisterPayload::decode_canonical(body_bytes).map_err(|e| {
-            LedgerRefusal::InvalidInput {
-                detail: format!(
-                    "invalid {} payload at seq {}: {e}",
-                    self.target_cell.canonical_id(),
-                    record.seq
-                ),
-            }
-        })?;
-        if payload.cell_kind() != self.cell_kind {
-            return Err(LedgerRefusal::InvalidInput {
-                detail: format!(
-                    "cell mismatch at {}#{}: payload says {}",
-                    self.target_cell.canonical_id(),
-                    record.seq,
-                    payload.cell_kind()
-                ),
-            });
-        }
+        decode_register_body(record.cell, Some((record.cell, record.seq)), body_bytes)?;
         let rec_digest = record.digest()?;
         let p_digest = payload_bytes_digest(body_bytes);
         self.running
@@ -658,7 +751,10 @@ impl FiveRegisterReplayKernel {
     /// complete published register subset, including per-cell order, against the
     /// committed journal's actual write plan. Also detect a crash before its first
     /// publication, when there is no staged domain record to trigger the pair guard.
-    fn validate_publications(&self, ordered: &[StagedReplayEntry]) -> Result<(), RegisterRefusal> {
+    fn validate_publications(
+        &self,
+        ordered: &[StagedReplayEntry],
+    ) -> Result<(), RegisterLedgerError> {
         let mut published: BTreeMap<u64, Vec<&StagedReplayEntry>> = BTreeMap::new();
         for entry in ordered {
             published.entry(entry.opj_seq).or_default().push(entry);
@@ -700,7 +796,7 @@ impl FiveRegisterReplayKernel {
                         .collect::<Vec<_>>()
                 || specs.len() != records.len()
             {
-                return Err(refusal());
+                return Err(refusal().into());
             }
             specs.sort_by_key(|spec| {
                 cell_apply_priority(register_kind_for_cell(spec.cell).expect("filtered"))
@@ -708,7 +804,10 @@ impl FiveRegisterReplayKernel {
             records.sort_by_key(|entry| (cell_apply_priority(entry.cell), entry.cell_seq));
             for (spec, entry) in specs.into_iter().zip(records) {
                 if !matches_planned_publication(&entry.record, spec, seq) {
-                    return Err(refusal());
+                    return Err(refusal().into());
+                }
+                if spec.cell == CellId::Contract {
+                    validate_contract_metadata(&entry.payload, &spec.metadata)?;
                 }
             }
         }
@@ -719,7 +818,8 @@ impl FiveRegisterReplayKernel {
                 return Err(RegisterRefusal::IdentityChainBroken {
                     detail: "interment records require an authenticated atomic write plan"
                         .to_owned(),
-                });
+                }
+                .into());
             }
         }
         Ok(())
@@ -770,30 +870,8 @@ impl ReplayKernel for FiveRegisterReplayKernel {
         let Some(kind) = register_kind_for_cell(record.cell) else {
             return Ok(());
         };
-        audit_payload_bytes_for_pii(kind, body_bytes).map_err(|_| {
-            LedgerRefusal::PiiInRegister {
-                cell: record.cell,
-                detector: "five_register_replay_pii_guard",
-            }
-        })?;
-        let payload = RegisterPayload::decode_canonical(body_bytes).map_err(|e| {
-            LedgerRefusal::InvalidInput {
-                detail: format!(
-                    "cannot decode {}#{}: {e}",
-                    record.cell.canonical_id(),
-                    record.seq
-                ),
-            }
-        })?;
-        if payload.cell_kind() != kind {
-            return Err(LedgerRefusal::InvalidInput {
-                detail: format!(
-                    "payload kind {} disagrees with ledger cell {}",
-                    payload.cell_kind(),
-                    record.cell.canonical_id()
-                ),
-            });
-        }
+        let payload =
+            decode_register_body(record.cell, Some((record.cell, record.seq)), body_bytes)?;
         let opj_seq = record
             .deps
             .iter()

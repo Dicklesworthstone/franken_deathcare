@@ -304,7 +304,7 @@ impl fmt::Display for CellId {
 }
 
 // ============================================================================
-// Refusals (catalogue codes 215, 216, 232, 235, 244 + operational guards)
+// Refusals (catalogue codes 175, 215, 216, 232, 235, 244 + operational guards)
 // ============================================================================
 
 /// Local refusal enum for `fdcare-ledger` (migrated onto `fdcare-core::refusal::Refusal`
@@ -332,6 +332,8 @@ pub enum LedgerRefusal {
         target: WorldKind,
         source: WorldKind,
     },
+    /// `FDCARE-REF-175` (exit 7). Keep the verified source location, never the cohort token.
+    CohortKeyPiiField { at: Option<(CellId, u64)> },
     /// `FDCARE-REF-215` (`PiiInRegister`, exit `7`): direct personal identifier detected
     /// in register or CAS payload (`INV-P10`, `INV-LEDGER-5`).
     PiiInRegister {
@@ -410,7 +412,7 @@ pub enum LedgerRefusal {
 }
 
 impl LedgerRefusal {
-    /// Catalogue numeric refusal code (`215`, `216`, `220`, `221`, `230`, `231`, `232`, `233`,
+    /// Catalogue numeric refusal code (`175`, `215`, `216`, `220`, `221`, `230`, `231`, `232`, `233`,
     /// `235`, `236`, `243`, `244`, `248`, `618`).
     #[must_use]
     pub const fn code(&self) -> u16 {
@@ -429,6 +431,7 @@ impl LedgerRefusal {
             Self::ReplayDivergence { .. } => 236,
             Self::ProjectionAsAuthority { .. } => 243,
             Self::CrossWorldMerge { .. } => 244,
+            Self::CohortKeyPiiField { .. } => 175,
             Self::PiiInRegister { .. } => 215,
             Self::MetadataUnlabelled { .. } => 216,
             Self::OversizeFrame { .. } | Self::InvalidInput { .. } => 248,
@@ -450,6 +453,7 @@ impl LedgerRefusal {
             Self::ProjectionAsAuthority { .. } => "ProjectionAsAuthority",
             Self::DanglingReference { .. } => "DanglingReference",
             Self::CrossWorldMerge { .. } => "CrossWorldMerge",
+            Self::CohortKeyPiiField { .. } => "CohortKeyPiiField",
             Self::PiiInRegister { .. } => "PiiInRegister",
             Self::MetadataUnlabelled { .. } => "MetadataUnlabelled",
             Self::WriterConflict { .. } => "WriterConflict",
@@ -482,7 +486,8 @@ impl LedgerRefusal {
             | Self::CrossWorldMerge { .. }
             | Self::OversizeFrame { .. }
             | Self::InvalidInput { .. } => 3,
-            Self::PiiInRegister { .. }
+            Self::CohortKeyPiiField { .. }
+            | Self::PiiInRegister { .. }
             | Self::MetadataUnlabelled { .. }
             | Self::SealedCellForbidden { .. } => 7,
         }
@@ -544,6 +549,12 @@ impl LedgerRefusal {
                 cell.canonical_id()
             ),
             Self::CrossWorldMerge { .. } => "worlds never merge (INV-P3)".to_string(),
+            Self::CohortKeyPiiField { at } => {
+                let location = at.map_or_else(String::new, |(cell, seq)| {
+                    format!(" ({}#{seq})", cell.canonical_id())
+                });
+                format!("use only approved aggregate contract cohorts{location} (INV-PN-5)")
+            }
             Self::PiiInRegister { .. } => {
                 "write the TenantDecedentKey only; personal data stay in the tenant vault (INV-P10)"
                     .to_string()
@@ -4832,6 +4843,16 @@ impl LedgerWriter {
             return Err(err);
         }
 
+        if let Err(err) = crate::registers::validate_contract_write(
+            self.cell,
+            None,
+            &req.body_bytes,
+            &req.metadata,
+        ) {
+            self.emit_refusal(sink, Some(self.next_seq), &err);
+            return Err(err);
+        }
+
         // 5. Protected pseudonymous metadata guard (ADR-LEDGER-06 / INV-ID-4, refusal 216).
         if let Err(reason) = validate_metadata_contract(&req.metadata, &req.body_bytes) {
             let err = LedgerRefusal::MetadataUnlabelled {
@@ -4857,7 +4878,17 @@ impl LedgerWriter {
                 compute_cas_digest(&req.body_bytes)
             }
             Some(digest) => {
-                verify_stored_cas_body(store, self.world, self.cell, digest)?;
+                if let Err(err) = crate::registers::verify_stored_contract_write(
+                    store,
+                    self.world,
+                    self.cell,
+                    None,
+                    digest,
+                    &req.metadata,
+                ) {
+                    self.emit_refusal(sink, Some(self.next_seq), &err);
+                    return Err(err);
+                }
                 digest
             }
         };
@@ -5529,6 +5560,7 @@ impl CommitSequencer {
                     detector,
                 });
             }
+            crate::registers::validate_contract_write(w.cell, None, &w.body_bytes, &w.metadata)?;
             if let Err(reason) = validate_metadata_contract(&w.metadata, &w.body_bytes) {
                 return Err(LedgerRefusal::MetadataUnlabelled {
                     cell: w.cell,
@@ -5800,6 +5832,18 @@ impl CommitSequencer {
                         detail: "recovery write plan cannot publish into CELL-OPJ".to_owned(),
                         quarantined: false,
                     });
+                }
+                // Validate the whole historical contract plan before republishing any suffix.
+                // Keep its authenticated source intact and attribute refusal to the journal.
+                if spec.cell == CellId::Contract {
+                    crate::registers::verify_stored_contract_write(
+                        store,
+                        self.world,
+                        spec.cell,
+                        Some((CellId::OperationJournal, opj_rec.seq)),
+                        spec.body_digest,
+                        &spec.metadata,
+                    )?;
                 }
                 touched_cells.insert(spec.cell);
             }

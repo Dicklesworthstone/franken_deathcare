@@ -89,6 +89,14 @@
       committed through lower-level storage APIs. It matches every planned register publication against the
       committed journal's exact bodies, record kinds, clocks, dependencies and within-cell order; partial
       publication, including a crash before the first write, cannot appear as a complete operation.
+    - Contract admission checks the actual register frame before staging any member of a
+      mixed operation, storing a chunked body or using a pre-stored CAS reference. The
+      contract purpose, retention and protected label must match the typed event.
+      Refusal 215 for direct identifiers takes precedence over an invalid cohort
+      (175, exit 7). Both replay kernels identify the offending cell and sequence
+      without echoing the cohort. Recovery checks contract bodies and metadata before
+      republishing any missing suffix and attributes a legacy refusal to its journal
+      sequence. Authenticated source bytes remain available for integrity verification.
     - M0 contract matching uses the same domain checks before sequencing and on cold replay.
       The observation, match and fulfilment require a committed operation in Sim and effective
       times no later than the earliest possible ledger registration. `FiveRegisterReplayKernel::for_world`

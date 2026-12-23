@@ -635,6 +635,9 @@ pub fn put_cas_chunked_with_size<S: crate::ledger::Store>(
         });
     }
 
+    // Inspect the complete register frame before the first durable chunk. A field
+    // or even its framing may straddle chunk boundaries.
+    crate::registers::validate_contract_cas(cell_for_errors, bytes)?;
     let mut chunk_digests = Vec::new();
     let mut chunks_written = 0usize;
     let mut chunks_deduped = 0usize;
@@ -925,6 +928,18 @@ pub fn verify_stored_cas_body<S: crate::ledger::Store>(
     cell: crate::ledger::CellId,
     expected_digest: Digest32,
 ) -> Result<u64, crate::ledger::LedgerRefusal> {
+    verify_stored_cas_chunks(store, world, cell, expected_digest, |_| {})
+}
+
+/// Observe verified chunks in order without a second read. Consumers must discard
+/// any buffered data if final length or integrity verification fails.
+pub(crate) fn verify_stored_cas_chunks<S: crate::ledger::Store>(
+    store: &S,
+    world: fdcare_core::ids::WorldKind,
+    cell: crate::ledger::CellId,
+    expected_digest: Digest32,
+    mut observe: impl FnMut(&[u8]),
+) -> Result<u64, crate::ledger::LedgerRefusal> {
     let raw = store
         .read_cas_object(world, expected_digest)?
         .ok_or_else(|| crate::ledger::LedgerRefusal::DigestMismatch {
@@ -934,6 +949,7 @@ pub fn verify_stored_cas_body<S: crate::ledger::Store>(
         })?;
 
     if verify_cas_bytes(expected_digest, &raw).is_ok() {
+        observe(&raw);
         return Ok(raw.len() as u64);
     }
 
@@ -977,6 +993,7 @@ pub fn verify_stored_cas_body<S: crate::ledger::Store>(
                 quarantined: false,
             });
         }
+        observe(&chunk_bytes);
         observed_bytes = observed_bytes
             .checked_add(chunk_bytes.len() as u64)
             .ok_or_else(|| crate::ledger::LedgerRefusal::DigestMismatch {

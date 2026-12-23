@@ -2,7 +2,7 @@
 //!
 //! Pure `std`-only test harness driving the compiled `xtask` and `fdcare` binaries against real
 //! on-disk five-cell register persistence (`Wp13FsStore`), zero mocks, zero network, zero PII:
-//! - runs `xtask e2e wp-13-m0` and verifies all 39 steps of `target/test-logs/wp-13-m0.jsonl`
+//! - runs `xtask e2e wp-13-m0` and verifies all 40 steps of `target/test-logs/wp-13-m0.jsonl`
 //!   (BD-049 five register cells & `proptest:registers-append-only` -> BD-050 two-leg bilateral
 //!   custody + `GATE-CUSTODY-00` + `KA-DC-8` + `CUSTODY_HARM_MARGIN == 0` + BD-026 `LegalClock` +
 //!   BD-008 `AuthzEngine` -> live `fdcare why 342` -> cross-component negatives `342`/`114`/`109`/
@@ -128,8 +128,8 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         log_path.display()
     );
     assert_eq!(summary.seed, 13, "log={}", log_path.display());
-    assert_eq!(summary.steps, 39, "log={}", log_path.display());
-    assert_eq!(summary.passed, 39, "log={}", log_path.display());
+    assert_eq!(summary.steps, 40, "log={}", log_path.display());
+    assert_eq!(summary.passed, 40, "log={}", log_path.display());
     assert_eq!(summary.failed, 0, "log={}", log_path.display());
     assert!(
         summary.failed_assertions.is_empty(),
@@ -196,6 +196,7 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         "hard-rule-real-lane-closed-325",
         "holding-recovery-cli",
         "performed-contract-maturity",
+        "aggregate-contract-cohort",
     ];
     let observed_names: Vec<&str> = steps.iter().map(|s| s.step.as_str()).collect();
     assert_eq!(
@@ -319,6 +320,32 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
                 fields.get("json_path").and_then(JsonValue::as_str) == Some(key)
                     && fields.get("value") == Some(&JsonValue::Int(expected))
             })));
+    }
+    let cohort = &steps[39];
+    assert_eq!(cohort.exit_code, 0);
+    assert!(
+        cohort
+            .evidence_paths
+            .iter()
+            .any(|p| p == "wp13/cohort.json")
+    );
+    for (path, expected) in [
+        ("/rejected", 175),
+        ("/exit", 7),
+        ("/rights_after_refusal", 1),
+        ("/rights", 2),
+        ("/contracts", 2),
+        ("/space_events", 6),
+    ] {
+        assert!(cohort.assertions.iter().any(|a| a.ok
+            && a.expect == a.observed
+            && a.observed.as_object().is_some_and(|fields| {
+                fields.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                    && fields.get("value") == Some(&JsonValue::Int(expected))
+            })));
+    }
+    for output in [&log_text, &stdout, &stderr] {
+        assert!(!output.contains("Zzsynthetic Qqexcluded"));
     }
     let expected_refusals: [(usize, i32, &str); 34] = [
         (3, 6, "FDCARE-REF-342"),

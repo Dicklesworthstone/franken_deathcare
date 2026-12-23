@@ -141,6 +141,7 @@ pub fn wp13_usage() -> &'static str {
        bd049-registers [--out <rel>] [--omit-output]\n\
        holding-recovery\n\
        contract-maturity\n\
+       contract-cohort\n\
        register-operation-retry\n\
        bd050-custody --registers <rel> [--out <rel>] [--give-leg-out <rel>] [--omit-output]\n\
        fdcare-why --code <u16>\n\
@@ -207,6 +208,10 @@ pub fn execute_wp13_subcommand_in_sandbox(
 
     match step {
         "register-operation-retry" => match check_register_retry(world_dir, repo_root, seed) {
+            Ok(report) => (0, format!("{report}\n"), String::new()),
+            Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
+        },
+        "contract-cohort" => match check_contract_cohort(world_dir, repo_root, seed) {
             Ok(report) => (0, format!("{report}\n"), String::new()),
             Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
         },
@@ -1179,6 +1184,231 @@ fn verified_intake<'a>(
 }
 
 /// The same local case number at two providers is not the same episode.
+// Read only the two small, isolated Sim partitions created by this step. Including
+// CAS objects detects orphaned writes that a head-only comparison would miss.
+fn cohort_store_files(
+    root: &Path,
+    marker: &str,
+) -> Result<BTreeMap<PathBuf, Digest32>, Box<dyn std::error::Error>> {
+    let mut files = BTreeMap::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            let ty = item.file_type()?;
+            let path = item.path();
+            let relative = path.strip_prefix(root)?;
+            if relative.to_string_lossy().contains(marker) {
+                return Err("refused value in evidence path".into());
+            }
+            if ty.is_dir() {
+                dirs.push(path);
+            } else if ty.is_file() {
+                let bytes = fs::read(&path)?;
+                if bytes
+                    .windows(marker.len())
+                    .any(|part| part == marker.as_bytes())
+                {
+                    return Err("refused value in persisted register evidence".into());
+                }
+                files.insert(relative.to_path_buf(), Digest32::blake3(&bytes));
+            } else {
+                return Err("unexpected file type in Sim register evidence".into());
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn check_contract_cohort(
+    world_dir: &Path,
+    repo_root: &Path,
+    seed: u64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    use fdcare_ledger::ledger::VecTraceSink;
+    const MARKER: &str = "Zzsynthetic Qqexcluded";
+    let keys = derive_key_seed(seed);
+    let tenant = TenantId::mint(WP13_TENANT_SLUG)?;
+    let make_batch =
+        |n: u64, key: &str| -> Result<Vec<RegisterPayload>, Box<dyn std::error::Error>> {
+            let location = SpaceId::new(SiteId::mint(WP13_SITE_ID), SectionId::mint(n), 177);
+            let at = DcInstant::from_micros;
+            let holder = sim_party_key(seed, n);
+            let shift = i64::try_from(n)? * 10;
+            Ok(vec![
+                RegisterPayload::Space(SpaceEvent::DevelopSpace {
+                    space: location,
+                    capacity: 1,
+                    project_id: 177,
+                    at: at(shift),
+                }),
+                RegisterPayload::Space(SpaceEvent::DesignateSaleable {
+                    space: location,
+                    act_ref: sim_digest(b"designation", seed, n),
+                    at: at(shift + 1),
+                }),
+                RegisterPayload::Space(SpaceEvent::IssueRight {
+                    right: RightId::mint(n),
+                    space: location,
+                    holder,
+                    contract: None,
+                    slots: 1,
+                    act_ref: sim_digest(b"sale", seed, n),
+                    at: at(shift + 2),
+                }),
+                RegisterPayload::Contract(ContractEvent::ExecuteContract {
+                    contract: ContractId::mint(n),
+                    operator: OperatorId::mint(WP13_OPERATOR_ID),
+                    purchaser: holder,
+                    beneficiary: sim_party_key(seed, n + 10),
+                    edition: EditionId::mint("ED-US-TX-2026-V1")?,
+                    price_list: PriceListDigest::from_digest(sim_digest(b"price", seed, 1)),
+                    contract_total: usd_positive(500),
+                    cohort: CohortKey::mint(key)?,
+                    act_ref: sim_digest(b"execution", seed, n),
+                    at: at(shift + 3),
+                }),
+            ])
+        };
+    let initial = make_batch(1, "age-70-79-v2026-preneed")?;
+    let retry = make_batch(2, "2026Q2-75_84-M-TRUST")?;
+    let op = |n| OperationId::from_seed_and_step(seed, n);
+    let mut control = None;
+    let mut trace = VecTraceSink::new();
+    let mut observed = None;
+    for (path, challenge) in [("wp13/cohort-control", false), ("wp13/cohort-retry", true)] {
+        let root = resolve_sandbox_rel(world_dir, path)?;
+        let mut store = Wp13FsStore::open(root.clone(), &keys)?;
+        let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+        engine.commit_batch(&mut store, op(1), &initial, sim_record_time(14), &mut trace)?;
+        let before = engine.snapshot_anchor(&mut store, &mut trace)?;
+        let (_, baseline) = engine.verify_bit_identical_replay(&mut store, &before, &mut trace)?;
+        let files = cohort_store_files(&root, MARKER)?;
+        if files.is_empty()
+            || baseline.state.rights.len() != 1
+            || baseline.state.contracts.len() != 1
+        {
+            return Err("expected a populated contract and space register".into());
+        }
+        if challenge {
+            let bad = make_batch(2, MARKER)?;
+            let err = engine
+                .commit_batch(&mut store, op(2), &bad, sim_record_time(24), &mut trace)
+                .err()
+                .ok_or("unapproved aggregate was accepted")?;
+            let (exit, out, stderr) = register_ledger_error_json(&err, &[]);
+            let after = engine.snapshot_anchor(&mut store, &mut trace)?;
+            let (_, unchanged) =
+                engine.verify_bit_identical_replay(&mut store, &after, &mut trace)?;
+            if (err.code(), err.exit_code(), exit) != (175, 7, 7)
+                || out.contains(MARKER)
+                || stderr.contains(MARKER)
+                || err.to_string().contains(MARKER)
+                || before != after
+                || baseline.state != unchanged.state
+                || cohort_store_files(&root, MARKER)? != files
+            {
+                return Err("mixed cohort refusal changed the store or exposed its input".into());
+            }
+            observed = Some((err.code(), exit, unchanged.state.rights.len()));
+        }
+        engine.commit_batch(&mut store, op(2), &retry, sim_record_time(24), &mut trace)?;
+        let end = engine.snapshot_anchor(&mut store, &mut trace)?;
+        drop(store);
+        let mut reopened = Wp13FsStore::open(root.clone(), &keys)?;
+        let reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+        let (_, view) = reader.verify_bit_identical_replay(&mut reopened, &end, &mut trace)?;
+        let state = view.state;
+        if reader.snapshot_anchor(&mut reopened, &mut trace)? != end
+            || state.rights.len() != 2
+            || state.contracts.len() != 2
+            || state.applied_for(RegisterCellKind::Contract) != 2
+            || state.applied_for(RegisterCellKind::Space) != 6
+            || state.contracts[&ContractId::mint(2)].cohort.as_str() != "2026Q2-75_84-M-TRUST"
+        {
+            return Err("expected exactly two cold contracts and two effective rights".into());
+        }
+        let result = (end, state, cohort_store_files(&root, MARKER)?);
+        if let Some(expected) = &control {
+            if &result != expected {
+                return Err(
+                    "retry diverged from clean heads, event counts, rights or bytes".into(),
+                );
+            }
+        } else {
+            control = Some(result);
+        }
+    }
+    if trace
+        .events
+        .iter()
+        .any(|event| event.to_jsonl().contains(MARKER))
+    {
+        return Err("refused input in register trace".into());
+    }
+    let (code, exit, unchanged) = observed.ok_or("missing mixed rejection")?;
+    let (_, result, files) = control.ok_or("missing control partition")?;
+    let revision = Digest32::blake3(&fs::read(
+        repo_root.join("crates/fdcare-world/src/registers.rs"),
+    )?);
+    let report = JsonValue::Object(
+        [
+            ("role".into(), JsonValue::str("sim-input")),
+            ("revision".into(), JsonValue::str(revision.to_hex())),
+            (
+                "initial_series".into(),
+                JsonValue::str(result.contracts[&ContractId::mint(1)].cohort.as_str()),
+            ),
+            (
+                "retry_series".into(),
+                JsonValue::str(result.contracts[&ContractId::mint(2)].cohort.as_str()),
+            ),
+            (
+                "clean_input".into(),
+                JsonValue::str(initial[3].digest().to_hex()),
+            ),
+            (
+                "retry_input".into(),
+                JsonValue::str(retry[3].digest().to_hex()),
+            ),
+            ("rejected".into(), JsonValue::Int(code.into())),
+            ("exit".into(), JsonValue::Int(exit.into())),
+            (
+                "rights_after_refusal".into(),
+                JsonValue::Int(unchanged as i128),
+            ),
+            ("rights".into(), JsonValue::Int(result.rights.len() as i128)),
+            (
+                "contracts".into(),
+                JsonValue::Int(result.applied_for(RegisterCellKind::Contract).into()),
+            ),
+            (
+                "space_events".into(),
+                JsonValue::Int(result.applied_for(RegisterCellKind::Space).into()),
+            ),
+            (
+                "identical_files".into(),
+                JsonValue::Int(files.len() as i128),
+            ),
+            (
+                "digest".into(),
+                JsonValue::str(result.state_digest_v4().to_hex()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
+    .to_canonical_json();
+    if report.contains(MARKER) {
+        return Err("refused value in Sim report".into());
+    }
+    write_sandbox_file(
+        &resolve_sandbox_rel(world_dir, "wp13/cohort.json")?,
+        report.as_bytes(),
+    )?;
+    Ok(report)
+}
+
 /// Exercise an unsuccessful and a successful atomic operation, then read the
 /// original and settled histories with a different engine and file handle.
 fn check_contract_maturity(
