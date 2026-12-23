@@ -43,8 +43,8 @@ use fdcare_ledger::score::{
     NoopScoreTraceSink, ScoreRefusal, evaluate_clipping_counterexample_witness, neg_ln_nanos,
 };
 use fdcare_ledger::tape::{
-    Resolution, Section10Lane, StalenessMonitor, TapeEntry, TapeProjectionKernel, TapeRefusal,
-    TapeRegistry,
+    FMT_TAPE_MAGIC, Resolution, Section10Lane, StalenessMonitor, TapeEntry, TapeProjectionKernel,
+    TapeRefusal, TapeRegistry,
 };
 use fdcare_ledger::witness::{
     AnchorFreshness, BatchEligibility, CutoffSpec, NullWitnessTraceSink,
@@ -1046,10 +1046,11 @@ fn reencoded(books: &Books) -> Result<usize, Refused> {
             (CellId::Forecast, RecordKind::Resolution) => {
                 ResolutionPayload::decode_canonical(body)?.to_canonical_bytes()?
             }
-            (CellId::Tape, RecordKind::TapeEntry) => {
+            // A resolution goes onto the tape as a tape entry too: the ledger tells the two apart by their magic.
+            (CellId::Tape, RecordKind::TapeEntry) if body.starts_with(&FMT_TAPE_MAGIC) => {
                 TapeEntry::decode_canonical(body)?.to_canonical_bytes()?
             }
-            (CellId::Tape, RecordKind::Resolution) => {
+            (CellId::Tape, RecordKind::TapeEntry) => {
                 Resolution::decode_canonical(body)?.to_canonical_bytes()?
             }
             (cell, kind) => return Err(format!("{cell} holds a {kind:?}").into()),
