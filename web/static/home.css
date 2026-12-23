@@ -606,6 +606,10 @@
       opacity 0.8s var(--ease),
       transform 0.9s var(--ease);
   }
+  /* Passed on a link's glide (home.ts): there at once, as the page flies by. */
+  .js .reveal.seen.passed {
+    transition: none;
+  }
 }
 
 /* ---------- Chapters ---------- */

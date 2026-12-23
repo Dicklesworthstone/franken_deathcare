@@ -115,8 +115,11 @@ for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
 // Entrances come in as they reach the screen, watched from the page's head (build.ts) since before the page was parsed.
 // A link within the page glides there (site.css), half a second past chapters still waiting for their entrances, and
 // arrived with the place it leads to still hidden, coming in for most of a second after; on a busy phone the screen
-// stayed nearly black meanwhile. As the link is followed, all the glide passes and a screen and a bit of the place it
-// leads to start their entrances, so they have come in by the time the page gets there.
+// stayed nearly black meanwhile. As the link is followed, a screen and a bit of the place it leads to start their
+// entrances, so they have come in by the time the page gets there, and the ones on the way are shown as the glide
+// nears them, at once (home.css), a few a frame. Shown all at once as the link was followed, they were repainted in one
+// frame: on a desktop slowed four times the glide's first frame took 173 ms, 131 of them painting, where it had taken
+// 56 ms.
 const within = (el: Element, from: number, to: number) => {
   const r = el.getBoundingClientRect();
   return r.bottom > from && r.top < to;
@@ -157,7 +160,23 @@ addEventListener("click", (event: MouseEvent) => {
   if (!target) return;
   const top = target.getBoundingClientRect().top;
   const end = top + innerHeight * 1.25;
-  for (const el of document.querySelectorAll(".reveal:not(.seen)")) if (within(el, Math.min(0, top), Math.max(innerHeight, end))) el.classList.add("seen");
+  const down = top > 0;
+  // The entrances on the way, by where they are in the page, nearest first.
+  const way: [el: Element, from: number, to: number][] = [];
+  for (const el of document.querySelectorAll(".reveal:not(.seen)")) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > top && r.top < end) el.classList.add("seen");
+    else if (down ? r.bottom > 0 && r.top < top : r.bottom > end && r.top < innerHeight) way.push([el, r.top + scrollY, r.bottom + scrollY]);
+  }
+  if (!down) way.reverse();
+  const until = performance.now() + 3000;
+  const sweep = () => {
+    // Two screens and a half ahead of the screen, in the way the page is going.
+    const edge = down ? scrollY + innerHeight * 3.5 : scrollY - innerHeight * 2.5;
+    while (way.length && (down ? way[0]![1] < edge : way[0]![2] > edge)) way.shift()![0].classList.add("seen", "passed");
+    if (way.length && performance.now() < until) requestAnimationFrame(sweep);
+  };
+  sweep();
   prepare(target);
 });
 
