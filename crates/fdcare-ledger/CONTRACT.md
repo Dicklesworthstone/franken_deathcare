@@ -65,6 +65,17 @@
       Recovery preserves each planned occurrence, including identical bodies, by checking ordered
       per-cell publication prefixes and exact owning-operation membership before appending missing writes.
       Prior-operation dependencies do not transfer ownership; conflicts, reordering and excess writes refuse.
+      Submission and recovery hold the journal writer from verified decision lookup and read validation
+      through dependent publication. A committed operation binds the ordered write bodies, cells, kinds,
+      dependencies, times, metadata, scopes, budget lease and read cells. The sequencer adds a reserved
+      `fdcare:op-owner:v1:` scope for world and tenant, including the named world where the store supplies it.
+      The existing FMT-OPJ-1 encoding is unchanged. A legacy entry without that scope cannot grant a retry.
+      Exact retransmission or a refresh of the same complete read vector returns the original verified
+      receipt and historical heads without another posting. Different terms, mixed cuts, an occupied
+      writer or unfinished publication refuse 231. Recover the latter before resubmitting. A precommit
+      refusal leaves the identity available. Conflicting retained decisions refuse 235 and rollback
+      quarantine refuses 233 even for previously successful submissions. The register engine preserves
+      occurrence order within each cell and uses canonical cross-cell order for preview and persistence.
     - High-water witness & recovery quarantine (`ADR-LEDGER-08`, `INV-LEDGER-8`): `WitnessedState`
       (`SpentAuthority | CampaignAlpha | HumanActNonce | EffectDedup | ErasureTombstone`), `HighWaterWitness`,
       `RestoreReconciliation` (bound strictly to Appendix J row 41 `RestoreReconciled` + enrolled `HumanRoleKey`),

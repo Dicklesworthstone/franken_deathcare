@@ -216,6 +216,12 @@
       `ProcessRegion(fdcare)` `Cx<ProcessCaps>` with explicit `sec_variant` `"full"` / `"offline_net_denied"`).
     - `fdcare-lab` WP-04 composed step & cross-component negative CLI driver: `run_wp04_lab_cli` (`--wp04-step`,
       `--wp04-neg` covering `510`, `511`, `513`, `518`, `519`, `235`, and `325`).
+  - `fdcare-lab --register-operation-retry [dir]` opens a new Sim partition, loses one reply, then
+    retries through a fresh engine and store. Independent reads check the original decision, exact
+    publication count, historical receipt, current balance and a second occurrence with identical bytes.
+    A changed credit under the first identity must refuse 231 even with a fresh basis. The filesystem
+    store supplies its full authenticated world and tenant to the sequencer. Separate OS handles exercise
+    contention before journal acquisition, after durable commitment and during recovery at every cut.
   - `fdcare-lab --m0-reads-seed <dir> <registries>` (BD-058, binary-private module `lab/m0_reads.rs`): provisions
     the Sim partition `e2e:m0-reads-core` reads, since `xtask` never links this crate (`INV-CX-1`). It writes
     `catalog.toml` (`sim:W-reads`), `keys.toml`, a `FilesystemStore` partition holding the real §10.4 week-1 tape

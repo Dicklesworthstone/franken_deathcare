@@ -4982,6 +4982,7 @@ pub fn cli_parity_e2e_script() -> Script {
 #[must_use]
 pub fn register_operation_retry() -> Script {
     use fdcare_core::ids::Digest32;
+    use fdcare_ledger::ledger::OperationId;
     let expect = Expect::ok()
         .with_json_path("/world", JsonValue::str("sim:W-retry"))
         .and_then(|e| e.with_json_path("/role", JsonValue::str("fdcare-lab")))
@@ -4989,12 +4990,56 @@ pub fn register_operation_retry() -> Script {
         .and_then(|e| e.with_json_path("/first", JsonValue::Int(5_000)))
         .and_then(|e| e.with_json_path("/retried", JsonValue::Int(5_000)))
         .and_then(|e| e.with_json_path("/independent", JsonValue::Int(10_000)))
-        .and_then(|e| e.with_json_path("/ledger_source", JsonValue::str(
-            Digest32::blake3(include_bytes!("../../../crates/fdcare-ledger/src/ledger.rs")).to_hex(),
-        )))
-        .and_then(|e| e.with_json_path("/register_source", JsonValue::str(
-            Digest32::blake3(include_bytes!("../../../crates/fdcare-ledger/src/registers.rs")).to_hex(),
-        )))
+        .and_then(|e| e.with_json_path("/at_original", JsonValue::Int(5_000)))
+        .and_then(|e| e.with_json_path("/decisions", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/publications", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/conflict", JsonValue::Int(231)))
+        .and_then(|e| e.with_json_path("/conflict_exit", JsonValue::Int(6)))
+        .and_then(|e| {
+            e.with_json_path(
+                "/operation",
+                JsonValue::str(OperationId::from_seed_and_step(190, 2).0.to_hex()),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/independent_operation",
+                JsonValue::str(OperationId::from_seed_and_step(190, 3).0.to_hex()),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/lab_source",
+                JsonValue::str(
+                    Digest32::blake3(include_bytes!(
+                        "../../../crates/fdcare-runtime/lab/register_retry.rs"
+                    ))
+                    .to_hex(),
+                ),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/ledger_source",
+                JsonValue::str(
+                    Digest32::blake3(include_bytes!(
+                        "../../../crates/fdcare-ledger/src/ledger.rs"
+                    ))
+                    .to_hex(),
+                ),
+            )
+        })
+        .and_then(|e| {
+            e.with_json_path(
+                "/register_source",
+                JsonValue::str(
+                    Digest32::blake3(include_bytes!(
+                        "../../../crates/fdcare-ledger/src/registers.rs"
+                    ))
+                    .to_hex(),
+                ),
+            )
+        })
         .map(|e| e.with_evidence(PathPat::Exact("register-retry/result.json".to_owned())))
         .expect("valid register retry expectations");
     Script {

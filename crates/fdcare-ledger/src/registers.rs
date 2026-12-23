@@ -14,7 +14,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fmt;
 
 use fdcare_core::ids::{ContractId, Digest32, TenantId, WorldKind};
@@ -32,8 +32,8 @@ use crate::cas::{
 use crate::ledger::{
     Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, InvariantScopeId, LedgerReader,
     LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport, PlannedCellWrite,
-    PlannedOpEnvelope, PlannedWriteMeta, RecordKind, RecordTime, SequencedCommitReceipt,
-    SequencedOperationRequest, Store, TraceSink, verify_cell,
+    PlannedOpEnvelope, RecordKind, RecordTime, SequencedCommitReceipt, SequencedOperationRequest,
+    Store, TraceSink, guard_action_authority, verify_cell,
 };
 use crate::replay::{
     ProjectionView, ReplayKernel, ReplayResult, replay_at_anchor, verify_replay_match,
@@ -542,18 +542,6 @@ fn check_maturity_record(
     Ok(())
 }
 
-fn matches_planned_publication(record: &LedgerRecord, spec: &PlannedWriteMeta, seq: u64) -> bool {
-    let mut deps = spec.extra_deps.clone();
-    if !deps.contains(&(CellId::OperationJournal, seq)) {
-        deps.push((CellId::OperationJournal, seq));
-    }
-    record.cell == spec.cell
-        && record.kind == spec.kind
-        && record.body == spec.body_digest
-        && record.recorded == spec.recorded
-        && record.deps == deps
-}
-
 /// `INV-SPACE-10`: one physical interment has matching custody and space records in
 /// the same atomic operation. Check the completed candidate so opening a case,
 /// receiving a unit, verifying its identity and interring it can share one batch.
@@ -738,7 +726,7 @@ impl FiveRegisterReplayKernel {
                     && envelope
                         .write_specs
                         .iter()
-                        .any(|spec| matches_planned_publication(&entry.record, spec, seq))
+                        .any(|spec| spec.matches_publication(&entry.record, seq))
                 {
                     if owner.is_some_and(|prior| prior != seq) {
                         return Err(RegisterRefusal::IdentityChainBroken {
@@ -781,8 +769,22 @@ impl FiveRegisterReplayKernel {
         for entry in ordered {
             published.entry(entry.opj_seq).or_default().push(entry);
         }
+        let mut committed = BTreeSet::new();
         for (&seq, (kind, envelope)) in &self.journals {
             let Some(envelope) = envelope else { continue };
+            if committed.contains(&envelope.entry.op) {
+                return Err(LedgerRefusal::DigestMismatch {
+                    cell: CellId::OperationJournal,
+                    detail: format!(
+                        "repeated decision for a committed operation at CELL-OPJ#{seq}"
+                    ),
+                    quarantined: false,
+                }
+                .into());
+            }
+            if envelope.entry.decision == CommitDecision::Committed {
+                committed.insert(envelope.entry.op);
+            }
             let mut specs: Vec<_> = envelope
                 .write_specs
                 .iter()
@@ -825,7 +827,7 @@ impl FiveRegisterReplayKernel {
             });
             records.sort_by_key(|entry| (cell_apply_priority(entry.cell), entry.cell_seq));
             for (spec, entry) in specs.into_iter().zip(records) {
-                if !matches_planned_publication(&entry.record, spec, seq) {
+                if !spec.matches_publication(&entry.record, seq) {
                     return Err(refusal().into());
                 }
                 if spec.cell == CellId::Contract {
@@ -1193,28 +1195,21 @@ impl RegisterLedgerEngine {
             .into());
         }
 
-        // 1. Snapshot the whole read-version vector across all five register cells.
+        guard_action_authority(store, self.world, CellId::OperationJournal, sink)?;
+        // Snapshot every register. The sequencer rechecks this vector under its lease.
         let reads = self
             .sequencer
             .snapshot_read_vector(store, &FIVE_REGISTER_CELLS, sink)?;
 
-        // 2. Rebuild authoritative state directly from committed ledger records (`INV-LEDGER-2`).
-        let current_anchor = self.snapshot_anchor(store, sink)?;
-        let (_, view) = self.replay_at_anchor(store, &current_anchor, sink)?;
-        let mut candidate_proj = view.state;
-        let mut reg_sink = NoopRegisterTraceSink;
-
-        // 3. Validate every payload in deterministic apply order before touching the ledger.
+        // Cross-cell order is canonical. Preserve the caller's occurrence order
+        // within each cell, including repeated byte-identical writes.
         let mut sorted_indices: Vec<usize> = (0..payloads.len()).collect();
         sorted_indices.sort_by_key(|&i| (cell_apply_priority(payloads[i].cell_kind()), i));
         let mut planned_writes = Vec::with_capacity(payloads.len());
         let mut scopes = Vec::new();
-        for idx in sorted_indices {
+        for &idx in &sorted_indices {
             let p = &payloads[idx];
-            check_maturity_record(Some(self.world), p, &recorded)?;
             let body_bytes = p.to_canonical_bytes();
-            let _ =
-                candidate_proj.apply_canonical_bytes(p.cell_kind(), &body_bytes, &mut reg_sink)?;
             let cell = cell_id_for_register(p.cell_kind());
             let scope_name = format!("register:{}", p.cell_kind().slug());
             let scope = InvariantScopeId::new(scope_name)?;
@@ -1230,9 +1225,7 @@ impl RegisterLedgerEngine {
                 metadata: metadata_for_register_payload(p),
             });
         }
-        validate_interment_bindings(&candidate_proj, payloads)?;
-
-        // 4. Linearize & publish atomically via BD-031's real CommitSequencer (`CELL-OPJ`).
+        // Resolve a lost reply before replaying non-repeatable domain transitions.
         let req = SequencedOperationRequest {
             op,
             reads,
@@ -1241,13 +1234,27 @@ impl RegisterLedgerEngine {
             lease: None,
             recorded,
         };
-        let receipt = self.sequencer.submit_with_crash_after_publishes(
+        self.sequencer.submit_checked(
             store,
             req,
-            |_store, _world| Ok(()),
             crash_after_publishes,
             sink,
-        )?;
-        Ok(receipt)
+            |store, req, sink| {
+                let anchor = self.snapshot_anchor(store, sink)?;
+                let (_, view) = self.replay_at_anchor(store, &anchor, sink)?;
+                let mut candidate = view.state;
+                for (&idx, write) in sorted_indices.iter().zip(&req.writes) {
+                    let payload = &payloads[idx];
+                    check_maturity_record(Some(self.world), payload, &write.recorded)?;
+                    candidate.apply_canonical_bytes(
+                        payload.cell_kind(),
+                        &write.body_bytes,
+                        &mut NoopRegisterTraceSink,
+                    )?;
+                }
+                validate_interment_bindings(&candidate, payloads)?;
+                Ok(None)
+            },
+        )
     }
 }

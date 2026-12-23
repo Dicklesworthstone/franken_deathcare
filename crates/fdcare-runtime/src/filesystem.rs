@@ -677,6 +677,10 @@ impl BoundedCasReader for FilesystemStore {
 }
 
 impl Store for FilesystemStore {
+    fn journal_partition(&self) -> Option<(&WorldRef, &TenantId)> {
+        Some((self.identity.world(), self.identity.tenant()))
+    }
+
     fn put_cas_object(
         &mut self,
         world: WorldKind,

@@ -190,6 +190,12 @@
     cutoff from the registration receipt, triage must offer both unresolved scores.
     Following its `forecast due` link one second later must reproduce the original
     clock, ledger heads and two IDs, excluding the resolved historical forecast.
+  - `e2e:register-operation-retry` runs the Sim-only filesystem probe through the separate
+    `fdcare-lab` process. Seed 190 fixes two operation identities. The harness checks a single
+    decision and trust event for the retry, 5,000 before and after it, 10,000 after the second
+    occurrence, 5,000 at the original cut, and conflict 231 with exit 6 on changed terms.
+    `register-retry/result.json` records the verified heads, fix, role and source digests.
+    `target/test-logs/register-operation-retry.jsonl` uses the shared timing-only replay comparison.
   - `wp13` (`xtask/src/wp13.rs`, `fdc-program-upi.1.91`, `e2e:wp-13-m0`): `WP13_DEFAULT_WORLD_ID`,
     `WP13_DEFAULT_SEED`, `cached_fdcare_bin`, `wp13_usage`, `execute_wp13_subcommand`,
     `execute_wp13_subcommand_in_sandbox` (composes BD-049 five-cell register persistence & bounded

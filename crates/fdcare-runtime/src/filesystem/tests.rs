@@ -1045,6 +1045,362 @@ fn cas_is_immutable_and_unsupported_authority_or_gc_never_succeed() {
     );
 }
 
+// Re-enter through a second independently opened store at the exact decision
+// boundary. This exercises the OS lease while the outer stack is still live.
+struct AtJournal<F> {
+    event: &'static str,
+    once: Option<F>,
+}
+
+impl<F: FnOnce()> TraceSink for AtJournal<F> {
+    fn emit(&mut self, event: fdcare_ledger::ledger::LedgerTraceEvent) {
+        if event.cell == CellId::OperationJournal
+            && event.event == self.event
+            && let Some(run) = self.once.take()
+        {
+            run();
+        }
+    }
+}
+
+fn register_engine() -> RegisterLedgerEngine {
+    RegisterLedgerEngine::new(WorldKind::Sim, test_identity().tenant().clone(), 1)
+}
+
+fn register_terms(bays: u32) -> [RegisterPayload; 2] {
+    let at = DcInstant::from_micros(1_000_000);
+    [
+        RegisterPayload::Case(CaseEvent::OpenEpisode {
+            provider_case: ProviderCaseId::new(OperatorId::mint(7), CaseId::mint(47)),
+            site: SiteId::mint(3),
+            decedent: TenantDecedentKey::derive_from_salt_and_nonce(&[0x18; 32], &[0x81; 32]),
+            channel: CaseChannel::AtNeed,
+            authorizing_role: RoleId::mint("authorizing_agent").unwrap(),
+            opened_at: at,
+        }),
+        RegisterPayload::Custody(
+            fdcare_world::registers::CustodyEvent::RegisterCoolerCapacity {
+                site: SiteId::mint(3),
+                rated_bays: bays,
+                at,
+            },
+        ),
+    ]
+}
+
+fn register_time() -> RecordTime {
+    RecordTime::new(1_000_000, "filesystem_test", 0).unwrap()
+}
+
+fn verify_register_decision(
+    base: &Path,
+    bays: u32,
+    receipt: &fdcare_ledger::ledger::SequencedCommitReceipt,
+) {
+    let mut store = FilesystemStore::open_read_only(base, test_identity(), keys()).unwrap();
+    let projection = store.register_projection(&mut NoopTraceSink).unwrap();
+    assert_eq!(projection.state.cases.len(), 1);
+    assert_eq!(projection.state.cooler_capacity[&SiteId::mint(3)], bays);
+    let engine = register_engine();
+    let (_, historical) = engine
+        .verify_bit_identical_replay(&mut store, &receipt.closed_anchor, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(historical.state, projection.state);
+    for cell in [CellId::OperationJournal, CellId::Custody, CellId::Case] {
+        let records = engine
+            .reader()
+            .read_committed_records(&mut store, cell, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        let hwm = Some((0, records[0].digest().unwrap()));
+        assert_eq!(receipt.closed_anchor.hwm(cell), hwm);
+        assert_eq!(projection.high_water_mark.hwm(cell), hwm);
+        if cell != CellId::OperationJournal {
+            assert_eq!(records[0].deps, [(CellId::OperationJournal, 0)]);
+        }
+    }
+}
+
+#[test]
+fn contender_between_read_validation_and_journal_lease_is_visible_to_submit() {
+    for (same_id, same_terms) in [(true, true), (true, false), (false, true)] {
+        let (base, mut paused) = provision("decision-before-lease");
+        let mut other = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+        let op = OperationId::from_label("paused");
+        let competitor = if same_id {
+            op
+        } else {
+            OperationId::from_label("different")
+        };
+        let bays = if same_terms { 2 } else { 3 };
+        let mut first = None;
+        let outcome = register_engine().commit_batch(
+            &mut paused,
+            op,
+            &register_terms(2),
+            register_time(),
+            &mut AtJournal {
+                event: "sequencer_basis_observed",
+                once: Some(|| {
+                    first = Some(
+                        register_engine()
+                            .commit_batch(
+                                &mut other,
+                                competitor,
+                                &register_terms(bays),
+                                register_time(),
+                                &mut NoopTraceSink,
+                            )
+                            .unwrap(),
+                    );
+                }),
+            },
+        );
+        let winner = first.expect("paused before the journal lease");
+        if same_id && same_terms {
+            assert_eq!(outcome.unwrap(), winner);
+        } else {
+            assert_eq!(outcome.unwrap_err().code(), 231);
+        }
+        let retry = register_engine()
+            .commit_batch(
+                &mut paused,
+                competitor,
+                &register_terms(bays),
+                register_time(),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        assert_eq!(retry, winner);
+        verify_register_decision(&base, bays, &winner);
+    }
+}
+
+fn assert_journal_busy(contender: &mut FilesystemStore, op: OperationId) {
+    for bays in [2, 3] {
+        let error = register_engine()
+            .commit_batch(
+                contender,
+                op,
+                &register_terms(bays),
+                register_time(),
+                &mut NoopTraceSink,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                RegisterLedgerError::Ledger(LedgerRefusal::WriterConflict {
+                    cell: CellId::OperationJournal,
+                    ..
+                })
+            ),
+            "{error}"
+        );
+        assert_eq!(error.code(), 231);
+    }
+    assert!(matches!(
+        register_engine().recover_and_republish(contender, &mut NoopTraceSink),
+        Err(LedgerRefusal::WriterConflict {
+            cell: CellId::OperationJournal,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn journal_lease_covers_the_gap_before_the_first_publication_and_recovery() {
+    let (base, mut writer) = provision("decision-publish");
+    let mut contender = FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+    let op = OperationId::from_label("durable-decision");
+    let mut paused = false;
+    let receipt = register_engine()
+        .commit_batch(
+            &mut writer,
+            op,
+            &register_terms(2),
+            register_time(),
+            &mut AtJournal {
+                event: "append_committed",
+                once: Some(|| {
+                    paused = true;
+                    assert_eq!(
+                        contender
+                            .read_committed_head(WorldKind::Sim, CellId::OperationJournal)
+                            .unwrap()
+                            .unwrap()
+                            .seq,
+                        0
+                    );
+                    for cell in [CellId::Case, CellId::Custody] {
+                        assert_eq!(
+                            contender.read_committed_head(WorldKind::Sim, cell).unwrap(),
+                            None
+                        );
+                    }
+                    assert_journal_busy(&mut contender, op);
+                }),
+            },
+        )
+        .unwrap();
+    assert!(paused);
+    let retry = register_engine()
+        .commit_batch(
+            &mut contender,
+            op,
+            &register_terms(2),
+            register_time(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    assert_eq!(retry, receipt);
+    assert_eq!(
+        register_engine()
+            .commit_batch(
+                &mut contender,
+                op,
+                &register_terms(3),
+                register_time(),
+                &mut NoopTraceSink,
+            )
+            .unwrap_err()
+            .code(),
+        231
+    );
+    verify_register_decision(&base, 2, &receipt);
+}
+
+#[test]
+fn filesystem_restart_recovers_each_publication_cut_twice_before_resubmission() {
+    for cut in 0..=2 {
+        let (base, mut writer) = provision("decision-recovery");
+        let op = OperationId::from_label("crash-retry");
+        let result = register_engine().commit_batch_with_crash_after_publishes(
+            &mut writer,
+            op,
+            &register_terms(2),
+            register_time(),
+            cut,
+            &mut NoopTraceSink,
+        );
+        if cut < 2 {
+            assert!(matches!(
+                &result,
+                Err(RegisterLedgerError::Ledger(LedgerRefusal::StoreIo { .. }))
+            ));
+        } else {
+            assert!(result.is_ok());
+        }
+        drop(writer);
+        let open = || FilesystemStore::open_read_write(&base, test_identity(), keys()).unwrap();
+        let mut recovery = open();
+        let mut contender = open();
+        if cut < 2 {
+            assert_eq!(
+                register_engine()
+                    .commit_batch(
+                        &mut contender,
+                        op,
+                        &register_terms(2),
+                        register_time(),
+                        &mut NoopTraceSink,
+                    )
+                    .unwrap_err()
+                    .code(),
+                231
+            );
+        }
+        let mut paused = false;
+        let first = register_engine()
+            .recover_and_republish(
+                &mut recovery,
+                &mut AtJournal {
+                    event: "writer_opened",
+                    once: Some(|| {
+                        paused = true;
+                        assert_journal_busy(&mut contender, op);
+                    }),
+                },
+            )
+            .unwrap();
+        assert!(paused);
+        assert_eq!(first.committed_entries, 1);
+        assert_eq!(first.already_published_writes, cut);
+        assert_eq!(first.republished_writes, 2 - cut);
+        let second = register_engine()
+            .recover_and_republish(&mut contender, &mut NoopTraceSink)
+            .unwrap();
+        assert_eq!(
+            (
+                second.committed_entries,
+                second.republished_writes,
+                second.already_published_writes
+            ),
+            (1, 0, 2)
+        );
+        assert_eq!(second.closed_anchor, first.closed_anchor);
+        let before = snapshot(&base);
+        let retry = register_engine()
+            .commit_batch(
+                &mut open(),
+                op,
+                &register_terms(2),
+                register_time(),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        assert_eq!(retry.closed_anchor, second.closed_anchor);
+        if let Ok(initial) = result {
+            assert_eq!(retry, initial);
+        }
+        verify_register_decision(&base, 2, &retry);
+        assert_eq!(snapshot(&base), before);
+    }
+}
+
+#[test]
+fn an_operation_cannot_draw_authority_from_another_world_or_tenant() {
+    let (base, mut store) = provision("decision-partition");
+    let op = OperationId::from_label("same-public-label");
+    let send = |engine: &mut RegisterLedgerEngine, store: &mut FilesystemStore| {
+        engine.commit_batch(
+            store,
+            op,
+            &register_terms(2),
+            register_time(),
+            &mut NoopTraceSink,
+        )
+    };
+    let first = send(&mut register_engine(), &mut store).unwrap();
+    let before = snapshot(&base);
+    for (world, tenant, code) in [
+        (WorldKind::Shadow, "tenant-test", 244),
+        (WorldKind::Sim, "different-tenant", 231),
+    ] {
+        let mut wrong = RegisterLedgerEngine::new(world, TenantId::mint(tenant).unwrap(), 1);
+        assert_eq!(send(&mut wrong, &mut store).unwrap_err().code(), code);
+        assert_eq!(
+            wrong
+                .recover_and_republish(&mut store, &mut NoopTraceSink)
+                .unwrap_err()
+                .code(),
+            code
+        );
+    }
+    assert_eq!(snapshot(&base), before);
+    for id in [
+        identity("other-instance", "tenant-test"),
+        identity("filesystem-test", "other-tenant"),
+    ] {
+        let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, id.tenant().clone(), 1);
+        let mut other = FilesystemStore::create(&base, id, keys()).unwrap();
+        let independent = send(&mut engine, &mut other).unwrap();
+        assert_ne!(independent.opj_record.digest, first.opj_record.digest);
+        assert_eq!(independent.journal_entry.seq, 0);
+        assert_eq!(send(&mut engine, &mut other).unwrap(), independent);
+    }
+}
+
 #[test]
 fn actual_register_events_replay_after_restart_with_high_water_mark() {
     let (base, mut store) = provision("register-projection");

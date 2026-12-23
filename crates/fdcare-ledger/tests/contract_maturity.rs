@@ -172,13 +172,14 @@ fn atomic_case_and_contract_match_or_reject_without_consuming_payment() {
     assert_eq!(c.status_at.as_micros(), 40);
     assert_eq!(read(&mut store, &before), initial);
     for _ in 0..2 {
-        // A sequencer may resolve the original decision before domain validation.
-        // Otherwise the first cell in apply order rejects the duplicate case.
-        match commit(&mut store, "match", &good, recorded(42)) {
-            Ok(original) => assert_eq!(original, receipt),
-            Err(err) => assert_eq!((err.code(), err.exit_code()), (120, 3)),
-        }
+        let original = commit(&mut store, "match", &good, recorded(42)).unwrap();
+        assert_eq!(original, receipt);
     }
+    let duplicate_case = commit(&mut store, "different-match", &good, recorded(42)).unwrap_err();
+    assert_eq!(
+        (duplicate_case.code(), duplicate_case.exit_code()),
+        (120, 3)
+    );
     let duplicate = RegisterPayload::Contract(ContractEvent::RecordPayment {
         contract: expected.contract,
         payment_id: 27,

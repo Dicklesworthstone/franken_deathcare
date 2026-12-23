@@ -1966,14 +1966,28 @@ fn check_register_retry(
         .arg(root.canonicalize()?.join("partition"))
         .output()?;
     if !output.status.success() {
-        return Err(format!("Sim resubmission failed: {}", String::from_utf8_lossy(&output.stderr)).into());
+        return Err(format!(
+            "Sim resubmission failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
     }
     let result = parse_json(std::str::from_utf8(&output.stdout)?.trim())?;
+    let operation = OperationId::from_seed_and_step(seed, 2).0.to_hex();
+    let independent = OperationId::from_seed_and_step(seed, 3).0.to_hex();
     if json_u64(&result, "seed") != Some(seed)
         || json_str(&result, "world") != Some("sim:W-retry")
+        || json_str(&result, "operation") != Some(operation.as_str())
+        || json_str(&result, "independent_operation") != Some(independent.as_str())
         || json_u64(&result, "first") != Some(5_000)
         || json_u64(&result, "retried") != Some(5_000)
         || json_u64(&result, "independent") != Some(10_000)
+        || json_u64(&result, "at_original") != Some(5_000)
+        || json_u64(&result, "decisions") != Some(1)
+        || json_u64(&result, "publications") != Some(1)
+        || json_u64(&result, "conflict") != Some(231)
+        || json_u64(&result, "conflict_exit") != Some(6)
+        || !json_str(&result, "fix").is_some_and(|s| s.contains("CELL-OPJ#1"))
     {
         return Err("Sim register retry balances or input identity differ".into());
     }
@@ -1988,9 +2002,20 @@ fn check_register_retry(
         return Err("missing register retry result".into());
     };
     fields.insert("role".to_owned(), JsonValue::str("fdcare-lab"));
-    for (name, file) in [("ledger_source", "ledger.rs"), ("register_source", "registers.rs")] {
+    let lab_source = fs::read(repo_root.join("crates/fdcare-runtime/lab/register_retry.rs"))?;
+    fields.insert(
+        "lab_source".to_owned(),
+        JsonValue::str(Digest32::blake3(&lab_source).to_hex()),
+    );
+    for (name, file) in [
+        ("ledger_source", "ledger.rs"),
+        ("register_source", "registers.rs"),
+    ] {
         let source = fs::read(repo_root.join("crates/fdcare-ledger/src").join(file))?;
-        fields.insert(name.to_owned(), JsonValue::str(Digest32::blake3(&source).to_hex()));
+        fields.insert(
+            name.to_owned(),
+            JsonValue::str(Digest32::blake3(&source).to_hex()),
+        );
     }
     let summary = JsonValue::Object(fields).to_canonical_json();
     write_sandbox_file(&root.join("result.json"), summary.as_bytes())?;
