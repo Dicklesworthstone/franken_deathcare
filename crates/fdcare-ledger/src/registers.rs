@@ -584,6 +584,8 @@ fn validate_interment_bindings<'a>(
             RegisterPayload::Space(SpaceEvent::RecordInterment {
                 unit,
                 space,
+                right,
+                slot_index,
                 stage2_tag,
                 provider_case,
                 release_act_ref,
@@ -595,7 +597,12 @@ fn validate_interment_bindings<'a>(
                         detail: format!("multiple space interments for {unit} in one operation"),
                     });
                 };
-                slot.insert(((*space, *stage2_tag, *release_act_ref, *at), *provider_case));
+                slot.insert((
+                    (*space, *stage2_tag, *release_act_ref, *at),
+                    *provider_case,
+                    *right,
+                    *slot_index,
+                ));
             }
             _ => {}
         }
@@ -607,7 +614,7 @@ fn validate_interment_bindings<'a>(
         });
     }
     for (unit, binding) in custody {
-        let Some(&(space_binding, provider_case)) = spaces.get(&unit) else {
+        let Some(&(space_binding, provider_case, right, slot)) = spaces.get(&unit) else {
             return Err(RegisterRefusal::IdentityChainBroken {
                 detail: format!("custody interment for {unit} has no matching space record"),
             });
@@ -617,7 +624,22 @@ fn validate_interment_bindings<'a>(
                 detail: format!("interment space, tag, performed act or time disagrees for {unit}"),
             });
         }
-        let (space, tag, _, _) = binding;
+        let (space, tag, _, at) = binding;
+        if !projection
+            .rights
+            .get(&right)
+            .is_some_and(|entitlement| entitlement.space == space && entitlement.effective_at(at))
+            || projection
+                .spaces
+                .get(&space)
+                .and_then(|s| s.occupied_slots.get(&slot))
+                != Some(&(unit, tag))
+        {
+            return Err(RegisterRefusal::SpaceNotSaleable {
+                space,
+                detail: format!("missing effective right {right} or interment slot {slot}"),
+            });
+        }
         let Some(projected) = projection.units.get(&unit) else {
             return Err(RegisterRefusal::IdentityChainBroken {
                 detail: format!("interment cites unknown remains unit {unit}"),
@@ -835,7 +857,24 @@ impl FiveRegisterReplayKernel {
         for operation in ordered.chunk_by(|a, b| a.opj_seq == b.opj_seq) {
             for entry in operation {
                 check_maturity_record(self.world, &entry.payload, &entry.record.recorded)?;
-                proj.apply_payload(&entry.payload, &mut sink)?;
+                proj.apply_payload(&entry.payload, &mut sink)
+                    .map_err(|mut err| {
+                        // Reporting the authenticated location allows a historical violation
+                        // to be found without reordering or modifying the source ledger.
+                        if let RegisterRefusal::SpaceNotSaleable { detail, .. }
+                        | RegisterRefusal::RightDoubleIssue { detail, .. }
+                        | RegisterRefusal::InterOverCapacity { detail, .. }
+                        | RegisterRefusal::TrustDepositShort { detail, .. } = &mut err
+                        {
+                            detail.push_str(&format!(
+                                " at {}#{} body={}",
+                                entry.cell.canonical_id(),
+                                entry.cell_seq,
+                                entry.record.body
+                            ));
+                        }
+                        err
+                    })?;
             }
             validate_interment_bindings(&proj, operation.iter().map(|entry| &entry.payload))?;
         }
@@ -1066,8 +1105,8 @@ impl RegisterLedgerEngine {
             return Err(LedgerRefusal::ReplayDivergence {
                 kernel_id: "fdcare-ledger::registers::five_cell_projection".to_owned(),
                 class: DeterminismClass::Exact,
-                expected: v1.state.state_digest(),
-                actual: v2.state.state_digest(),
+                expected: v1.state.state_digest_v5(),
+                actual: v2.state.state_digest_v5(),
             }
             .into());
         }

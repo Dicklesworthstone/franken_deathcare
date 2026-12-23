@@ -1031,8 +1031,25 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
         &mut sink,
     )
     .expect("designate saleable");
-    proj.apply_payload(&sell_early, &mut sink)
+    let before = proj.clone();
+    let backdated = proj
+        .apply_payload(&sell_early, &mut sink)
+        .expect_err("a designation at hour 2 cannot permit a sale at hour 1");
+    assert_eq!((backdated.code(), backdated.exit_code()), (130, 3));
+    assert_eq!(
+        backdated.to_refusal().fix_hint(),
+        "`fdcare space propose-saleable`; a human designates"
+    );
+    assert_eq!(proj, before);
+    let mut first_legal = sell_early.clone();
+    let RegisterPayload::Space(SpaceEvent::IssueRight { at, .. }) = &mut first_legal else {
+        panic!("expected a sale");
+    };
+    *at = t_h(2);
+    proj.apply_payload(&first_legal, &mut sink)
         .expect("issue right1");
+    assert_eq!(proj.rights[&right1].issued_at, t_h(2));
+    assert_eq!(proj.applied_for(RegisterCellKind::Space), 3);
     assert_eq!(
         proj.apply_payload(
             &RegisterPayload::Space(SpaceEvent::IssueRight {
@@ -1227,18 +1244,24 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
     );
     proj.apply_payload(&est_trust, &mut sink)
         .expect("establish trust");
-    proj.apply_payload(
-        &RegisterPayload::Trust(TrustEvent::RecordDeposit {
+    let deposit = |at| {
+        RegisterPayload::Trust(TrustEvent::RecordDeposit {
             trust,
             source_contract: Some(contract),
             source_right: Some(right1),
             amount: pm(100_000),
             edition: EditionId::mint("ED-US-TX-2026-V1").unwrap(),
             computed_digest: digest(b"deposit-calc-1"),
-            at: t_h(1),
-        }),
-        &mut sink,
-    )
+            at,
+        })
+    };
+    let before = proj.clone();
+    let early = proj
+        .apply_payload(&deposit(t_h(1)), &mut sink)
+        .expect_err("the original deposit precedes its right");
+    assert_eq!((early.code(), early.exit_code()), (140, 3));
+    assert_eq!(proj, before);
+    proj.apply_payload(&deposit(t_h(2)), &mut sink)
     .expect("record principal deposit");
     proj.apply_payload(
         &RegisterPayload::Trust(TrustEvent::RecordIncomeOrGain {

@@ -364,6 +364,16 @@
     (provider-scoped `(OperatorId, CaseId)`), `LineageEventId`, `CaseEvent`, `CustodyEvent`, `CustodyState`,
     `CustodyLocation`, `RemainsForm`, `DiscrepancyKind`, `SplitChildSpec`, `TransformOutputSpec`, `SpaceEvent`,
     `ContractEvent`, `ContractStatusTag`, `SimMaturityEvidence`, `TrustEvent`, `TrustKindTag`.
+  - Each cemetery space retains its effective calendar. Late events are inserted
+    in effective order, after previously committed events at an equal instant.
+    Replaying that space must preserve every accepted successor. An impairment
+    keeps the right outstanding and blocks interment until restoration.
+    `ProjectedRight::effective_at` checks issue and cancellation at the current cut.
+    A credit linked to a right requires that interval (140). An earlier cancellation
+    cannot invalidate an accepted deposit. Occupied slots cannot be freed by
+    cancellation. The v5 cell and combined summaries bind the calendar and
+    latest linked credits while earlier summary functions and wire tags remain
+    available. M0 supplies no availability certificate or agent authority.
   - M0 contract cohorts accept two exact ASCII series. The quarterly trust series
     (`2026Q1-65_74-F-TRUST`) uses Q1 through Q4, a ten-year band starting in 5
     and `F` or `M`. The annual preneed series (`age-70-79-v2026-preneed`) uses

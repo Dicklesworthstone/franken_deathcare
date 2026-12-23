@@ -474,10 +474,12 @@ fn night() -> Out<Vec<(&'static str, i64, RegisterPayload)>> {
             RegisterPayload::Trust(TrustEvent::RecordDeposit {
                 trust: TrustId::mint(900),
                 source_contract: None,
-                source_right: Some(RightId::mint(7001)),
+                // Opening principal predates this night's first sale. Right 7001
+                // is issued at minute 25 and contributes nothing to this balance.
+                source_right: None,
                 amount: usd(41_200_000)?,
                 edition,
-                computed_digest: Digest32::blake3(b"company-night|care-principal"),
+                computed_digest: Digest32::blake3(b"company-night|opening|900|USD|41200000|11"),
                 at: at(11)?,
             }),
         ),
@@ -675,5 +677,50 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::from(5)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdcare_world::registers::{NoopRegisterTraceSink, WorldRegisterProjection};
+
+    #[test]
+    fn opening_principal_is_present_before_the_first_grave_sale() -> Out<()> {
+        let mut projection = WorldRegisterProjection::new();
+        let mut saw_opening = false;
+        for (name, minute, payload) in night()? {
+            projection
+                .apply_canonical_bytes(
+                    payload.cell_kind(),
+                    &payload.to_canonical_bytes(),
+                    &mut NoopRegisterTraceSink,
+                )
+                .map_err(err)?;
+            if name == "care-principal" {
+                assert_eq!(minute, 11);
+                assert!(projection.rights.is_empty());
+                assert!(matches!(
+                    payload,
+                    RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                        source_right: None,
+                        source_contract: None,
+                        ..
+                    })
+                ));
+                assert_eq!(
+                    projection.trusts[&TrustId::mint(900)].principal_minor,
+                    41_200_000
+                );
+                saw_opening = true;
+            }
+        }
+        assert!(saw_opening);
+        assert_eq!(projection.rights[&RightId::mint(7001)].issued_at, at(25)?);
+        assert_eq!(
+            projection.trusts[&TrustId::mint(900)].principal_minor,
+            41_200_000
+        );
+        Ok(())
     }
 }

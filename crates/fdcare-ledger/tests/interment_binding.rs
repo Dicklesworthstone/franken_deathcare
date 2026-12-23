@@ -312,6 +312,117 @@ impl Scenario {
 }
 
 #[test]
+fn interment_and_credit_require_effective_rights_even_with_a_valid_sibling() {
+    use fdcare_core::ids::{EditionId, TrustId};
+    use fdcare_core::money::{FaUnitRef, Money, PositiveMoney};
+    use fdcare_world::registers::{TrustEvent, TrustKindTag};
+
+    let mut source = setup_payloads();
+    let index = source.iter().position(|p| matches!(p,
+        RegisterPayload::Space(SpaceEvent::IssueRight { right, .. }) if *right == RightId::mint(1)
+    )).unwrap();
+    let first_sale = source.remove(index);
+    let trust = TrustId::mint(41);
+    let edition = EditionId::mint("SIM-CARE").unwrap();
+    source.push(RegisterPayload::Trust(TrustEvent::EstablishTrust {
+        trust,
+        kind: TrustKindTag::PerpetualCare,
+        site: SiteId::mint(1),
+        edition: edition.clone(),
+        trustee_role: RoleId::mint("sim_trustee").unwrap(),
+        currency: FaUnitRef::usd(),
+        at: time(0),
+    }));
+    let mut scenario = Scenario::empty();
+    scenario.commit("ready-with-one-right", &source, 1);
+    let original = scenario.anchor();
+    let before = scenario.replay(&original);
+    let instant = time(2).as_micros();
+    let complete = |issue, deposit| {
+        let mut sale = first_sale.clone();
+        let RegisterPayload::Space(SpaceEvent::IssueRight { at, .. }) = &mut sale else {
+            panic!("missing sale");
+        };
+        *at = DcInstant::from_micros(issue);
+        let mut batch = vec![sale];
+        batch.extend(pair(2, 2, 0));
+        batch.extend(pair(1, 1, 0));
+        batch.push(RegisterPayload::Trust(TrustEvent::RecordDeposit {
+            trust,
+            source_contract: None,
+            source_right: Some(RightId::mint(1)),
+            amount: PositiveMoney::new(Money::from_minor(FaUnitRef::usd(), 1250)).unwrap(),
+            edition: edition.clone(),
+            computed_digest: act_ref(),
+            at: DcInstant::from_micros(deposit),
+        }));
+        batch
+    };
+    scenario.assert_refused_without_writes(&complete(instant + 1, instant + 1), 130);
+    scenario.assert_refused_without_writes(&complete(instant, instant - 1), 140);
+    assert_eq!(scenario.anchor(), original);
+    assert_eq!(scenario.replay(&original), before);
+    scenario.commit("refused-interment", &complete(instant, instant), 4);
+    let settled = scenario.anchor();
+    scenario.store.simulate_restart();
+    scenario.engine = engine();
+    assert_eq!(scenario.anchor(), settled);
+    assert_eq!(scenario.replay(&original), before);
+    let after = scenario.replay(&settled);
+    assert_eq!(before.trusts[&trust].principal_minor, 0);
+    assert_eq!(after.trusts[&trust].principal_minor, 1250);
+    for n in [1_u32, 2] {
+        let id = u64::from(n);
+        assert_eq!(
+            after.units[&RemainsUnitId::mint(id)].custody,
+            CustodyState::Interred { space: space(n) }
+        );
+        assert_eq!(
+            after.spaces[&space(n)].occupied_slots[&0],
+            (RemainsUnitId::mint(id), tag(id))
+        );
+        assert_eq!(after.rights[&RightId::mint(id)].used_slots, 1);
+    }
+    assert_eq!(after.rights[&RightId::mint(1)].issued_at, time(2));
+    assert_eq!(
+        scenario.records(CellId::Space).last().unwrap().recorded,
+        recorded(4)
+    );
+}
+
+#[test]
+fn an_authenticated_sale_cannot_borrow_a_later_designation() {
+    let mut scenario = Scenario::empty();
+    let mut history = setup_payloads();
+    for payload in &mut history {
+        if let RegisterPayload::Space(SpaceEvent::DesignateSaleable { at, .. }) = payload {
+            *at = time(1);
+        }
+    }
+    scenario.raw_operation("legacy-effective-calendar", &history, &[]);
+    scenario.store.simulate_restart();
+    let original = scenario.anchor();
+    let bytes = scenario.segments();
+    let valid_hash_chain = scenario
+        .engine
+        .verify_all_cells(&mut scenario.store, &mut NoopTraceSink)
+        .unwrap();
+    assert!(valid_hash_chain[&fdcare_world::registers::RegisterCellKind::Space].is_some());
+    let bad = scenario.records(CellId::Space)[2].clone();
+    for _ in 0..2 {
+        let err = scenario
+            .engine
+            .replay_at_anchor(&mut scenario.store, &original, &mut NoopTraceSink)
+            .unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), (130, 3));
+        assert!(err.to_string().contains("CELL-SPACE#2"));
+        assert!(err.to_string().contains(&bad.body.to_string()));
+    }
+    assert_eq!(scenario.anchor(), original);
+    assert_eq!(scenario.segments(), bytes);
+}
+
+#[test]
 fn paired_interment_is_order_independent_and_historical_cuts_remain_valid() {
     let mut forward = Scenario::ready();
     let mut reverse = forward.clone();

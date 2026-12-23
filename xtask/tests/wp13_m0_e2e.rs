@@ -2,7 +2,7 @@
 //!
 //! Pure `std`-only test harness driving the compiled `xtask` and `fdcare` binaries against real
 //! on-disk five-cell register persistence (`Wp13FsStore`), zero mocks, zero network, zero PII:
-//! - runs `xtask e2e wp-13-m0` and verifies all 40 steps of `target/test-logs/wp-13-m0.jsonl`
+//! - runs `xtask e2e wp-13-m0` and verifies all 41 steps of `target/test-logs/wp-13-m0.jsonl`
 //!   (BD-049 five register cells & `proptest:registers-append-only` -> BD-050 two-leg bilateral
 //!   custody + `GATE-CUSTODY-00` + `KA-DC-8` + `CUSTODY_HARM_MARGIN == 0` + BD-026 `LegalClock` +
 //!   BD-008 `AuthzEngine` -> live `fdcare why 342` -> cross-component negatives `342`/`114`/`109`/
@@ -128,8 +128,8 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         log_path.display()
     );
     assert_eq!(summary.seed, 13, "log={}", log_path.display());
-    assert_eq!(summary.steps, 40, "log={}", log_path.display());
-    assert_eq!(summary.passed, 40, "log={}", log_path.display());
+    assert_eq!(summary.steps, 41, "log={}", log_path.display());
+    assert_eq!(summary.passed, 41, "log={}", log_path.display());
     assert_eq!(summary.failed, 0, "log={}", log_path.display());
     assert!(
         summary.failed_assertions.is_empty(),
@@ -197,6 +197,7 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         "holding-recovery-cli",
         "performed-contract-maturity",
         "aggregate-contract-cohort",
+        "effective-space-rights",
     ];
     let observed_names: Vec<&str> = steps.iter().map(|s| s.step.as_str()).collect();
     assert_eq!(
@@ -346,6 +347,28 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     }
     for output in [&log_text, &stdout, &stderr] {
         assert!(!output.contains("Zzsynthetic Qqexcluded"));
+    }
+    let space = &steps[40];
+    assert_eq!(space.exit_code, 0);
+    assert!(
+        space
+            .evidence_paths
+            .iter()
+            .any(|p| p == "wp13/space-calendar.json")
+    );
+    for (path, value) in [
+        ("/issued", 20),
+        ("/observed", 50),
+        ("/paired", 2),
+        ("/balance", 1250),
+        ("/journal", 1),
+    ] {
+        assert!(space.assertions.iter().any(|a| a.ok
+            && a.expect == a.observed
+            && a.observed.as_object().is_some_and(|fields| {
+                fields.get("json_path").and_then(JsonValue::as_str) == Some(path)
+                    && fields.get("value") == Some(&JsonValue::Int(value))
+            })));
     }
     let expected_refusals: [(usize, i32, &str); 34] = [
         (3, 6, "FDCARE-REF-342"),

@@ -210,6 +210,11 @@
     with the same local case number. It checks the unchanged anchor after every refusal,
     retries the payment and match together, then reopens all three cuts including settlement.
     It distinguishes the performed, effective and registered times in `wp13/maturity.json`.
+    The `effective-space-rights` step rejects an early sale, a sale during impairment,
+    a premature interment and an early trust credit without disturbing a valid sibling.
+    A single corrected operation pairs both units, occupies the two slots and credits
+    principal. It compares the reopened cuts with a direct canonical fold and records
+    effective and registered times in `wp13/space-calendar.json`.
     The `aggregate-contract-cohort` step rejects an unapproved cohort in a mixed
     space and contract operation (175, exit 7). It checks the original heads,
     event counts, right and stored bytes, then retries the same operation ID.

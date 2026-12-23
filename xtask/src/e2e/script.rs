@@ -5225,7 +5225,7 @@ pub fn wp13_m0_e2e_script() -> Script {
             expect,
         )
     };
-    let sim_contract = Expect::ok()
+    let sim_register = Expect::ok()
         .with_json_path("/role", JsonValue::str("sim-input"))
         .and_then(|e| {
             e.with_json_path(
@@ -5238,8 +5238,32 @@ pub fn wp13_m0_e2e_script() -> Script {
                 ),
             )
         })
-        .expect("contract source identity");
-    let mut cohort_expect = sim_contract
+        .expect("register source identity");
+    let mut space_expect = sim_register
+        .clone()
+        .with_json_path(
+            "/refusals",
+            JsonValue::Array(
+                [130, 130, 130, 140]
+                    .into_iter()
+                    .map(JsonValue::Int)
+                    .collect(),
+            ),
+        )
+        .expect("sale, restoration, paired interment and linked credit")
+        .with_evidence(PathPat::Exact("wp13/space-calendar.json".to_owned()));
+    for (path, value) in [
+        ("/issued", 20),
+        ("/observed", 50),
+        ("/paired", 2),
+        ("/balance", 1250),
+        ("/journal", 1),
+    ] {
+        space_expect = space_expect
+            .with_json_path(path, JsonValue::Int(value))
+            .expect("effective right and registered operation");
+    }
+    let mut cohort_expect = sim_register
         .clone()
         .with_json_path("/initial_series", JsonValue::str("age-70-79-v2026-preneed"))
         .and_then(|e| e.with_json_path("/retry_series", JsonValue::str("2026Q2-75_84-M-TRUST")))
@@ -5258,7 +5282,7 @@ pub fn wp13_m0_e2e_script() -> Script {
             .expect("contract cohort replay expectation");
     }
     let mut maturity_expect =
-        sim_contract.with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
+        sim_register.with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
     for (path, value) in [
         ("/rejected_179", 5),
         ("/replacement", 176),
@@ -5570,6 +5594,7 @@ pub fn wp13_m0_e2e_script() -> Script {
             bare_step("holding-recovery-cli", "holding-recovery", recovery_expect),
             bare_step("performed-contract-maturity", "contract-maturity", maturity_expect),
             bare_step("aggregate-contract-cohort", "contract-cohort", cohort_expect),
+            bare_step("effective-space-rights", "space-calendar", space_expect),
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,

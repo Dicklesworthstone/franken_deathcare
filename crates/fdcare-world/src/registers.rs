@@ -961,6 +961,20 @@ pub enum SpaceEvent {
     },
 }
 
+impl SpaceEvent {
+    fn effective_at(&self) -> DcInstant {
+        match self {
+            Self::DevelopSpace { at, .. }
+            | Self::DesignateSaleable { at, .. }
+            | Self::IssueRight { at, .. }
+            | Self::RecordInterment { at, .. }
+            | Self::ImpairSpace { at, .. }
+            | Self::RestoreSpace { at, .. }
+            | Self::CancelRight { at, .. } => *at,
+        }
+    }
+}
+
 /// Contract lifecycle status stored in `CELL-CONTRACT` (§19.4).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[repr(u8)]
@@ -1869,6 +1883,9 @@ pub struct ProjectedSpace {
     pub impaired: bool,
     pub active_right: Option<RightId>,
     pub occupied_slots: BTreeMap<u8, (RemainsUnitId, TagDigest)>,
+    /// Effective order on this space. Ties retain committed order. A later
+    /// receipt of evidence never changes the append order of the source cell.
+    calendar: Vec<SpaceEvent>,
 }
 
 /// Projected interment right (`CELL-SPACE`).
@@ -1881,6 +1898,17 @@ pub struct ProjectedRight {
     pub slots: u8,
     pub used_slots: u8,
     pub cancelled: bool,
+    pub issued_at: DcInstant,
+    pub cancelled_at: Option<DcInstant>,
+}
+
+impl ProjectedRight {
+    /// Eligibility of a new event at this cut. At the same instant an already
+    /// committed cancellation precedes this event, as does an existing issue.
+    #[must_use]
+    pub fn effective_at(&self, at: DcInstant) -> bool {
+        self.issued_at <= at && self.cancelled_at.is_none_or(|end| at < end)
+    }
 }
 
 /// Projected preneed/at-need contract (`CELL-CONTRACT`).
@@ -1964,6 +1992,8 @@ pub struct ProjectedTrust {
     pub trustee_role: RoleId,
     pub currency: FaUnitRef,
     pub principal_minor: i128,
+    /// A late cancellation cannot retroactively orphan an accepted deposit.
+    pub latest_right_deposit: BTreeMap<RightId, DcInstant>,
     pub income_minor: i128,
     pub distributions_minor: i128,
     pub withdrawals_minor: i128,
@@ -2344,6 +2374,48 @@ impl WorldRegisterProjection {
     #[must_use]
     pub fn state_digest_v4(&self) -> Digest32 {
         self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V4\0", Self::cell_state_digest_v4)
+    }
+
+    /// Bind the effective calendar and right-linked credits without changing
+    /// the meaning of the v1 through v4 evidence already in circulation.
+    #[must_use]
+    pub fn cell_state_digest_v5(&self, cell: RegisterCellKind) -> Digest32 {
+        let base = self.cell_state_digest_v4(cell);
+        let mut h = Blake3::new();
+        h.update(b"FDCARE-REG-EFFECTIVE-V5\0");
+        h.update(&[cell.tag()]);
+        h.update(base.as_bytes());
+        match cell {
+            RegisterCellKind::Space => {
+                for space in self.spaces.values() {
+                    h.update(&(space.calendar.len() as u64).to_le_bytes());
+                    for event in &space.calendar {
+                        let mut bytes = Vec::new();
+                        encode_space_event(event, &mut bytes);
+                        h.update(&(bytes.len() as u64).to_le_bytes());
+                        h.update(&bytes);
+                    }
+                }
+            }
+            RegisterCellKind::Trust => {
+                for trust in self.trusts.values() {
+                    h.update(&trust.trust.as_u64().to_le_bytes());
+                    h.update(&(trust.latest_right_deposit.len() as u64).to_le_bytes());
+                    for (right, at) in &trust.latest_right_deposit {
+                        h.update(&right.as_u64().to_le_bytes());
+                        h.update(&at.as_micros().to_le_bytes());
+                    }
+                }
+            }
+            _ => return base,
+        }
+        Digest32::from_bytes(h.finalize().0)
+    }
+
+    /// Combined projection including effective cemetery rights and their use.
+    #[must_use]
+    pub fn state_digest_v5(&self) -> Digest32 {
+        self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V5\0", Self::cell_state_digest_v5)
     }
 
     fn combine_cells(
@@ -3811,6 +3883,89 @@ impl WorldRegisterProjection {
     }
 
     fn apply_space_event(&mut self, ev: &SpaceEvent) -> Result<&'static str, RegisterRefusal> {
+        // A right's ID is unique even across spaces and after cancellation.
+        if let SpaceEvent::IssueRight { right, space, .. } = ev
+            && self.rights.contains_key(right)
+        {
+            return Err(RegisterRefusal::RightDoubleIssue {
+                space: *space,
+                right: *right,
+                detail: format!("duplicate RightId {right}"),
+            });
+        }
+        let space = match ev {
+            SpaceEvent::DevelopSpace { space, .. }
+            | SpaceEvent::DesignateSaleable { space, .. }
+            | SpaceEvent::IssueRight { space, .. }
+            | SpaceEvent::RecordInterment { space, .. }
+            | SpaceEvent::ImpairSpace { space, .. }
+            | SpaceEvent::RestoreSpace { space, .. } => *space,
+            SpaceEvent::CancelRight { right, at, .. } => {
+                let Some(issued) = self.rights.get(right) else {
+                    return self.apply_ordered_space_event(ev);
+                };
+                if *at < issued.issued_at
+                    || self.trusts.values().any(|trust| {
+                        trust
+                            .latest_right_deposit
+                            .get(right)
+                            .is_some_and(|credit| credit > at)
+                    })
+                {
+                    return Err(RegisterRefusal::SpaceNotSaleable {
+                        space: issued.space,
+                        detail: format!(
+                            "cancellation of {right} precedes issue or a linked deposit"
+                        ),
+                    });
+                }
+                issued.space
+            }
+        };
+        let at = ev.effective_at();
+        if let Some(history) = self.spaces.get(&space).map(|s| &s.calendar)
+            && history.last().is_some_and(|last| last.effective_at() > at)
+        {
+            // An earlier observation must satisfy its own prerequisites *and*
+            // preserve every already accepted consequence on the same space.
+            let mut calendar = history.clone();
+            let index = calendar.partition_point(|past| past.effective_at() <= at);
+            calendar.insert(index, ev.clone());
+            let mut rebuilt = Self::new();
+            for earlier in &calendar[..index] {
+                rebuilt.apply_ordered_space_event(earlier)?;
+            }
+            let name = rebuilt.apply_ordered_space_event(ev)?;
+            for later in &calendar[index + 1..] {
+                rebuilt.apply_ordered_space_event(later)?;
+            }
+            let mut replacement = rebuilt.spaces.into_values().next().ok_or_else(|| {
+                RegisterRefusal::SpaceNotSaleable {
+                    space,
+                    detail: "effective calendar has no developed space".to_owned(),
+                }
+            })?;
+            replacement.calendar = calendar;
+            self.spaces.insert(space, replacement);
+            self.rights.extend(rebuilt.rights);
+            return Ok(name);
+        }
+        let name = self.apply_ordered_space_event(ev)?;
+        self.spaces
+            .get_mut(&space)
+            .ok_or_else(|| RegisterRefusal::SpaceNotSaleable {
+                space,
+                detail: "missing developed space after event".to_owned(),
+            })?
+            .calendar
+            .push(ev.clone());
+        Ok(name)
+    }
+
+    fn apply_ordered_space_event(
+        &mut self,
+        ev: &SpaceEvent,
+    ) -> Result<&'static str, RegisterRefusal> {
         match ev {
             SpaceEvent::DevelopSpace {
                 space,
@@ -3841,6 +3996,7 @@ impl WorldRegisterProjection {
                         impaired: false,
                         active_right: None,
                         occupied_slots: BTreeMap::new(),
+                        calendar: Vec::new(),
                     },
                 );
                 Ok("space_developed")
@@ -3852,6 +4008,12 @@ impl WorldRegisterProjection {
                         detail: "cannot designate undeveloped space saleable".to_owned(),
                     }
                 })?;
+                if s.impaired {
+                    return Err(RegisterRefusal::SpaceNotSaleable {
+                        space: *space,
+                        detail: "cannot designate an impaired space".to_owned(),
+                    });
+                }
                 s.saleable = true;
                 Ok("space_designated_saleable")
             }
@@ -3861,15 +4023,9 @@ impl WorldRegisterProjection {
                 holder,
                 contract,
                 slots,
+                at,
                 ..
             } => {
-                if self.rights.contains_key(right) {
-                    return Err(RegisterRefusal::RightDoubleIssue {
-                        space: *space,
-                        right: *right,
-                        detail: format!("duplicate RightId {right}"),
-                    });
-                }
                 let s = self.spaces.get_mut(space).ok_or_else(|| {
                     RegisterRefusal::SpaceNotSaleable {
                         space: *space,
@@ -3908,6 +4064,8 @@ impl WorldRegisterProjection {
                         slots: *slots,
                         used_slots: 0,
                         cancelled: false,
+                        issued_at: *at,
+                        cancelled_at: None,
                     },
                 );
                 Ok("space_right_issued")
@@ -3918,6 +4076,7 @@ impl WorldRegisterProjection {
                 unit,
                 slot_index,
                 stage2_tag,
+                at,
                 ..
             } => {
                 let r = self.rights.get_mut(right).ok_or_else(|| {
@@ -3926,7 +4085,7 @@ impl WorldRegisterProjection {
                         detail: format!("interment cites unknown right {right}"),
                     }
                 })?;
-                if r.cancelled || r.space != *space {
+                if !r.effective_at(*at) || r.space != *space {
                     return Err(RegisterRefusal::SpaceNotSaleable {
                         space: *space,
                         detail: format!("right {right} cancelled or bound to another space"),
@@ -3938,6 +4097,13 @@ impl WorldRegisterProjection {
                         detail: "interment cites unknown space".to_owned(),
                     }
                 })?;
+                if s.impaired || s.active_right != Some(*right) {
+                    return Err(RegisterRefusal::SpaceNotSaleable {
+                        space: *space,
+                        detail: "interment requires a serviceable space and its active right"
+                            .to_owned(),
+                    });
+                }
                 if *slot_index >= s.capacity
                     || r.used_slots >= r.slots
                     || s.occupied_slots.contains_key(slot_index)
@@ -3970,10 +4136,16 @@ impl WorldRegisterProjection {
                         detail: "cannot restore unknown space".to_owned(),
                     }
                 })?;
+                if !s.impaired {
+                    return Err(RegisterRefusal::SpaceNotSaleable {
+                        space: *space,
+                        detail: "restoration requires prior impairment".to_owned(),
+                    });
+                }
                 s.impaired = false;
                 Ok("space_restored")
             }
-            SpaceEvent::CancelRight { right, .. } => {
+            SpaceEvent::CancelRight { right, at, .. } => {
                 let r = self.rights.get_mut(right).ok_or_else(|| {
                     RegisterRefusal::SpaceNotSaleable {
                         space: SpaceId::new(
@@ -3994,6 +4166,7 @@ impl WorldRegisterProjection {
                 }
                 let space_id = r.space;
                 r.cancelled = true;
+                r.cancelled_at = Some(*at);
                 if let Some(s) = self.spaces.get_mut(&space_id)
                     && s.active_right == Some(*right)
                 {
@@ -4226,6 +4399,7 @@ impl WorldRegisterProjection {
                         trustee_role: trustee_role.clone(),
                         currency: currency.clone(),
                         principal_minor: 0,
+                        latest_right_deposit: BTreeMap::new(),
                         income_minor: 0,
                         distributions_minor: 0,
                         withdrawals_minor: 0,
@@ -4234,7 +4408,21 @@ impl WorldRegisterProjection {
                 );
                 Ok("trust_established")
             }
-            TrustEvent::RecordDeposit { trust, amount, .. } => {
+            TrustEvent::RecordDeposit {
+                trust,
+                amount,
+                source_right,
+                at,
+                ..
+            } => {
+                if let Some(right) = source_right
+                    && !self.rights.get(right).is_some_and(|r| r.effective_at(*at))
+                {
+                    return Err(RegisterRefusal::TrustDepositShort {
+                        trust: *trust,
+                        detail: format!("right {right} is not effective at deposit time"),
+                    });
+                }
                 let t = self.trusts.get_mut(trust).ok_or_else(|| {
                     RegisterRefusal::TrustDepositShort {
                         trust: *trust,
@@ -4254,6 +4442,12 @@ impl WorldRegisterProjection {
                         trust: *trust,
                         detail: "trust principal overflow".to_owned(),
                     })?;
+                if let Some(right) = source_right {
+                    t.latest_right_deposit
+                        .entry(*right)
+                        .and_modify(|last| *last = (*last).max(*at))
+                        .or_insert(*at);
+                }
                 Ok("trust_deposit_recorded")
             }
             TrustEvent::RecordIncomeOrGain {

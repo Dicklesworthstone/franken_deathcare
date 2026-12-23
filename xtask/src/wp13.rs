@@ -142,6 +142,7 @@ pub fn wp13_usage() -> &'static str {
        holding-recovery\n\
        contract-maturity\n\
        contract-cohort\n\
+       space-calendar\n\
        register-operation-retry\n\
        bd050-custody --registers <rel> [--out <rel>] [--give-leg-out <rel>] [--omit-output]\n\
        fdcare-why --code <u16>\n\
@@ -208,6 +209,10 @@ pub fn execute_wp13_subcommand_in_sandbox(
 
     match step {
         "register-operation-retry" => match check_register_retry(world_dir, repo_root, seed) {
+            Ok(report) => (0, format!("{report}\n"), String::new()),
+            Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
+        },
+        "space-calendar" => match check_space_calendar(world_dir, repo_root, seed) {
             Ok(report) => (0, format!("{report}\n"), String::new()),
             Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
         },
@@ -1183,7 +1188,270 @@ fn verified_intake<'a>(
     })
 }
 
-/// The same local case number at two providers is not the same episode.
+/// One shared on-disk cut. The second unit is eligible throughout. A failure
+/// on the first must neither inter its sibling nor credit the care trust.
+fn check_space_calendar(
+    world_dir: &Path,
+    repo_root: &Path,
+    seed: u64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let root = resolve_sandbox_rel(world_dir, "wp13/space-calendar-store")?;
+    let keys = derive_key_seed(seed);
+    let tenant = TenantId::mint(WP13_TENANT_SLUG)?;
+    let mut store = Wp13FsStore::open(root.clone(), &keys)?;
+    let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let mut sink = NoopTraceSink;
+    let at = DcInstant::from_micros;
+    let site = SiteId::mint(WP13_SITE_ID);
+    let edition = EditionId::mint(WP13_ACTIVE_EDITION)?;
+    let trust = TrustId::mint(191);
+    let case = |n| ProviderCaseId::new(OperatorId::mint(WP13_OPERATOR_ID), CaseId::mint(n));
+    let space = |n| SpaceId::new(site, SectionId::mint(n), 191);
+    let right = |n, tick| {
+        RegisterPayload::Space(SpaceEvent::IssueRight {
+            right: RightId::mint(n),
+            space: space(n),
+            holder: sim_party_key(seed, n),
+            contract: None,
+            slots: 1,
+            act_ref: sim_digest(b"right", seed, n),
+            at: at(tick),
+        })
+    };
+    let mut setup = vec![RegisterPayload::Trust(TrustEvent::EstablishTrust {
+        trust,
+        kind: TrustKindTag::PerpetualCare,
+        site,
+        edition: edition.clone(),
+        trustee_role: sim_role("corporate_trustee"),
+        currency: FaUnitRef::usd(),
+        at: at(0),
+    })];
+    for n in 1..=2 {
+        let provider_case = case(n);
+        let unit = RemainsUnitId::mint(n);
+        let decedent = sim_decedent_key(seed, n);
+        let tag = sim_tag_digest(seed, n);
+        setup.extend([
+            RegisterPayload::Case(CaseEvent::OpenEpisode {
+                provider_case,
+                site,
+                decedent,
+                channel: CaseChannel::AtNeed,
+                authorizing_role: sim_role("authorizing_agent"),
+                opened_at: at(0),
+            }),
+            RegisterPayload::Custody(CustodyEvent::IntakeUnit {
+                event_id: LineageEventId::mint(n),
+                unit,
+                provider_case,
+                decedent,
+                form: RemainsForm::Body,
+                tag,
+                location: CustodyLocation {
+                    site,
+                    bay: ResourceId::mint(n),
+                    refrigerated: false,
+                },
+                holder: sim_role("licensed_director"),
+                destination_digest: None,
+                stage1_act_ref: sim_digest(b"intake", seed, n),
+                at: at(0),
+            }),
+            RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+                unit,
+                tag,
+                act_ref: sim_digest(b"stage2", seed, n),
+                at: at(1),
+            }),
+            RegisterPayload::Space(SpaceEvent::DevelopSpace {
+                space: space(n),
+                capacity: 1,
+                project_id: 191,
+                at: at(0),
+            }),
+            RegisterPayload::Space(SpaceEvent::DesignateSaleable {
+                space: space(n),
+                act_ref: sim_digest(b"designate", seed, n),
+                at: at(10),
+            }),
+        ]);
+    }
+    setup.extend([
+        right(2, 11),
+        RegisterPayload::Space(SpaceEvent::ImpairSpace {
+            space: space(1),
+            evidence_digest: sim_digest(b"damage", seed, 1),
+            at: at(15),
+        }),
+        RegisterPayload::Space(SpaceEvent::RestoreSpace {
+            space: space(1),
+            work_id: 1,
+            evidence_digest: sim_digest(b"restore", seed, 1),
+            at: at(20),
+        }),
+    ]);
+    let op = |step| OperationId::from_seed_and_step(seed, step);
+    engine.commit_batch(&mut store, op(1), &setup, sim_record_time(40), &mut sink)?;
+    let initial = engine.snapshot_anchor(&mut store, &mut sink)?;
+    let (_, before) = engine.verify_bit_identical_replay(&mut store, &initial, &mut sink)?;
+    let batch = |sale, inter, credit| {
+        let mut payloads = vec![right(1, sale)];
+        for n in [2, 1] {
+            let tag = sim_tag_digest(seed, n);
+            let release_act_ref = sim_digest(b"inter", seed, n);
+            let unit = RemainsUnitId::mint(n);
+            let space = space(n);
+            let at = at(if n == 2 { 30 } else { inter });
+            payloads.extend([
+                RegisterPayload::Custody(CustodyEvent::InterUnit {
+                    unit,
+                    space,
+                    tag,
+                    holding_limit_hours: 24,
+                    release_act_ref,
+                    at,
+                }),
+                RegisterPayload::Space(SpaceEvent::RecordInterment {
+                    unit,
+                    right: RightId::mint(n),
+                    space,
+                    provider_case: case(n),
+                    slot_index: 0,
+                    stage2_tag: tag,
+                    release_act_ref,
+                    at,
+                }),
+            ]);
+        }
+        payloads.push(RegisterPayload::Trust(TrustEvent::RecordDeposit {
+            trust,
+            source_contract: None,
+            source_right: Some(RightId::mint(1)),
+            amount: usd_positive(1250),
+            edition: edition.clone(),
+            computed_digest: sim_digest(b"linked-credit", seed, 1),
+            at: at(credit),
+        }));
+        payloads
+    };
+    let mut rejected = Vec::new();
+    for (candidate, code) in [
+        (batch(9, 30, 30), 130),
+        (batch(19, 30, 30), 130),
+        (batch(21, 20, 30), 130),
+        (batch(21, 30, 20), 140),
+    ] {
+        let err = engine
+            .commit_batch(
+                &mut store,
+                op(2),
+                &candidate,
+                sim_record_time(50),
+                &mut sink,
+            )
+            .err()
+            .ok_or("invalid cemetery chronology accepted")?;
+        let after = engine.snapshot_anchor(&mut store, &mut sink)?;
+        if (err.code(), err.exit_code()) != (code, 3)
+            || after != initial
+            || engine
+                .replay_at_anchor(&mut store, &after, &mut sink)?
+                .1
+                .state
+                != before.state
+        {
+            return Err("a refused operation changed its sibling, trust or journal".into());
+        }
+        rejected.push(JsonValue::Int(err.code().into()));
+    }
+    let valid = batch(20, 20, 20);
+    let receipt = engine.commit_batch(&mut store, op(2), &valid, sim_record_time(50), &mut sink)?;
+    let end = engine.snapshot_anchor(&mut store, &mut sink)?;
+    drop(store);
+    let mut cold = Wp13FsStore::open(root, &keys)?;
+    let reader = RegisterLedgerEngine::new(WorldKind::Sim, tenant, 1);
+    let (_, replayed) = reader.verify_bit_identical_replay(&mut cold, &end, &mut sink)?;
+    let state = replayed.state;
+    let mut expected = WorldRegisterProjection::new();
+    for payload in setup.iter().chain(&valid) {
+        expected.apply_canonical_bytes(
+            payload.cell_kind(),
+            &payload.to_canonical_bytes(),
+            &mut NoopRegisterTraceSink,
+        )?;
+    }
+    if state != expected
+        || reader.snapshot_anchor(&mut cold, &mut sink)? != end
+        || reader
+            .replay_at_anchor(&mut cold, &initial, &mut sink)?
+            .1
+            .state
+            != before.state
+        || before.state.trusts[&trust].principal_minor != 0
+        || state.trusts[&trust].principal_minor != 1250
+        || state.rights[&RightId::mint(1)].issued_at != at(20)
+        || (1..=2).any(|n| {
+            state.rights[&RightId::mint(n)].used_slots != 1
+                || state.spaces[&space(n)].occupied_slots.get(&0)
+                    != Some(&(RemainsUnitId::mint(n), sim_tag_digest(seed, n)))
+                || state.units[&RemainsUnitId::mint(n)].custody
+                    != (CustodyState::Interred { space: space(n) })
+        })
+    {
+        return Err("effective entitlement or paired occupancy disagrees after restart".into());
+    }
+    let revision = Digest32::blake3(&fs::read(
+        repo_root.join("crates/fdcare-world/src/registers.rs"),
+    )?);
+    let report = JsonValue::Object(
+        [
+            ("role".into(), JsonValue::str("sim-input")),
+            ("revision".into(), JsonValue::str(revision.to_hex())),
+            ("sale".into(), JsonValue::str(valid[0].digest().to_hex())),
+            ("refusals".into(), JsonValue::Array(rejected)),
+            (
+                "issued".into(),
+                JsonValue::Int(state.rights[&RightId::mint(1)].issued_at.as_micros().into()),
+            ),
+            (
+                "observed".into(),
+                JsonValue::Int(receipt.opj_record.record.recorded.instant_us.into()),
+            ),
+            (
+                "paired".into(),
+                JsonValue::Int(
+                    state
+                        .spaces
+                        .values()
+                        .map(|s| s.occupied_slots.len() as i128)
+                        .sum(),
+                ),
+            ),
+            (
+                "balance".into(),
+                JsonValue::Int(state.trusts[&trust].principal_minor),
+            ),
+            (
+                "journal".into(),
+                JsonValue::Int(receipt.journal_entry.seq.into()),
+            ),
+            (
+                "digest".into(),
+                JsonValue::str(state.state_digest_v5().to_hex()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
+    .to_canonical_json();
+    write_sandbox_file(
+        &resolve_sandbox_rel(world_dir, "wp13/space-calendar.json")?,
+        report.as_bytes(),
+    )?;
+    Ok(report)
+}
+
 // Read only the two small, isolated Sim partitions created by this step. Including
 // CAS objects detects orphaned writes that a head-only comparison would miss.
 fn cohort_store_files(
@@ -1409,6 +1677,7 @@ fn check_contract_cohort(
     Ok(report)
 }
 
+/// The same local case number at two providers is not the same episode.
 /// Exercise an unsuccessful and a successful atomic operation, then read the
 /// original and settled histories with a different engine and file handle.
 fn check_contract_maturity(

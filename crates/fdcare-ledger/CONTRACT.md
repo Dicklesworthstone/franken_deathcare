@@ -89,6 +89,11 @@
       committed through lower-level storage APIs. It matches every planned register publication against the
       committed journal's exact bodies, record kinds, clocks, dependencies and within-cell order; partial
       publication, including a crash before the first write, cannot appear as a complete operation.
+    - Paired interment also requires a right effective at the physical instant and
+      its exact unit and stage-2 tag in the occupied slot. A late registration
+      cannot supply missing legal time. Cold replay reports the source cell,
+      sequence and body digest for a space or linked-credit violation. The
+      authenticated stream remains unchanged.
     - Contract admission checks the actual register frame before staging any member of a
       mixed operation, storing a chunked body or using a pre-stored CAS reference. The
       contract purpose, retention and protected label must match the typed event.
