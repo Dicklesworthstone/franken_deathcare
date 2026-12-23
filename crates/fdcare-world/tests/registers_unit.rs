@@ -18,6 +18,7 @@ use fdcare_core::ids::{
     SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey, TenantPartyKey, TransferId, TrustId,
 };
 use fdcare_core::money::{FaUnitRef, Money, PositiveMoney};
+use fdcare_core::refusal::{RecoveryClass, RefusalCatalog};
 use fdcare_core::time::DcInstant;
 use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, ContractStatusTag,
@@ -1036,9 +1037,24 @@ fn space_contract_and_trust_register_invariants_and_roundtrips() {
         .apply_payload(&sell_early, &mut sink)
         .expect_err("a designation at hour 2 cannot permit a sale at hour 1");
     assert_eq!((backdated.code(), backdated.exit_code()), (130, 3));
+    let catalog = RefusalCatalog::embedded_m0();
+    let entry = &catalog.active_entries()[&backdated.code()];
     assert_eq!(
-        backdated.to_refusal().fix_hint(),
+        entry.fix_hint,
         "`fdcare space propose-saleable`; a human designates"
+    );
+    let refusal = backdated.to_refusal();
+    assert!(refusal.fix_cmd().is_none());
+    assert!(matches!(
+        refusal.recovery().class(),
+        RecoveryClass::RequestHumanAct { .. }
+    ));
+    assert_eq!(
+        refusal.fix_hint(),
+        format!(
+            "{} (planned command `fdcare space propose-saleable` unlocks post-M0)",
+            entry.fix_hint
+        )
     );
     assert_eq!(proj, before);
     let mut first_legal = sell_early.clone();
