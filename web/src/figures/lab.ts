@@ -424,6 +424,20 @@ export default async function mount(root: HTMLElement) {
   setDay(PEAK);
   await answer();
   wait.hidden = true;
+  // The words beside the map change length from day to day. The column keeps the tallest it has been at this width,
+  // so the controls and the page below hold still while a winter plays.
+  const side = $(root, ".lab-side");
+  let [across, tallest] = [0, 0];
+  new ResizeObserver(() => {
+    if (side.clientWidth !== across) {
+      across = side.clientWidth;
+      tallest = 0;
+      side.style.minHeight = "";
+    }
+    // The exact height, fractions and all: a rounded one could make the column a pixel taller than its words.
+    const height = side.getBoundingClientRect().height;
+    if (height > tallest) side.style.minHeight = `${(tallest = height)}px`;
+  }).observe(side);
   void year();
   onFind("lab", (id) => {
     modes.set(id);

@@ -150,43 +150,53 @@ export default async function mount(root: HTMLElement) {
   const open = async () => {
     const mine = ++starts;
     clearTimeout(settling);
-    town?.stop();
-    town = undefined;
-    alone = false;
     built = wide();
-    paintPins([]);
-    // A canvas can be handed over once, so every start gets a new one.
-    const old = $(scene, "canvas");
+    // A canvas can be handed over once, so every start draws on a new one, laid over the last. The scene already
+    // there plays on until the new one can take its place, so a resized window never drops back to the photograph.
+    const before = town;
+    const under = $$<HTMLCanvasElement>(scene, "canvas");
     const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
-    old.replaceWith(canvas);
-    scene.classList.remove("live");
+    under.at(-1)!.after(canvas);
+    let me: Stage | undefined;
     try {
       const s = await stage(canvas, scene, { town: { entries, minutes, playing, small: small.matches } }, (m) => {
-        if (mine !== starts) return;
+        // Only the scene on show speaks for the night.
+        if (!me || me !== town) return;
         if ("minutes" in m) {
           // While a reader drags the handle, the handle is right.
           if (playing) minutes = m.minutes;
           draw();
           paintPins(m.pins);
         } else if ("error" in m) {
-          scene.classList.remove("live");
+          canvas.classList.remove("on");
           town = undefined;
           alone = true;
           paintPins([]);
         }
       });
-      if (mine !== starts) return s.stop();
-      town = s;
+      if (mine !== starts) {
+        s.stop();
+        canvas.remove();
+        return;
+      }
+      town = me = s;
+      alone = false;
       // Where motion is reduced it runs once the reader has pressed Play.
       town.ask(playing);
       town.tell({ play: playing });
       if (!playing) town.tell({ minutes });
-      scene.classList.add("live");
+      canvas.classList.add("on");
+      // What was underneath goes once the new picture has faded in over it.
+      setTimeout(() => {
+        before?.stop();
+        for (const c of under) c.remove();
+      }, 1600);
     } catch (error) {
-      // Without it the photograph stays, and the controls still answer.
+      // Without it the photograph stays, or the scene that was already there, and the controls still answer.
       console.info("The live scene is off:", error instanceof Error ? error.message : error);
-      if (mine === starts) alone = true;
+      canvas.remove();
+      if (mine === starts && !before) alone = true;
     }
   };
   new ResizeObserver(() => {

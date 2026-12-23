@@ -45,10 +45,16 @@ export function loop(root: Element, draw: (dt: number, now: number) => void) {
 
 /** Keeps a canvas at its displayed size. Calls back with CSS pixels after every change. */
 export function fit(canvas: HTMLCanvasElement, onSize: (w: number, h: number, ratio: number) => void, maxRatio = 2) {
+  let drawn = "";
   const apply = () => {
     const { clientWidth: w, clientHeight: h } = canvas;
     if (!w || !h) return;
     const ratio = Math.min(maxRatio, devicePixelRatio || 1);
+    // An observer reports the size it starts with, which is the size just drawn: drawing it again costs a
+    // figure's whole start a second time, in the middle of the reader's scroll.
+    const size = `${w} ${h} ${ratio}`;
+    if (size === drawn) return;
+    drawn = size;
     canvas.width = Math.round(w * ratio);
     canvas.height = Math.round(h * ratio);
     onSize(w, h, ratio);

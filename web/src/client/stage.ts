@@ -122,8 +122,9 @@ function tick(now: number) {
   time += step;
   dx += (tx - dx) * 0.04;
   dy += (ty - dy) * 0.04;
-  draw(step);
+  // Judged before drawing: a change of size empties the canvas, and this frame then fills it again.
   judge(took);
+  draw(step);
 }
 
 async function start(s: Start) {
@@ -155,6 +156,11 @@ addEventListener("message", (event: MessageEvent<Told>) => {
   if ("size" in m) {
     size = m.size;
     fit();
+    // A canvas that changes size is emptied, and a running scene might not draw on its next frame: without a
+    // picture now, the page would show an empty frame.
+    if (town || bench) draw(0);
+    if (running) wake();
+    return;
   } else if ("run" in m) {
     running = m.run;
     if (running) return wake();
