@@ -37,7 +37,7 @@
   opacity: 0;
   transition: opacity 1.4s ease;
 }
-.hero-scene.live canvas {
+.hero-scene canvas.on {
   opacity: 1;
 }
 .pins {
