@@ -9,7 +9,10 @@ use fdcare_core::ids::{
     ResourceId, RoleId, SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey,
 };
 use fdcare_core::time::DcInstant;
-use fdcare_world::custody::{BilateralLegPair, GiveLegEvidence, ReceiveLegEvidence};
+use fdcare_world::custody::{
+    BilateralCustodyLedger, BilateralLegPair, CustodyRefusal, GiveLegEvidence,
+    NoopCustodyTraceSink, ReceiveLegEvidence,
+};
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
     LineageEventId, NoopRegisterTraceSink, ProjectedCustodyLeg, ProviderCaseId, RegisterCellKind,
@@ -745,6 +748,82 @@ fn handed_off(received: i64) -> Scenario {
         at: DcInstant::from_micros(received),
     });
     scenario
+}
+
+#[test]
+fn signed_and_registered_gives_require_a_positive_window() -> Result<(), CustodyRefusal> {
+    let mut scenario = handed_off(10);
+    let unit = RemainsUnitId::mint(1);
+    let current = &scenario.state.units[&unit];
+    let mut signed = BilateralCustodyLedger::new();
+    let mut sink = NoopCustodyTraceSink;
+    signed.intake_unit(
+        unit,
+        current.decedent,
+        current.provider_case,
+        current.form,
+        current.tag,
+        role("receiver"),
+        location(true),
+        current.custody_since,
+        &mut sink,
+    )?;
+    let before = signed.clone();
+    let deadline = time(1);
+    let occurrence = OccurrenceId::mint(3);
+    for delta in [1, 0, -1] {
+        let at = DcInstant::from_micros(deadline.as_micros() + delta);
+        let give = GiveLegEvidence::new_signed(
+            unit,
+            occurrence,
+            role("receiver"),
+            role("courier"),
+            tag(1),
+            location(true),
+            at,
+            deadline,
+        );
+        // An immediate Receive isolates the Give check. When delta is zero
+        // neither of the two inclusive Receive bounds would reject this pair.
+        let receive = ReceiveLegEvidence::new_signed(
+            unit,
+            occurrence,
+            role("receiver"),
+            role("courier"),
+            tag(1),
+            location(false),
+            at,
+            give.leg_digest,
+        );
+        let receipt = receive.leg_digest;
+        let pair = BilateralLegPair::pair(give.clone(), receive);
+        let event = next_give(location(true), at);
+        if delta >= 0 {
+            let given = signed.record_give_leg(give, &mut sink);
+            for error in [given.unwrap_err(), pair.unwrap_err()] {
+                assert_eq!((error.code(), error.exit_code()), (126, 3));
+            }
+            assert_eq!(signed, before);
+            scenario.refused(event, 126);
+            continue;
+        }
+        signed.apply_two_leg_transfer(pair?, &mut sink)?;
+        assert_eq!(signed.signed_receipt(give.leg_digest), Some(receipt));
+        scenario.record(event);
+        scenario.record(CustodyEvent::RecordReceiveLeg {
+            leg_id: CustodyLegId::mint(4),
+            occurrence,
+            unit,
+            receiver_holder: role("courier"),
+            tag: tag(1),
+            to_location: location(false),
+            at,
+        });
+        assert_eq!(scenario.state.units[&unit].custody_since, at);
+        assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 0);
+        scenario.replay_matches();
+    }
+    Ok(())
 }
 
 #[test]

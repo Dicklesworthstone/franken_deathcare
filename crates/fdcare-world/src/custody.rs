@@ -808,12 +808,7 @@ impl SignedGiveLeg {
                 detail: "give leg from_role and to_role must be distinct counterparties".to_owned(),
             });
         }
-        if countersign_by < signed_at {
-            return Err(CustodyRefusal::UnilateralCustodyLeg {
-                unit,
-                detail: "countersign_by precedes signed_at".to_owned(),
-            });
-        }
+        check_give_window(unit, signed_at, countersign_by)?;
         Ok(Self {
             unit,
             occurrence,
@@ -2117,6 +2112,7 @@ impl BilateralLegPair {
                 detail: "self-transfer forbidden: from_role == to_role".to_owned(),
             });
         }
+        check_give_window(give.unit, give.signed_at, give.countersign_by)?;
         if give.occurrence != receive.occurrence {
             return Err(CustodyRefusal::UnilateralCustodyLeg {
                 unit: give.unit,
@@ -2165,6 +2161,22 @@ impl BilateralLegPair {
     pub const fn receive(&self) -> &ReceiveLegEvidence {
         &self.receive
     }
+}
+
+// Match the register's Give prerequisite. Receive may be immediate or at
+// the deadline, but the giver must allow a positive interval to countersign.
+fn check_give_window(
+    unit: RemainsUnitId,
+    signed_at: DcInstant,
+    countersign_by: DcInstant,
+) -> Result<(), CustodyRefusal> {
+    if countersign_by <= signed_at {
+        return Err(CustodyRefusal::UnilateralCustodyLeg {
+            unit,
+            detail: "countersign_by deadline must strictly exceed Give timestamp".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 // A valid signed pair can still predate the giver's own receipt. A tie is
@@ -2320,6 +2332,9 @@ impl TrackedCustodyUnit {
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct BilateralCustodyLedger {
     pub units: BTreeMap<RemainsUnitId, TrackedCustodyUnit>,
+    // A Give remains spent after settlement or expiry. A Receive signs the
+    // digest of that Give, so it cannot also complete a different handoff.
+    signed_handoffs: BTreeMap<Digest32, Option<Digest32>>,
     pub intake_count_by_site: BTreeMap<SiteId, usize>,
     pub transferred_in_by_site: BTreeMap<SiteId, usize>,
     pub transferred_out_by_site: BTreeMap<SiteId, usize>,
@@ -2340,6 +2355,7 @@ impl BilateralCustodyLedger {
     pub fn new() -> Self {
         Self {
             units: BTreeMap::new(),
+            signed_handoffs: BTreeMap::new(),
             intake_count_by_site: BTreeMap::new(),
             transferred_in_by_site: BTreeMap::new(),
             transferred_out_by_site: BTreeMap::new(),
@@ -2347,6 +2363,13 @@ impl BilateralCustodyLedger {
             consumed_count_by_site: BTreeMap::new(),
             next_discrepancy_id: 1,
         }
+    }
+
+    /// The accepted Receive digest for this signed Give. Unknown, pending
+    /// and expired Gives have no receipt.
+    #[must_use]
+    pub fn signed_receipt(&self, give: Digest32) -> Option<Digest32> {
+        self.signed_handoffs.get(&give).copied().flatten()
     }
 
     /// Admit an initial unit at intake.
@@ -2429,12 +2452,7 @@ impl BilateralCustodyLedger {
                 detail: "give leg from_role and to_role must be distinct".to_owned(),
             });
         }
-        if give.countersign_by < give.signed_at {
-            return Err(CustodyRefusal::UnilateralCustodyLeg {
-                unit: give.unit,
-                detail: "countersign_by precedes signed_at".to_owned(),
-            });
-        }
+        check_give_window(give.unit, give.signed_at, give.countersign_by)?;
 
         let next_disc = self.next_discrepancy_id;
         let Some(rec) = self.units.get_mut(&give.unit) else {
@@ -2517,6 +2535,15 @@ impl BilateralCustodyLedger {
         }
 
         rec.require_timely(give.signed_at)?;
+        let std::collections::btree_map::Entry::Vacant(entry) =
+            self.signed_handoffs.entry(give.leg_digest)
+        else {
+            return Err(CustodyRefusal::UnilateralCustodyLeg {
+                unit: give.unit,
+                detail: "signed Give already recorded".to_owned(),
+            });
+        };
+        entry.insert(None);
         rec.custody_since = give.signed_at;
         rec.state = BilateralCustodyState::InTransfer {
             from: give.from_role,
@@ -2666,7 +2693,18 @@ impl BilateralCustodyLedger {
             })?;
             Some(start)
         };
+        let Some(receipt) = self
+            .signed_handoffs
+            .get_mut(&give_digest)
+            .filter(|r| r.is_none())
+        else {
+            return Err(CustodyRefusal::UnilateralCustodyLeg {
+                unit: receive.unit,
+                detail: "Receive requires an unpaired signed Give".to_owned(),
+            });
+        };
         rec.holding_breach = rec.breach_at(receive.signed_at)?;
+        *receipt = Some(receive.leg_digest);
         rec.ambient_since = ambient;
         rec.custody_since = receive.signed_at;
         rec.state = BilateralCustodyState::InCustody {
@@ -3752,15 +3790,63 @@ mod tests {
                 }
             }
         }
-        ledger
-            .record_give_leg(first(5).give().clone(), &mut sink)
+        // A round trip at one instant restores every holder, location and
+        // time precondition of the first Give. Its signature is still spent.
+        let mut tied = ledger.clone();
+        let outbound = first(10);
+        let give = outbound.give().leg_digest;
+        let received = outbound.receive().leg_digest;
+        let refuse_receipt = |state: &mut BilateralCustodyLedger| {
+            let before = state.clone();
+            let err = state
+                .record_receive_leg(outbound.receive().clone(), &mut NoopCustodyTraceSink)
+                .unwrap_err();
+            assert_eq!((err.code(), err.exit_code()), (126, 3));
+            assert_eq!(*state, before);
+        };
+        assert_eq!(tied.signed_receipt(give), None);
+        tied.record_give_leg(outbound.give().clone(), &mut sink)
             .unwrap();
+        assert_eq!(tied.signed_receipt(give), None);
+        let mut missing = tied.clone();
+        missing.signed_handoffs.clear();
+        refuse_receipt(&mut missing);
+        tied.record_receive_leg(outbound.receive().clone(), &mut sink)
+            .unwrap();
+        assert_eq!(tied.signed_receipt(give), Some(received));
+        let back = transfer(2, "driver", "director", middle, from, 10, 10);
+        tied.apply_two_leg_transfer(back, &mut sink).unwrap();
+        refuse(&mut tied, outbound.clone());
+        let fresh = transfer(3, "director", "driver", from, middle, 10, 10);
+        let new_give = fresh.give().leg_digest;
+        let new_receipt = fresh.receive().leg_digest;
+        assert_ne!(new_give, give);
+        assert_ne!(new_receipt, received);
+        tied.record_give_leg(fresh.give, &mut sink).unwrap();
+        refuse_receipt(&mut tied);
+        assert_eq!(tied.signed_receipt(new_give), None);
+        tied.record_receive_leg(fresh.receive, &mut sink).unwrap();
+        assert_eq!(tied.signed_receipt(give), Some(received));
+        assert_eq!(tied.signed_receipt(new_give), Some(new_receipt));
+        for site in [from.site, middle.site] {
+            assert_eq!(
+                tied.audit_conservation(site, None, &mut sink)
+                    .unwrap()
+                    .residual,
+                0
+            );
+        }
+
+        let expiring = first(5).give().clone();
+        ledger.record_give_leg(expiring.clone(), &mut sink).unwrap();
         assert_eq!(ledger.units[&unit].custody_since, at(5));
         assert_eq!(
             ledger.sweep_expired_open_legs(at(31), &mut sink).unwrap(),
             [unit]
         );
         assert_eq!(ledger.units[&unit].custody_since, at(31));
+        assert_eq!(ledger.signed_receipt(expiring.leg_digest), None);
+        assert!(ledger.signed_handoffs.contains_key(&expiring.leg_digest));
     }
 
     #[test]

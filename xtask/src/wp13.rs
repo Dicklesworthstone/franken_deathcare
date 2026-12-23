@@ -2385,6 +2385,7 @@ fn witnessed_handoff(
 }
 
 struct SuccessorTrial {
+    zero_window: RegisterLedgerError,
     same_leg: RegisterLedgerError,
     reused_leg: RegisterLedgerError,
     retries: u64,
@@ -2559,6 +2560,25 @@ fn check_successor_chronology(
     let holder = &receive.to_role;
     let here = receive.to_location;
     let boundary = receive.signed_at;
+    // Submit only the Give. A subsequent Receive past its deadline must
+    // not be the reason this invalid window is rejected.
+    let mut closed = first_transfer.first().cloned().ok_or("missing Give")?;
+    let RegisterPayload::Custody(CustodyEvent::RecordGiveLeg {
+        countersign_by, at, ..
+    }) = &mut closed
+    else {
+        return Err("missing Give event in BD-050 handoff".into());
+    };
+    *countersign_by = *at;
+    let zero_window = submit(
+        2,
+        &[closed],
+        Some(126),
+        &give.from_role,
+        give.from_location,
+        intake.first.origin_at,
+    )?
+    .ok_or("Give opened without time to countersign")?;
     // Reproduce the former same-ID transfer. Only the Receive ID changes
     // between this rejected attempt and its corrected retry.
     let mut mistaken = first_transfer.to_vec();
@@ -2643,6 +2663,7 @@ fn check_successor_chronology(
         boundary,
     )?;
     Ok(SuccessorTrial {
+        zero_window,
         same_leg,
         reused_leg,
         retries,
@@ -2997,16 +3018,25 @@ fn step_bd050_custody(
     let countersign_by = DcInstant::from_micros(give_at.as_micros() + 3 * MICROS_PER_HOUR);
     let occ1 = OccurrenceId::mint(13_701);
 
-    let give1 = GiveLegEvidence::new_signed(
-        u1_id,
-        occ1,
-        giver.clone(),
-        receiver.clone(),
-        u1_proj.tag,
-        loc1,
-        give_at,
-        countersign_by,
-    );
+    let signed_give = |deadline| {
+        GiveLegEvidence::new_signed(
+            u1_id,
+            occ1,
+            giver.clone(),
+            receiver.clone(),
+            u1_proj.tag,
+            loc1,
+            give_at,
+            deadline,
+        )
+    };
+    let before_give = bilateral.clone();
+    let zero_window = match bilateral.record_give_leg(signed_give(give_at), &mut custody_sink) {
+        Err(err) if (err.code(), err.exit_code()) == (126, 3) && bilateral == before_give => err,
+        Err(err) => return custody_refusal_json(&err, &[]),
+        Ok(()) => return unexpected_refusal(126, "signed Give had no time to countersign"),
+    };
+    let give1 = signed_give(countersign_by);
     let signed_receive = |at| {
         ReceiveLegEvidence::new_signed(
             u1_id,
@@ -3023,8 +3053,12 @@ fn step_bd050_custody(
     if let Err(err) = bilateral.record_give_leg(give1.clone(), &mut custody_sink) {
         return custody_refusal_json(&err, &[]);
     }
-    let open_leg_holder_is_giver =
-        bilateral.units.get(&u1_id).and_then(|u| u.accountable_holder()) == Some(&giver);
+    let open_leg_holder_is_giver = bilateral
+        .units
+        .get(&u1_id)
+        .and_then(|u| u.accountable_holder())
+        == Some(&giver)
+        && bilateral.signed_receipt(give1.leg_digest).is_none();
     let open_receipt = match bilateral.audit_conservation(site, None, &mut custody_sink) {
         Ok(r) => r,
         Err(fault) => return catalog_refusal_json(fault.refusal_code, &fault.to_string(), &[]),
@@ -3041,14 +3075,18 @@ fn step_bd050_custody(
             Ok(()) => return unexpected_refusal(126, "signed ledger accepted a backdated Receive"),
         };
     let recv1 = signed_receive(recv_at);
+    if bilateral.signed_receipt(give1.leg_digest).is_some() {
+        return unexpected_refusal(126, "backdated Receive left a signed receipt");
+    }
     if let Err(err) = bilateral.record_receive_leg(recv1.clone(), &mut custody_sink) {
         return custody_refusal_json(&err, &[]);
     }
-    let transfer_completed = matches!(
-        bilateral.units.get(&u1_id).map(|u| &u.state),
-        Some(BilateralCustodyState::InCustody { holder, location })
-            if holder == &receiver && *location == loc2
-    );
+    let transfer_completed = bilateral.signed_receipt(give1.leg_digest) == Some(recv1.leg_digest)
+        && matches!(
+            bilateral.units.get(&u1_id).map(|u| &u.state),
+            Some(BilateralCustodyState::InCustody { holder, location })
+                if holder == &receiver && *location == loc2
+        );
     let after_receipt = match bilateral.audit_conservation(site, None, &mut custody_sink) {
         Ok(r) => r,
         Err(fault) => return catalog_refusal_json(fault.refusal_code, &fault.to_string(), &[]),
@@ -3275,6 +3313,10 @@ fn step_bd050_custody(
 \"early_register_code\":{},\
 \"early_register_exit\":{},\
 \"early_anchor_unchanged\":{},\
+\"zero_window_signed_code\":{},\
+\"zero_window_signed_exit\":{},\
+\"zero_window_register_code\":{},\
+\"zero_window_register_exit\":{},\
 \"same_leg_code\":{},\
 \"same_leg_exit\":{},\
 \"reused_leg_code\":{},\
@@ -3327,6 +3369,10 @@ fn step_bd050_custody(
         early_register_error.code(),
         early_register_error.exit_code(),
         early_anchor_unchanged,
+        zero_window.code(),
+        zero_window.exit_code(),
+        successor.zero_window.code(),
+        successor.zero_window.exit_code(),
         successor.same_leg.code(),
         successor.same_leg.exit_code(),
         successor.reused_leg.code(),
@@ -6551,10 +6597,20 @@ mod tests {
         );
         assert_eq!(exit, 8, "{out}");
         assert!(out.contains("FDCARE-REF-235"));
-        for key in ["early_signed_code", "early_register_code"] {
+        for key in [
+            "early_signed_code",
+            "early_register_code",
+            "zero_window_signed_code",
+            "zero_window_register_code",
+        ] {
             assert_eq!(json_u64(&handoff, key), Some(126), "{key}");
         }
-        for key in ["early_signed_exit", "early_register_exit"] {
+        for key in [
+            "early_signed_exit",
+            "early_register_exit",
+            "zero_window_signed_exit",
+            "zero_window_register_exit",
+        ] {
             assert_eq!(json_u64(&handoff, key), Some(3), "{key}");
         }
         for key in [

@@ -525,6 +525,8 @@
   instant and the first act reference at that instant. The custody digest binds
   this evidence, the replacement time and container ID. The public scan indicator
   reports that a scan exists, without granting permission for an earlier disposition.
+  The signed leg, signed pair and register require a countersignature deadline strictly
+  later than the Give (126). An immediate Receive remains valid in a positive window.
   A pending Give retains the accountable giver, location, ambient exposure and both ends of the
   countersignature window. An otherwise matching Receive outside `[given_at, countersign_by]`
   refuses with `126` (exit 3) before admission or mutation. Replay derives `given_at` from the
@@ -532,6 +534,9 @@
   containing open transfers from the ledger because the derived digest now binds both endpoints.
   Each accepted Give and Receive has its own custody leg ID. The projection keeps both
   IDs in `custody_legs`, including the Give on an expired or reconciled transfer.
+  The signed ledger independently retains each accepted Give digest. Its `signed_receipt`
+  lookup returns the matching Receive digest only after settlement. Returning to the
+  same holder at the same instant does not permit replaying the original signature.
   Receive constructs a `UnitHandoff` from the open Give and the matching receipt.
   Reuse on either side, even for another unit, refuses 126. Rejection spends no ID.
   This pairing describes a single provider's custody history. A cross-tenant join

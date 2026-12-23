@@ -239,6 +239,10 @@
     board and in the live breach source. Both `triage` and `next` must link to the case.
     The partition bytes must match before and after all reads.
     Only the public summary is included as `wp13/holding.json`.
+    Both signed and on-disk paths refuse a Give with a zero-length window (126,
+    exit 3) before any Receive. The corrected handoff reuses the operation ID.
+    The signed ledger must have no receipt while the Give is pending or after an
+    early Receive is rejected. On settlement it must return the signed Receive digest.
     The transfer trial requires distinct Give and Receive IDs after reopening the
     register. A single ID on both legs or reuse of the first receipt in the next
     handoff must refuse 126 without changing the journal, occupancy or case link.

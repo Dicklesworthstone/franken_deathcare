@@ -264,6 +264,10 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     );
 
     for (path, value) in [
+        ("/zero_window_signed_code", 126),
+        ("/zero_window_signed_exit", 3),
+        ("/zero_window_register_code", 126),
+        ("/zero_window_register_exit", 3),
         ("/same_leg_code", 126),
         ("/same_leg_exit", 3),
         ("/reused_leg_code", 126),
