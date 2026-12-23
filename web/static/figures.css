@@ -1167,11 +1167,14 @@ mark {
   opacity: 1;
 }
 .lights img {
-  opacity: 0.9;
   transition: opacity 1.2s;
 }
 .lights.lit img {
   opacity: 0;
+}
+.lights.at-once img,
+.lights.at-once canvas {
+  transition: none;
 }
 .lights .moving {
   pointer-events: none;

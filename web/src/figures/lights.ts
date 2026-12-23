@@ -9,6 +9,7 @@ const PACE = 10.17;
 export default async function mount(root: HTMLElement) {
   const still = $<HTMLCanvasElement>(root, "canvas.still");
   const moving = $<HTMLCanvasElement>(root, "canvas.moving");
+  const picture = $<HTMLImageElement>(root, "img");
   const tip = $(root, ".tip");
   const data: Counties = await counties();
   const n = data.names.length;
@@ -51,6 +52,10 @@ export default async function mount(root: HTMLElement) {
     void lightMapSoon(still.width, still.height, lit, () => mine !== built).then((map) => {
       if (!map || mine !== built) return;
       still.getContext("2d")!.drawImage(map, 0, 0);
+      // The picture is this map drawn where this one draws (stills.ts), so where it shows, the map takes its place at
+      // once: faded one into the other, the map is clear where it is dark, and the lights dimmed by a tenth halfway.
+      // Where the picture is not in yet, the map fades in.
+      if (picture.complete && picture.naturalWidth > 0) root.classList.add("at-once");
       root.classList.add("lit");
     });
   });
