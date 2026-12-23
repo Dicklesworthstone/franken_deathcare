@@ -112,6 +112,9 @@ pool of funeral appointments. In the January example, testing them separately su
 displaced arrivals could recover. Only **2,794** fit together. Inspect the shared dates, adjust
 the historical state cremation shares or leave some arrivals unassigned. The cemetery share is
 a scenario assumption. The reader shows a range whenever it cannot verify an exact maximum.
+Use [**Save this trial**](scripts/US_ATLAS.md#save-and-reopen-a-scenario) to keep both inventories
+and the shares in a local link. To reproduce a trial with an allocation report, reopen the link
+in the same edition, reattach the report and select **Test both services**.
 
 Open **Winter lab** to test a widespread disruption on any day of 2025. Compare cold spells and
 snow depth, follow a population center to its next available destination and inspect the sites
