@@ -122,7 +122,8 @@ for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
 // them instead, they fell behind the glide on a phone slowed four times, which showed the empty page for a third of a
 // second; shown at once without fading, they were not painted yet where the glide got to. A mouse's press comes a
 // tenth of a second or so before its click, so their entrances start on the press, and the painting is done by the
-// time the page moves. A finger's press waits for its tap: a finger that comes down on a link may be starting to scroll.
+// time the page moves. So does a finger's in the menu (.menu nav), where it comes down to choose: anywhere else a finger
+// that comes down on a link, a chapter card above all, may be starting to scroll, and waits for its tap.
 const within = (el: Element, from: number, to: number) => {
   const r = el.getBoundingClientRect();
   return r.bottom > from && r.top < to;
@@ -165,7 +166,8 @@ const entrances = (target: Element) => {
 /** A press or click that will move this page: not one opening the link in another tab or window. */
 const plain = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 addEventListener("pointerdown", (event: PointerEvent) => {
-  const target = event.pointerType === "mouse" && plain(event) ? destination(event) : null;
+  const chosen = event.pointerType === "mouse" || (event.target as Element | null)?.closest?.(".menu nav");
+  const target = chosen && plain(event) ? destination(event) : null;
   if (target) entrances(target);
 });
 addEventListener("click", (event: MouseEvent) => {
