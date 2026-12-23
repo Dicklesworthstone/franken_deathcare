@@ -1,10 +1,10 @@
 # Persisted & wire format freeze registry (ADR-LEDGER-03, App. K.2, BD-034, BD-054, BD-055).
-# Lists all 63 Appendix K.2 FMT-* formats: 14 frozen M0 binary formats, 16 frozen M0 text/registry
-# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), 1 pending M0 format with
-# its owning bead (BD-064 exit must find zero pending under `--strict-no-pending`), and 32 draft M1+
-# formats. Rows frozen after BD-034 stay where they were listed (FMT-VINTAGE-1, FMT-CROSS-1,
-# FMT-LINEAGE-1, FMT-TERMS-1, FMT-CLOSURE-1, FMT-EVIDBUNDLE-1, FMT-ASSETBASE-CORE-1,
-# FMT-ASSETBASE-ODBL-1, FMT-ATLAS-2, FMT-TRUSTBASE-1).
+# Lists all 63 Appendix K.2 FMT-* formats: 14 frozen M0 binary formats, 17 frozen M0 text/registry
+# formats (incl. FMT-ENV-1 from BD-054 and FMT-VERBS-1 from BD-055), no pending M0 format (BD-064
+# exit must find zero pending under `--strict-no-pending`), and 32 draft M1+ formats. Rows frozen
+# after BD-034 stay where they were listed (FMT-VINTAGE-1, FMT-CROSS-1, FMT-LINEAGE-1, FMT-TERMS-1,
+# FMT-CLOSURE-1, FMT-EVIDBUNDLE-1, FMT-ISSUER-MIRROR-1, FMT-ASSETBASE-CORE-1, FMT-ASSETBASE-ODBL-1,
+# FMT-ATLAS-2, FMT-TRUSTBASE-1).
 
 [meta]
 schema = "fdcare.formats/1"
@@ -12,7 +12,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "48a58bdf86792f341078ea713a262f5e2be39dd49a18c7503a333d9cf1c4f0c8"
+digest = "d2bd7c619d479352030cd4201a58869a8ec3725fafb0c497a76874c19b9ad4ed"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
@@ -553,15 +553,20 @@ id = "FMT-ISSUER-MIRROR-1"
 owner_section = "§32.4"
 owning_bead = "BD-040"
 version = "1"
-n_minus_1_version = "none"
+n_minus_1_version = "none-initial-freeze"
 codec = "text-csv-strict"
 serde_permitted = true
-freeze_status = "pending"
-status = "proposed"
+freeze_status = "frozen"
+status = "active"
 milestone = "M0"
 decoder_crate = "fdcare-ingest"
 decoder_module = "fdcare_ingest::issuer_mirror"
 fuzz_target = ""
+schema_digest = "d71c7dfc0668a7f9d6e5d3a31d0eaa3947e3fac571bd60a51146eb26f11458be"
+golden_path = "goldens/formats/FMT-ISSUER-MIRROR-1.golden.toml"
+golden_digests = [
+    "FMT-ISSUER-MIRROR-1.golden.toml:6e94b640e49bbbdc1fef8b42267c0f7d9d28b9d7ff47f194168d1c53707536a4",
+]
 
 [[format]]
 id = "FMT-ASSETBASE-CORE-1"
