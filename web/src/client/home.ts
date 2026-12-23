@@ -121,7 +121,8 @@ const destination = (event: Event) => {
 const prepare = (target: Element) => {
   const top = target.getBoundingClientRect().top;
   for (const img of document.querySelectorAll("img")) {
-    if (!within(img, top, top + innerHeight * 1.25)) continue;
+    // A picture not laid out (in a part of the page that is hidden) has an empty box at the top of the screen.
+    if (!img.getBoundingClientRect().width || !within(img, top, top + innerHeight * 1.25)) continue;
     img.loading = "eager";
     void img.decode().catch(() => {});
   }
