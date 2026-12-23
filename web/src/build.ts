@@ -111,16 +111,20 @@ const js = `<script>${[
   `R.classList.add("going","arriving");addEventListener("load",()=>R.classList.remove("arriving"));`,
   `const go=()=>{if(gone)return;const t=document.getElementById(id),parsed=document.readyState!=="loading";`,
   `if(!parsed&&!(t&&(t.closest("section")||t).nextElementSibling)){requestAnimationFrame(go);return}`,
-  `gone=true;try{if(t)t.scrollIntoView({block:"start",behavior:"instant"})}finally{R.classList.remove("going")}};`,
+  `gone=true;try{if(t){t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}finally{R.classList.remove("going")}};`,
   `requestAnimationFrame(go);document.addEventListener("DOMContentLoaded",go)}}`,
   // Entrances (.reveal, home.css) come in as they reach the screen. They are watched from here, as the parser adds
   // them, a frame at a time until the page is parsed: watched from home.ts, a module that runs once the whole page is
   // parsed, a reader who scrolled in the first seconds on a phone slowed four times found the screen empty for four
   // seconds. Nothing counts as on screen until the page is shown where it opens: at a chapter, on its own page (the
-  // script after its opener), or at the place a link leads to.
+  // script after its opener), or at the place a link leads to. The script that moves the page there says so (landed),
+  // and the entrances on the screen start then: left to the watching, which takes three frames far apart while the
+  // parser works, a chapter page's headline came in a third to most of a second after its picture on a phone slowed
+  // four times. The move has just worked out their styles, hidden, so they still fade in from the first frame.
   `if(window.IntersectionObserver){const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){io.unobserve(e.target);e.target.classList.add("seen")}},{rootMargin:"0px 0px -6% 0px",threshold:.02}),watched=new WeakSet,`,
   `look=()=>{const b=document.body;if(!b||R.classList.contains("going")||b.dataset.start&&!b.classList.contains("at"))return;for(const el of document.getElementsByClassName("reveal"))if(!watched.has(el)){watched.add(el);io.observe(el)}},`,
-  `loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look)}`,
+  `loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look);`,
+  `document.addEventListener("landed",()=>{for(const el of document.getElementsByClassName("reveal")){const r=el.getBoundingClientRect();if(r.height&&r.bottom>0&&r.top<innerHeight*.94)el.classList.add("seen")}})}`,
 ].join("")}</script>`;
 const engineMeta = engineFiles.map(([name, path]) => `<meta name="wasm-${name}" content="${path}">`).join("");
 const head = `${js}${engineMeta}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
@@ -145,7 +149,7 @@ for (const c of chapters) {
   if (end < 0 || opener.includes("<section", 1) || !opener.includes(`id="${c.id}"`) || body.split(`id="${c.id}"`).length !== 2) {
     throw new Error(`chapter ${c.id}: expected one opener section holding the chapter's anchor`);
   }
-  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";document.getElementById(${JSON.stringify(c.id)})?.scrollIntoView({block:"start",behavior:"instant"})}}finally{document.body.classList.add("at")}</script>`;
+  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";const t=document.getElementById(${JSON.stringify(c.id)});if(t){t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}}finally{document.body.classList.add("at")}</script>`;
   // The first picture the reader sees here is the chapter's own, not the opening scene's still far above it: that one
   // is fetched first and at once, the still after it (still eagerly, so scrolling up never finds the scene blank).
   const art = `/media/scene/${c.id}.webp`;
