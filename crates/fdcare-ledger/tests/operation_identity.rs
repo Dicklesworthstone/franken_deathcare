@@ -855,6 +855,54 @@ fn assert_inconsistent_history(
 }
 
 #[test]
+fn an_invariant_refusal_cannot_journal_an_unreadable_basis() {
+    let mut intact = InMemoryFaultStore::default();
+    let market = post_evidence(&mut intact, CellId::Market, vec![], 0);
+    let site = post_evidence(&mut intact, CellId::Site, vec![(CellId::Market, 0)], 0);
+    let req = request(&mut intact, "refused-with-evidence");
+    let refuse = |store: &mut InMemoryFaultStore| {
+        sequencer()
+            .submit(store, req.clone(), |_, _| Err(191), &mut NoopTraceSink)
+            .unwrap_err()
+    };
+    for source in [&site, &market] {
+        // The direct read and its transitive source still have valid heads.
+        // Only opening the retained body can distinguish this case.
+        let mut damaged = intact.clone();
+        assert!(damaged.flip_cas_byte(SIM, source.record.body, 0, 1));
+        damaged.clear_op_log();
+        let error = refuse(&mut damaged);
+        assert_eq!((error.code(), error.exit_code()), (235, 8));
+        assert!(matches!(error, LedgerRefusal::DigestMismatch {
+            cell, quarantined: true, ..
+        } if cell == source.record.cell));
+        assert_eq!(
+            damaged.op_log(),
+            &[fdcare_ledger::ledger::StoreOp::Quarantine]
+        );
+        assert!(damaged.read_committed_head(SIM, JOURNAL).unwrap().is_none());
+        assert_eq!(
+            damaged.raw_segment_bytes(SIM, JOURNAL, 1),
+            intact.raw_segment_bytes(SIM, JOURNAL, 1)
+        );
+    }
+
+    assert_eq!(refuse(&mut intact).code(), 231);
+    assert_eq!(
+        intact
+            .read_committed_head(SIM, JOURNAL)
+            .unwrap()
+            .unwrap()
+            .seq,
+        0
+    );
+    intact.simulate_restart();
+    let corrected = submit(&mut intact, req.clone()).unwrap();
+    assert_eq!(corrected.journal_entry.seq, 1);
+    assert_eq!(submit(&mut intact, req).unwrap(), corrected);
+}
+
+#[test]
 fn refused_reads_establish_a_lower_bound_without_spending_the_operation() {
     let mut store = InMemoryFaultStore::default();
     post_evidence(&mut store, CellId::Site, vec![], 0);

@@ -92,7 +92,8 @@
       of a newer sequence than a published dependency does not enlarge that publication's
       anchor. Later writes to an evidence cell leave the original receipt unchanged.
       A journal read must identify the immediately preceding head, including a refused
-      decision. Even a refusal witnesses its reads under the journal lease. Later
+      decision. Even a refusal witnesses its reads under the journal lease. A damaged
+      read or transitive source is quarantined before recording that refusal. Later
       decisions cannot precede those heads, although a corrected request may reuse
       the refused ID. Each publication must advance its cell beyond the observed
       sequence. A genuine digest from the wrong point in that order refuses 235.

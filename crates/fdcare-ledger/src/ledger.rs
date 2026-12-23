@@ -6238,6 +6238,17 @@ impl CommitSequencer {
             .collect();
 
         if let Some(refusal_code) = refusal {
+            // A refusal records the read vector even though it publishes no
+            // writes. Authenticate that same evidence now, before the journal
+            // could acquire a decision that recovery cannot substantiate.
+            let observed = req
+                .reads
+                .iter()
+                .filter_map(|&(cell, seq, digest)| {
+                    (seq != SEQ_EMPTY_CELL).then_some((cell, (seq, digest)))
+                })
+                .collect();
+            self.close_publication_cut(store, &observed, sink)?;
             let refused_entry = OperationJournalEntry {
                 op: req.op,
                 seq: opj_seq,
