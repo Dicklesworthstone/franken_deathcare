@@ -8,10 +8,14 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdcare_core::ids::{Digest32, Sha256, SiteId, SourceId};
-use fdcare_core::rights::assetbase::{AssetbaseCore, AssetbaseOdbl, SiteKindTag};
+use fdcare_core::rights::assetbase::{
+    ArtifactProvenance, AssetbaseCore, AssetbaseOdbl, SiteKindTag,
+};
 use fdcare_core::rights::source_manifest::wire::parse_json;
 use fdcare_core::rights::source_manifest::{CaptureStatus, ManifestVersion, SourceManifest};
-use fdcare_core::rights::{AccessState, FreshnessState, LicenceLane, SourceRights};
+use fdcare_core::rights::{
+    AccessState, FreshnessState, LicenceLane, LineageNode, OdblClass, SourceRights,
+};
 use fdcare_core::time::{CivilDate, DcInstant};
 use fdcare_ingest::assetbase_core::{AtlasWriterContext, CoreArtifact};
 use fdcare_ingest::producer::closure_digest;
@@ -275,6 +279,13 @@ fn both_layers_are_published_once_and_read_back_as_written() {
     )
     .unwrap();
     assert_eq!(opened.contract().producer, closure_digest());
+    // The node its contract names is there to be read, and it is the one these rows call for.
+    let recorded = |lane: &str, provenance: &ArtifactProvenance| {
+        let name = format!("atlas/{lane}/lineage/{}.bin", provenance.lineage().digest());
+        let node = LineageNode::decode_canonical(&fs::read(bench.dir.join(name)).unwrap()).unwrap();
+        provenance.check_recorded(Some(&node)).unwrap()
+    };
+    assert_eq!(recorded("core", opened.provenance()), OdblClass::NotDerived);
     let [first, second] = opened.sites() else {
         panic!("two sites")
     };
@@ -310,9 +321,13 @@ fn both_layers_are_published_once_and_read_back_as_written() {
     )
     .unwrap();
     assert_eq!(layer.by_site()[0].1.osm_id, 123);
+    assert_eq!(
+        recorded("odbl", layer.provenance()),
+        OdblClass::DerivativeDatabase
+    );
     for (path, bytes) in before {
         assert_eq!(fs::read(&path).unwrap(), bytes, "{}", path.display());
-        assert!(!String::from_utf8(bytes).unwrap().contains("osm_id"));
+        assert!(!String::from_utf8_lossy(&bytes).contains("osm_id"));
     }
 }
 
@@ -377,7 +392,7 @@ fn a_vintage_too_large_for_one_artifact_is_published_in_parts() {
         first.ends_with(",100000") && last.ends_with(",1"),
         "{content}"
     );
-    assert_eq!(bench.published().len(), 6, "two files for each artifact");
+    assert_eq!(bench.published().len(), 9, "three files for each artifact");
     assert_eq!(
         publish(&["low.csv", "high.csv"]).text,
         list.text,
@@ -390,7 +405,7 @@ fn a_vintage_too_large_for_one_artifact_is_published_in_parts() {
     fs::write(&place, "not the list").unwrap();
     let blocked = publish(&["high.csv", "low.csv"]);
     assert_eq!(blocked.refused().0, 235, "{}", blocked.text);
-    assert_eq!(bench.published().len(), 6);
+    assert_eq!(bench.published().len(), 9);
     fs::remove_file(&place).unwrap();
     assert_eq!(publish(&["high.csv", "low.csv"]).text, list.text);
     assert_eq!(fs::read(&place).unwrap(), sealed);

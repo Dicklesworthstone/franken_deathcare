@@ -46,6 +46,7 @@ impl OdblArtifact {
             self.assetbase.content(),
             &self.assetbase.manifest_bytes(),
             self.assetbase.digest(),
+            self.assetbase.provenance().lineage(),
         )
     }
 }

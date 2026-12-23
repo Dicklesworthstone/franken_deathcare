@@ -48,7 +48,8 @@
   content-addressed stores; files are created without overwrite, synced and checked on reuse.
   Publication reuses the snapshotter's staged-and-synced hard-link publisher: incomplete
   staging never occupies a final digest path, so the same artifact remains retryable.
-  The payload is durable before its manifest is published. `ArtifactReceipt` returns the
+  The payload and the `FMT-LINEAGE-1` node the contract names (`<lane>/lineage/<node digest>.bin`) are
+  durable before the manifest is published. `ArtifactReceipt` returns the
   artifact/content digests and their paths; each artifact exposes the exact verified catalog
   required by the main reader. `mint_site_id`, `mint_origin_id` and `mint_site_ids` reuse the
   shared catalog-gated identity mapping, reject personal/OSM identifier patterns and detect

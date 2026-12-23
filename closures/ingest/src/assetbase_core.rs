@@ -15,7 +15,8 @@ use fdcare_core::rights::assetbase::{
 };
 use fdcare_core::rights::firewall::detect_personal_data;
 use fdcare_core::rights::{
-    AccessState, CrossingContract, ExportForm, LicenceLane, LicenceObligation, TermsStatus,
+    AccessState, CrossingContract, ExportForm, LicenceLane, LicenceObligation, LineageNode,
+    TermsStatus,
 };
 
 use crate::snapshot::{SnapshotStore, SourceCatalog, SourceManifest, validate_manifest_semantics};
@@ -317,6 +318,7 @@ impl CoreArtifact {
                 part.content(),
                 &part.manifest_bytes(),
                 part.digest(),
+                part.provenance().lineage(),
             )?;
         }
         publish(
@@ -326,6 +328,7 @@ impl CoreArtifact {
             self.assetbase.content(),
             &self.assetbase.manifest_bytes(),
             self.assetbase.digest(),
+            self.assetbase.provenance().lineage(),
         )
     }
 }
@@ -451,6 +454,7 @@ pub(crate) fn publish(
     bytes: &[u8],
     manifest: &[u8],
     artifact_digest: Digest32,
+    lineage: &LineageNode,
 ) -> Result<ArtifactReceipt, AtlasWriterError> {
     if bytes.len() > MAX_CONTENT_BYTES || Digest32::blake3(manifest) != artifact_digest {
         return Err(AtlasWriterError::new(
@@ -460,15 +464,23 @@ pub(crate) fn publish(
     }
     let lane_root = root.join(lane);
     let content_dir = lane_root.join(extension);
+    let lineage_dir = lane_root.join("lineage");
     let manifest_dir = lane_root.join("manifests");
     create_directory(&content_dir)?;
+    create_directory(&lineage_dir)?;
     create_directory(&manifest_dir)?;
     let content_digest = Digest32::blake3(bytes);
     let content_path = content_dir.join(format!("{}.{}", content_digest.to_hex(), extension));
     write_immutable(&content_path, bytes)?;
+    // The contract states this node only by its digest, so the node itself is kept beside it.
+    let node = lineage.digest().to_hex();
+    write_immutable(
+        &lineage_dir.join(format!("{node}.bin")),
+        &lineage.to_canonical_bytes(),
+    )?;
     let manifest_path = manifest_dir.join(format!("{}.json", artifact_digest.to_hex()));
-    // A manifest is published only after its payload has been synced. Readers
-    // authenticate both digests, including when a concurrent write is incomplete.
+    // A manifest is published only after its payload and its lineage node have been synced.
+    // Readers authenticate every digest, including when a concurrent write is incomplete.
     write_immutable(&manifest_path, manifest)?;
     tracing::info!(%artifact_digest, %content_digest, lane, "published immutable atlas crossing");
     Ok(ArtifactReceipt {
