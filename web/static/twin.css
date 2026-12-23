@@ -177,6 +177,10 @@ html:not(.js) .lab-wait,
   font-size: 0.87rem;
   font-variant-numeric: tabular-nums;
 }
+/* The page as built keeps room for the time the twin will take; the time shows once it has run. */
+.lab-soon {
+  visibility: hidden;
+}
 .lab-closed b {
   color: var(--soft);
   font-weight: 650;
@@ -229,8 +233,11 @@ html:not(.js) .lab-wait,
   margin-bottom: 0.5rem;
   font-size: 1.08rem;
 }
+/* Its own formatting context: the bars' top margin stays inside, so the card's height doesn't change when a day
+   has only a sentence to show. The least height counts that margin too (11.4rem without it). */
 .lab-plan > div {
-  min-height: 11.4rem;
+  display: flow-root;
+  min-height: 11.85rem;
 }
 .plan-bars {
   display: grid;
