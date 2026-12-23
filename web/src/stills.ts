@@ -78,6 +78,7 @@ async function countyLights() {
 /** Runs in the browser. */
 const entry = `import { createTown, looks } from ${JSON.stringify(join(root, "src/scene/town.ts"))};
 import { createBench } from ${JSON.stringify(join(root, "src/scene/bench.ts"))};
+import { fineness } from ${JSON.stringify(join(root, "src/scene/surfaces.ts"))};
 import { Works } from ${JSON.stringify(join(root, "src/scene/works.ts"))};
 import { countyLight, lightMap } from ${JSON.stringify(join(root, "src/figures/_glow.ts"))};
 import { Nation } from ${JSON.stringify(join(root, "src/figures/_nation.ts"))};
@@ -135,7 +136,7 @@ window.shoot = async (o) => {
 };
 window.bench = (o) => {
   const canvas = paper();
-  const b = createBench(canvas, o.id, works, { rich: true, samples: 8, shift: o.shift, room: o.room });
+  const b = createBench(canvas, o.id, works, { rich: !o.phone, samples: 8, shift: o.shift, room: o.room });
   b.size(o.size[0], o.size[1], o.ratio ?? 1);
   if (o.id === "lowering") b.machine.set("hold", 1);
   for (const [input, value] of o.set ?? []) b.machine.set(input, value);
@@ -146,6 +147,9 @@ window.bench = (o) => {
   b.dispose();
   return url;
 };
+// Every surface made from now on is at half size, as on a phone. The scene keeps what it has made, so this is only for
+// a page that has made nothing yet.
+window.lean = () => fineness(256);
 window.lights = ({ size: [w, h], points, box: [left, top, wide], type }) => {
   const c = document.createElement("canvas");
   [c.width, c.height] = [w, h];
@@ -166,9 +170,12 @@ export interface MachineShot {
   room?: number;
   ratio?: number;
   type?: string;
+  /** Drawn as a phone draws it live (rich() in figures/_stage.ts): the plainer scene, surfaces at half size. */
+  phone?: boolean;
 }
 interface Window_ {
   engine(base64: string): Promise<void>;
+  lean(): void;
   shoot(o: unknown): Promise<string>;
   bench(o: MachineShot): string;
   lights(o: unknown): string;
@@ -192,19 +199,27 @@ export async function studio() {
   });
   if (!bundle.success) throw new AggregateError(bundle.logs, "The scene did not bundle");
   const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ["--use-angle=metal", "--enable-unsafe-swiftshader"] });
-  const page = await browser.newPage();
-  page.on("pageerror", (e) => console.error(e.message));
-  await page.setContent("<!doctype html><body></body>");
-  await page.addScriptTag({ content: await bundle.outputs[0]!.text(), type: "module" });
-  await page.waitForFunction("window.lights");
+  const code = await bundle.outputs[0]!.text();
+  const works = readFileSync(join(root, "works/pkg/works.wasm")).toString("base64");
+  const open = async (lean: boolean) => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error(e.message));
+    await page.setContent("<!doctype html><body></body>");
+    await page.addScriptTag({ content: code, type: "module" });
+    await page.waitForFunction("window.lights");
+    if (lean) await page.evaluate(() => (window as unknown as Window_).lean());
+    await page.evaluate((base64) => (window as unknown as Window_).engine(base64), works);
+    return page;
+  };
+  const page = await open(false);
+  // Phone shots get a page of their own, as the live view gets a worker of its own: the other page's surfaces are full size.
+  let phone: ReturnType<typeof open> | undefined;
   const points = await countyLights();
   await page.evaluate(([file, base64]) => (window as unknown as Window_).load(file, base64 as string), [twinFile(""), packed.toString("base64")]);
-  const works = readFileSync(join(root, "works/pkg/works.wasm"));
-  await page.evaluate((base64) => (window as unknown as Window_).engine(base64), works.toString("base64"));
   return {
     browser,
     /** A machine as a data URL. */
-    bench: (o: MachineShot) => page.evaluate((o) => (window as unknown as Window_).bench(o), o),
+    bench: async (o: MachineShot) => (o.phone ? await (phone ??= open(true)) : page).evaluate((o) => (window as unknown as Window_).bench(o), o),
     /** A photograph, as a data URL. */
     shoot: (still: Still, type?: string) =>
       page.evaluate((o) => (window as unknown as Window_).shoot(o), { ...still, type, live: { ...night, ...still.live } }),
@@ -228,7 +243,12 @@ if (import.meta.main) {
   };
   for (const [name, still] of Object.entries(stills)) if (!only.length || only.includes(name)) save(name, await shoot(still));
   for (const [name, o] of Object.entries(working)) if (!only.length || only.includes(name)) save(name, await bench(o));
-  for (const id of ["hoist", "lift", "lowering"] as const) if (!only.length || only.includes(`bench-${id}`)) save(`bench-${id}`, await bench({ id, size: [1600, 900] }));
+  for (const id of ["hoist", "lift", "lowering"] as const) {
+    if (!only.length || only.includes(`bench-${id}`)) save(`bench-${id}`, await bench({ id, size: [1600, 900] }));
+    // A phone shows the machine in a square (figures.css), where the live view frames all of it and draws it plainer:
+    // cut from the wide picture instead, it came up closer, cropped and richer, and changed as the live view faded in.
+    if (!only.length || only.includes(`bench-${id}-square`)) save(`bench-${id}-square`, await bench({ id, size: [1000, 1000], phone: true }));
+  }
   for (const [name, o] of Object.entries(countries)) if (!only.length || only.includes(name)) save(name, await country(o));
   if (!only.length || only.includes("atlas")) save("atlas", await lights([1600, 1000], [80, 45, 1440]));
   await close();

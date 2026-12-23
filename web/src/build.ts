@@ -168,7 +168,7 @@ function copyAsset(source: string, target = source) {
   emit(target, readFileSync(file));
 }
 for (const name of ["site.js", "site.css", "icon.svg"]) copyAsset("static/" + name, name);
-for (const name of ["hero", "hero-tall", "bench-hoist", "bench-lift", "bench-lowering", "twin-map", ...chapters.map(c => c.id)]) {
+for (const name of ["hero", "hero-tall", "bench-hoist", "bench-lift", "bench-lowering", "bench-hoist-square", "bench-lift-square", "bench-lowering-square", "twin-map", ...chapters.map(c => c.id)]) {
   copyAsset("media/scene/" + name + ".webp");
 }
 for (const name of ["home", ...chapters.map(c => c.id)]) {

@@ -17,7 +17,7 @@ export interface BenchView {
 export const readouts = (b: BenchView, s: State) => b.reads.map(([label, say]) => `<div><dt>${esc(label)}</dt><dd>${esc(say(s))}</dd></div>`).join("");
 
 export const benchView = (b: BenchView) =>
-  `<div class="bench"><div class="bench-view"><img src="/media/scene/bench-${b.id}.webp" width="1600" height="900" alt="${esc(b.alt)}" loading="lazy" decoding="async"><canvas aria-hidden="true"></canvas><p class="bench-hint" aria-hidden="true">Drag to look round</p></div><div class="bench-bar"><div class="seg" role="group" aria-label="Look at" data-seg="cam">${b.cams
+  `<div class="bench"><div class="bench-view"><picture><source media="(max-width: 860px)" srcset="/media/scene/bench-${b.id}-square.webp"><img src="/media/scene/bench-${b.id}.webp" width="1600" height="900" alt="${esc(b.alt)}" loading="lazy" decoding="async"></picture><canvas aria-hidden="true"></canvas><p class="bench-hint" aria-hidden="true">Drag to look round</p></div><div class="bench-bar"><div class="seg" role="group" aria-label="Look at" data-seg="cam">${b.cams
     .map(([v, label], i) => `<button type="button" data-v="${v}" aria-pressed="${i === 0}">${esc(label)}</button>`)
     .join("")}</div><div class="bench-do">${b.controls}</div></div><p class="bench-says" data-says aria-live="polite"></p><dl class="bench-out">${readouts(b, b.rest)}</dl></div>`;
 
