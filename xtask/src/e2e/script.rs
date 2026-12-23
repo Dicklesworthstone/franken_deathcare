@@ -4978,6 +4978,38 @@ pub fn cli_parity_e2e_script() -> Script {
     }
 }
 
+/// Lose the reply to one trust credit, reopen, retry, and submit a fresh occurrence.
+#[must_use]
+pub fn register_operation_retry() -> Script {
+    use fdcare_core::ids::Digest32;
+    let expect = Expect::ok()
+        .with_json_path("/world", JsonValue::str("sim:W-retry"))
+        .and_then(|e| e.with_json_path("/role", JsonValue::str("fdcare-lab")))
+        .and_then(|e| e.with_json_path("/seed", JsonValue::Int(190)))
+        .and_then(|e| e.with_json_path("/first", JsonValue::Int(5_000)))
+        .and_then(|e| e.with_json_path("/retried", JsonValue::Int(5_000)))
+        .and_then(|e| e.with_json_path("/independent", JsonValue::Int(10_000)))
+        .and_then(|e| e.with_json_path("/ledger_source", JsonValue::str(
+            Digest32::blake3(include_bytes!("../../../crates/fdcare-ledger/src/ledger.rs")).to_hex(),
+        )))
+        .and_then(|e| e.with_json_path("/register_source", JsonValue::str(
+            Digest32::blake3(include_bytes!("../../../crates/fdcare-ledger/src/registers.rs")).to_hex(),
+        )))
+        .map(|e| e.with_evidence(PathPat::Exact("register-retry/result.json".to_owned())))
+        .expect("valid register retry expectations");
+    Script {
+        name: "register-operation-retry".to_owned(),
+        description: "Reopen a Sim trust after a lost acknowledgement and verify exactly one credit per occurrence".to_owned(),
+        world_id: "sim-register-retry-001".to_owned(),
+        seed: 190,
+        steps: vec![Step::new("reopen-and-resubmit-income", vec![
+            "xtask".to_owned(), "wp13-m0".to_owned(), "register-operation-retry".to_owned(),
+        ], expect)],
+        expected_failed_steps: 0,
+        golden_log_relpath: None,
+    }
+}
+
 /// Composed WP-13 M0 end-to-end script (`fdc-program-upi.1.91`, `e2e:wp-13-m0`):
 ///
 /// Drives `BD-049` (five append-only domain register cells + `proptest:registers-append-only` +
@@ -7102,6 +7134,7 @@ pub fn registered_scripts() -> Vec<Script> {
         wp06_m0_e2e_script(),
         crate::wp11::e2e_script(),
         wp13_m0_e2e_script(),
+        register_operation_retry(),
         wp14_m0_e2e_script(),
         wp37_m0_e2e_script(),
         m0_evidence_claims_script(),
