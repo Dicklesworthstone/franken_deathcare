@@ -123,8 +123,9 @@ use fdcare_core::units::{BoundEval, ExactRational, TempScale, TemperatureReading
 
 use crate::registers::{
     CounterexampleScheduleId, CustodyCounterexampleSchedule, CustodyEvent, CustodyLocation,
-    DailyCustodyTuple, DiscrepancyKind, LineageEventId, ProviderCaseId, RegisterPayload,
-    RemainsForm, S0_S1_S2_SHARED_DAILY_TUPLES, build_s0_s1_s2_schedules,
+    DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DailyCustodyTuple, DiscrepancyKind, HoldingBreach,
+    LineageEventId, ProviderCaseId, RegisterPayload, RemainsForm, S0_S1_S2_SHARED_DAILY_TUPLES,
+    build_s0_s1_s2_schedules,
 };
 
 // ============================================================================
@@ -139,7 +140,8 @@ pub const CUSTODY_HARM_MARGIN: u64 = 0;
 
 /// Default Sim legal holding-clock limit in hours (`24 h` unless refrigerated `<= 40 °F` or
 /// embalmed; FL §497.386 / plan §15.3 `ADR-CUST-04`).
-pub const DEFAULT_HOLDING_LIMIT_HOURS: u64 = 24;
+pub const DEFAULT_HOLDING_LIMIT_HOURS: u64 =
+    crate::registers::DEFAULT_HOLDING_CLOCK_LIMIT_HOURS as u64;
 
 /// Default legal refrigeration upper temperature bound in exact degrees Fahrenheit (`40 °F`).
 pub const DEFAULT_REFRIGERATION_BOUND_F: i128 = 40;
@@ -1630,6 +1632,28 @@ pub enum ClockRunningReason {
     SensorCompartmentMismatch,
     SensorUncalibrated,
     ReadingAboveBound,
+    ReadingOutsideOccupancy,
+    PreservationAfterDeadline,
+}
+
+/// Source of the start instant used by the Sim holding limit. Intake is a
+/// provisional operational assumption and cannot certify an edition's origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldingOrigin {
+    ProvisionalIntake,
+    Supported(DcInstant),
+    Unknown,
+}
+
+/// The current, uninterrupted physical occupancy ending at the evaluation time.
+/// A vehicle and a compartment within it have independent identities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoldingOccupancy {
+    pub origin: HoldingOrigin,
+    pub intake_at: DcInstant,
+    pub occupied_since: DcInstant,
+    pub compartment: ResourceId,
+    pub vehicle: Option<ResourceId>,
 }
 
 /// Evaluated status of a unit's legal holding clock (§15.4, `GATE-CUSTODY-00`).
@@ -1672,22 +1696,9 @@ impl HoldingClockStatus {
     }
 }
 
-/// Evaluate a unit's holding clock strictly from physical evidence (`ADR-CUST-11`, §15.4).
-///
-/// Rules enforced with **zero** tolerance margin (`CUSTODY_HARM_MARGIN == 0`):
-/// - Durable `embalmed_at` (projected from a performed `EmbalmingPerformed` act) discharges the
-///   holding clock regardless of subsequent storage changes.
-/// - Otherwise, `Environment::Refrigerated` discharges the clock **ONLY** when:
-///   1. `trace.compartment_id == unit_compartment_id` (else `StorageExcursion`),
-///   2. `trace.calibrated == true`,
-///   3. `trace.reading` is `Some(reading)` AND `trace.read_at` is `Some(read_at)` (a setpoint
-///      alone without a reading discharges **nothing**, `E299`),
-///   4. `now - read_at <= trace.max_age_micros` and `read_at <= now` (stale reading leaves clock
-///      running and raises an advisory),
-///   5. `reading.evaluate_max_bound(40 °F)` is strictly `BoundEval::Satisfied`.
-///      - `BoundEval::Indeterminate(BoundStraddled)` (e.g. `4.4 °C` = `[39.83, 40.01) °F`) leaves
-///        the clock **running** (fail-closed) and raises an advisory!
-///      - `BoundEval::Violated` opens `StorageExcursion` and leaves the clock **running**!
+/// Evaluate a single uninterrupted occupancy assumed to start at intake.
+/// For a delayed intake, transfer or independent vehicle assignment use
+/// [`evaluate_occupied_holding_clock`] with the actual interval and origin.
 pub fn evaluate_holding_clock_status(
     environment: &Environment,
     unit_compartment_id: ResourceId,
@@ -1696,56 +1707,114 @@ pub fn evaluate_holding_clock_status(
     limit_hours: u64,
     embalmed_at: Option<DcInstant>,
 ) -> Result<HoldingClockStatus, CustodyRefusal> {
-    if let Some(performed_at) = embalmed_at {
-        return Ok(HoldingClockStatus::DischargedByEmbalming { performed_at });
+    let occupancy = HoldingOccupancy {
+        origin: HoldingOrigin::ProvisionalIntake,
+        intake_at: clock_started_at,
+        occupied_since: clock_started_at,
+        compartment: unit_compartment_id,
+        vehicle: match environment {
+            Environment::InVehicle { vehicle_id, .. } => Some(*vehicle_id),
+            _ => None,
+        },
+    };
+    evaluate_occupied_holding_clock(environment, occupancy, now, limit_hours, embalmed_at)
+}
+
+/// Evaluate the Sim clock through the earliest evidenced preservation, or
+/// through `now` if neither an act nor a reading qualifies. A late first
+/// preservation stops exposure but cannot cure the breach retroactively.
+///
+/// ADR-CUST-11 requires a calibrated, fresh reading from this occupancy whose
+/// whole interval satisfies the 40 °F bound. A setpoint, a compartment label
+/// and a reading straddling 40 °F cannot discharge an obligation.
+pub fn evaluate_occupied_holding_clock(
+    environment: &Environment,
+    occupancy: HoldingOccupancy,
+    now: DcInstant,
+    limit_hours: u64,
+    embalmed_at: Option<DcInstant>,
+) -> Result<HoldingClockStatus, CustodyRefusal> {
+    let invalid = |detail: &str| CustodyRefusal::CustodyConservation {
+        detail: detail.to_owned(),
+    };
+    let start = match occupancy.origin {
+        HoldingOrigin::Supported(at) => at,
+        HoldingOrigin::ProvisionalIntake => occupancy.intake_at,
+        HoldingOrigin::Unknown => return Err(invalid("holding clock origin is unknown")),
+    };
+    if start > occupancy.intake_at
+        || occupancy.intake_at > occupancy.occupied_since
+        || occupancy.occupied_since > now
+    {
+        return Err(invalid(
+            "unordered holding origin, intake, occupancy or evaluation",
+        ));
     }
-
-    let elapsed_micros = now.as_micros().saturating_sub(clock_started_at.as_micros());
+    if limit_hours > DEFAULT_HOLDING_LIMIT_HOURS {
+        return Err(invalid("unsupported extension of the Sim holding limit"));
+    }
     let limit_micros = i64::try_from(limit_hours)
-        .unwrap_or(i64::MAX / MICROS_PER_HOUR)
-        .saturating_mul(MICROS_PER_HOUR);
-
-    let (reason, advisory_raised, discrepancy) = match environment {
-        Environment::Ambient { .. } => (ClockRunningReason::AmbientStorage, false, None),
+        .ok()
+        .and_then(|hours| hours.checked_mul(MICROS_PER_HOUR))
+        .ok_or_else(|| invalid("holding interval overflow"))?;
+    let due = start
+        .as_micros()
+        .checked_add(limit_micros)
+        .ok_or_else(|| invalid("holding deadline overflow"))?;
+    let mismatch = (
+        ClockRunningReason::SensorCompartmentMismatch,
+        true,
+        Some(DiscrepancyKind::StorageExcursion),
+    );
+    let evidence = match environment {
+        Environment::Ambient { .. } => Err((ClockRunningReason::AmbientStorage, false, None)),
         Environment::InVehicle {
+            vehicle_id,
             refrigerated,
             trace,
-            ..
         } => {
-            if !refrigerated {
-                (ClockRunningReason::AmbientStorage, false, None)
-            } else if let Some(t) = trace {
-                match evaluate_sensor_trace_discharge(t, unit_compartment_id, now) {
-                    Ok(read_at) => {
-                        return Ok(HoldingClockStatus::DischargedByRefrigeration { read_at });
-                    }
-                    Err(pair) => pair,
-                }
+            if Some(*vehicle_id) != occupancy.vehicle {
+                Err(mismatch)
+            } else if !refrigerated {
+                Err((ClockRunningReason::AmbientStorage, false, None))
+            } else if let Some(trace) = trace {
+                evaluate_sensor_trace_discharge(trace, occupancy, now)
             } else {
-                (ClockRunningReason::SetpointWithoutReading, true, None)
+                Err((ClockRunningReason::SetpointWithoutReading, true, None))
             }
         }
         Environment::Refrigerated {
             compartment_id,
-            setpoint_f: _,
             trace,
+            ..
         } => {
-            if *compartment_id != unit_compartment_id || trace.compartment_id != unit_compartment_id
-            {
-                (
-                    ClockRunningReason::SensorCompartmentMismatch,
-                    true,
-                    Some(DiscrepancyKind::StorageExcursion),
-                )
+            if occupancy.vehicle.is_some() || *compartment_id != occupancy.compartment {
+                Err(mismatch)
             } else {
-                match evaluate_sensor_trace_discharge(trace, unit_compartment_id, now) {
-                    Ok(read_at) => {
-                        return Ok(HoldingClockStatus::DischargedByRefrigeration { read_at });
-                    }
-                    Err(pair) => pair,
-                }
+                evaluate_sensor_trace_discharge(trace, occupancy, now)
             }
         }
+    };
+    let performed = embalmed_at.filter(|&at| start <= at && at <= now);
+    let read = evidence.ok();
+    let preserved = performed.into_iter().chain(read).min();
+    let end = preserved.unwrap_or(now);
+    let elapsed_micros = end
+        .as_micros()
+        .checked_sub(start.as_micros())
+        .ok_or_else(|| invalid("holding elapsed time overflow"))?;
+    let (reason, advisory_raised, discrepancy) = match preserved {
+        Some(at) if at.as_micros() <= due => {
+            return Ok(if performed == Some(at) {
+                HoldingClockStatus::DischargedByEmbalming { performed_at: at }
+            } else {
+                HoldingClockStatus::DischargedByRefrigeration { read_at: at }
+            });
+        }
+        Some(_) => (ClockRunningReason::PreservationAfterDeadline, true, None),
+        None => evidence
+            .err()
+            .ok_or_else(|| invalid("missing clock evidence outcome"))?,
     };
 
     if elapsed_micros > limit_micros {
@@ -1773,24 +1842,27 @@ pub fn evaluate_holding_clock_status(
 
 fn evaluate_sensor_trace_discharge(
     trace: &SensorTrace,
-    expected_compartment: ResourceId,
+    occupancy: HoldingOccupancy,
     now: DcInstant,
 ) -> Result<DcInstant, (ClockRunningReason, bool, Option<DiscrepancyKind>)> {
-    if trace.compartment_id != expected_compartment {
+    if trace.compartment_id != occupancy.compartment {
         return Err((
             ClockRunningReason::SensorCompartmentMismatch,
             true,
             Some(DiscrepancyKind::StorageExcursion),
         ));
     }
-    if !trace.calibrated {
+    if !trace.calibrated || trace.sensor_id.trim().is_empty() {
         return Err((ClockRunningReason::SensorUncalibrated, true, None));
     }
     let (Some(reading), Some(read_at)) = (trace.reading, trace.read_at) else {
         return Err((ClockRunningReason::SetpointWithoutReading, true, None));
     };
-    let age = now.as_micros().saturating_sub(read_at.as_micros());
-    if age < 0 || age > trace.max_age_micros {
+    if read_at < occupancy.occupied_since {
+        return Err((ClockRunningReason::ReadingOutsideOccupancy, true, None));
+    }
+    let age = now.as_micros().checked_sub(read_at.as_micros());
+    if age.is_none_or(|age| age < 0 || age > trace.max_age_micros) {
         return Err((ClockRunningReason::ReadingStale, true, None));
     }
 
@@ -2123,11 +2195,43 @@ pub struct TrackedCustodyUnit {
     /// Intake, Give, Receive or escalation time. Independent of the holding clock.
     pub custody_since: DcInstant,
     pub clock_started_at: DcInstant,
+    pub ambient_since: Option<DcInstant>,
+    pub holding_breach: Option<HoldingBreach>,
     pub embalmed_at: Option<DcInstant>,
     pub open_discrepancies: Vec<(DiscrepancyId, DiscrepancyKind)>,
 }
 
 impl TrackedCustodyUnit {
+    fn breach_at(&self, at: DcInstant) -> Result<Option<HoldingBreach>, CustodyRefusal> {
+        let Some(start) = self.ambient_since else {
+            return Ok(self.holding_breach);
+        };
+        if self.holding_breach.is_some() {
+            return Ok(self.holding_breach);
+        }
+        let end = self
+            .embalmed_at
+            .filter(|&t| self.clock_started_at <= t && t <= at)
+            .unwrap_or(at);
+        HoldingBreach::assess(start, end, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS).map_err(|e| {
+            CustodyRefusal::CustodyConservation {
+                detail: e.to_string(),
+            }
+        })
+    }
+
+    fn require_timely(&self, at: DcInstant) -> Result<(), CustodyRefusal> {
+        if let Some(breach) = self.breach_at(at)? {
+            return Err(CustodyRefusal::HoldingClockExceeded {
+                unit: self.unit,
+                elapsed_hours: breach.elapsed_hours(),
+                limit_hours: u64::from(breach.limit_hours),
+                detail: format!("Sim deadline missed at {} us", breach.due_at.as_micros()),
+            });
+        }
+        Ok(())
+    }
+
     /// Current accountable holder per `F-DC-1` (`InTransfer` keeps `from` as accountable holder!).
     #[must_use]
     pub fn accountable_holder(&self) -> Option<&RoleId> {
@@ -2207,6 +2311,13 @@ impl BilateralCustodyLedger {
                 detail: format!("duplicate intake for existing unit {unit}"),
             });
         }
+        if !location.refrigerated {
+            HoldingBreach::deadline(at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS).map_err(|e| {
+                CustodyRefusal::CustodyConservation {
+                    detail: e.to_string(),
+                }
+            })?;
+        }
         *self.intake_count_by_site.entry(location.site).or_insert(0) += 1;
         self.units.insert(
             unit,
@@ -2219,6 +2330,8 @@ impl BilateralCustodyLedger {
                 state: BilateralCustodyState::InCustody { holder, location },
                 custody_since: at,
                 clock_started_at: at,
+                ambient_since: (!location.refrigerated).then_some(at),
+                holding_breach: None,
                 embalmed_at: None,
                 open_discrepancies: Vec::new(),
             },
@@ -2346,6 +2459,7 @@ impl BilateralCustodyLedger {
             return Err(err);
         }
 
+        rec.require_timely(give.signed_at)?;
         rec.custody_since = give.signed_at;
         rec.state = BilateralCustodyState::InTransfer {
             from: give.from_role,
@@ -2484,6 +2598,19 @@ impl BilateralCustodyLedger {
             return Err(err);
         }
 
+        let ambient = if receive.to_location.refrigerated {
+            None
+        } else {
+            let start = rec.ambient_since.unwrap_or(receive.signed_at);
+            HoldingBreach::deadline(start, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS).map_err(|e| {
+                CustodyRefusal::CustodyConservation {
+                    detail: e.to_string(),
+                }
+            })?;
+            Some(start)
+        };
+        rec.holding_breach = rec.breach_at(receive.signed_at)?;
+        rec.ambient_since = ambient;
         rec.custody_since = receive.signed_at;
         rec.state = BilateralCustodyState::InCustody {
             holder: receive.to_role,
@@ -2520,6 +2647,14 @@ impl BilateralCustodyLedger {
         pair: BilateralLegPair,
         sink: &mut dyn CustodyTraceSink,
     ) -> Result<(), CustodyRefusal> {
+        // Validate the only new clock that a Receive could start before
+        // opening the Give. A failed deadline calculation must spend neither leg.
+        if pair.give.from_location.refrigerated && !pair.receive.to_location.refrigerated {
+            HoldingBreach::deadline(pair.receive.signed_at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)
+                .map_err(|e| CustodyRefusal::CustodyConservation {
+                    detail: e.to_string(),
+                })?;
+        }
         self.record_give_leg(pair.give, sink)?;
         self.record_receive_leg(pair.receive, sink)
     }
@@ -2583,6 +2718,7 @@ impl BilateralCustodyLedger {
                 detail: "release TagDigest does not match unit token".to_owned(),
             });
         }
+        rec.require_timely(rec.custody_since)?;
         rec.state = BilateralCustodyState::Released {
             to: to_role,
             destination_digest,
@@ -2638,6 +2774,7 @@ impl BilateralCustodyLedger {
                 });
             }
         };
+        rec.require_timely(rec.custody_since)?;
         rec.state = BilateralCustodyState::Consumed { by };
         *self.consumed_count_by_site.entry(site).or_insert(0) += 1;
         sink.emit(CustodyTraceEvent {
@@ -2951,46 +3088,55 @@ pub fn check_custody_schedule(
                             },
                         );
                     }
-                    CustodyEvent::MoveStorage {
-                        unit,
-                        tag,
-                        to_location,
-                        holding_limit_hours,
-                        at,
-                        ..
-                    } => {
-                        if let Some(track) = units.get_mut(unit) {
-                            if track.tag != *tag {
-                                flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
-                                refusal_codes.push(121);
-                            }
-                            if let Some(since) = track.ambient_since {
-                                if at.as_micros() < since.as_micros() {
+                    CustodyEvent::MoveStorage { unit, tag, at, .. }
+                    | CustodyEvent::RecordReceiveLeg { unit, tag, at, .. }
+                    | CustodyEvent::ReleaseToDisposition { unit, tag, at, .. }
+                    | CustodyEvent::InterUnit { unit, tag, at, .. } => {
+                        let (destination, limit) = match ev {
+                            CustodyEvent::MoveStorage { to_location, holding_limit_hours, .. } =>
+                                (Some(*to_location), *holding_limit_hours),
+                            CustodyEvent::RecordReceiveLeg { to_location, .. } =>
+                                (Some(*to_location), DEFAULT_HOLDING_CLOCK_LIMIT_HOURS),
+                            CustodyEvent::ReleaseToDisposition { holding_limit_hours, .. }
+                            | CustodyEvent::InterUnit { holding_limit_hours, .. } =>
+                                (None, *holding_limit_hours),
+                            _ => unreachable!("matched a storage or terminal event"),
+                        };
+                        if destination.is_none() {
+                            disposed += 1;
+                        }
+                        let Some(track) = units.get_mut(unit) else {
+                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
+                            refusal_codes.push(121);
+                            continue;
+                        };
+                        if track.tag != *tag {
+                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
+                            refusal_codes.push(121);
+                        }
+                        if limit > DEFAULT_HOLDING_CLOCK_LIMIT_HOURS {
+                            refusal_codes.push(120);
+                        }
+                        if let Some(start) = track.ambient_since {
+                            match HoldingBreach::assess(start, *at, limit) {
+                                Ok(Some(breach)) => {
+                                    let elapsed = breach.elapsed_hours();
+                                    let delta = elapsed.saturating_sub(track.ex1_counted_hours);
+                                    ex1_body_hours = ex1_body_hours.saturating_add(delta);
+                                    track.ex1_counted_hours = track.ex1_counted_hours.max(elapsed);
                                     flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
                                     refusal_codes.push(122);
-                                } else {
-                                    let elapsed_micros =
-                                        at.as_micros().saturating_sub(since.as_micros());
-                                    let limit_micros = i64::from(*holding_limit_hours)
-                                        .saturating_mul(MICROS_PER_HOUR);
-                                    if elapsed_micros > limit_micros {
-                                        let elapsed_h = u64::try_from(elapsed_micros)
-                                            .unwrap_or(u64::MAX)
-                                            .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
-                                        let delta_h =
-                                            elapsed_h.saturating_sub(track.ex1_counted_hours);
-                                        ex1_body_hours = ex1_body_hours.saturating_add(delta_h);
-                                        track.ex1_counted_hours =
-                                            track.ex1_counted_hours.max(elapsed_h);
-                                        flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
-                                        refusal_codes.push(122);
-                                    }
+                                }
+                                Ok(None) if *at >= start => {}
+                                _ => {
+                                    flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
+                                    refusal_codes.push(122);
                                 }
                             }
-                            track.refrigerated = to_location.refrigerated;
-                            // Moving between two unrefrigerated locations MUST NOT reset the
-                            // ambient holding clock; only refrigeration clears `ambient_since`.
-                            if to_location.refrigerated {
+                        }
+                        if let Some(location) = destination {
+                            track.refrigerated = location.refrigerated;
+                            if location.refrigerated {
                                 track.ambient_since = None;
                                 track.ex1_counted_hours = 0;
                             } else if track.ambient_since.is_none() {
@@ -2998,47 +3144,7 @@ pub fn check_custody_schedule(
                                 track.ex1_counted_hours = 0;
                             }
                         } else {
-                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
-                            refusal_codes.push(121);
-                        }
-                    }
-                    CustodyEvent::ReleaseToDisposition {
-                        unit,
-                        tag,
-                        holding_limit_hours,
-                        at,
-                        ..
-                    } => {
-                        disposed += 1;
-                        if let Some(track) = units.remove(unit) {
-                            if track.tag != *tag {
-                                flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
-                                refusal_codes.push(121);
-                            }
-                            if let Some(since) = track.ambient_since {
-                                if at.as_micros() < since.as_micros() {
-                                    flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
-                                    refusal_codes.push(122);
-                                } else {
-                                    let elapsed_micros =
-                                        at.as_micros().saturating_sub(since.as_micros());
-                                    let limit_micros = i64::from(*holding_limit_hours)
-                                        .saturating_mul(MICROS_PER_HOUR);
-                                    if elapsed_micros > limit_micros {
-                                        let elapsed_h = u64::try_from(elapsed_micros)
-                                            .unwrap_or(u64::MAX)
-                                            .div_ceil(u64::try_from(MICROS_PER_HOUR).unwrap_or(1));
-                                        let delta_h =
-                                            elapsed_h.saturating_sub(track.ex1_counted_hours);
-                                        ex1_body_hours = ex1_body_hours.saturating_add(delta_h);
-                                        flagged_discrepancies.push(DiscrepancyKind::ClockBreach);
-                                        refusal_codes.push(122);
-                                    }
-                                }
-                            }
-                        } else {
-                            flagged_discrepancies.push(DiscrepancyKind::IdentityMismatch);
-                            refusal_codes.push(121);
+                            units.remove(unit);
                         }
                     }
                     _ => {}

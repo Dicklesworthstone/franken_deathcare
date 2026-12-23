@@ -259,6 +259,84 @@ fn assert_goldens(produced: &[(&str, &[u8], &[u8])]) {
 }
 
 #[test]
+fn holding_breach_survives_refrigeration_without_a_spurious_running_deadline() {
+    use fdcare_core::ids::DiscrepancyId;
+    use fdcare_core::time::DcInstant;
+    use fdcare_world::custody::MICROS_PER_HOUR;
+    use fdcare_world::registers::DiscrepancyKind;
+
+    for late in [false, true] {
+        let mut events = s0_prefix();
+        let Some(RegisterPayload::Custody(CustodyEvent::MoveStorage {
+            unit,
+            to_location,
+            at,
+            ..
+        })) = events.pop()
+        else {
+            panic!("S0 requires a cooler move");
+        };
+        let due = at.as_micros() + 6 * MICROS_PER_HOUR;
+        let discrepancy_id = DiscrepancyId::mint(14);
+        events.push(RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+            unit,
+            discrepancy_id,
+            kind: DiscrepancyKind::RestoreGap,
+            at,
+        }));
+        events.push(RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
+            unit,
+            discrepancy_id,
+            restored_holder: None,
+            restored_location: Some(to_location),
+            act_ref: Digest32::blake3(b"synthetic-recovery"),
+            at: DcInstant::from_micros(due + i64::from(late)),
+        }));
+        let world = provision_events(&events);
+        let before = partition_bytes(&world.dir.join("ledger"));
+        let (_, case) = call_at(&world, "1700300000", &["case", "show", "C-1-3"], 0);
+        let (_, ops) = call_at(&world, "1700300000", &["ops", "snapshot"], 0);
+        let unit = item(&arr(obj(case.data(), "custody"), "units")[0]);
+        assert_eq!(text(unit, "environment"), "Refrigerated");
+        assert_eq!(unit.get("holding_clock"), Some(&JsonValue::Null));
+        let clocks = obj(obj(ops.data(), "snapshot"), "clocks");
+        assert_eq!(text(clocks, "running"), "0");
+        for envelope in [&case, &ops] {
+            assert!(envelope.deadlines().is_empty());
+            assert_eq!(
+                envelope
+                    .holds()
+                    .iter()
+                    .filter(|h| h.predicate == "clock_breach" && h.id == "HOLDING-U-103")
+                    .count(),
+                usize::from(late)
+            );
+        }
+        assert_eq!(case.holds().len(), usize::from(late));
+        assert_eq!(ops.holds().len(), 1 + usize::from(late));
+        if late {
+            let breach = obj(unit, "holding_breach");
+            assert_eq!(text(breach, "basis"), "provisional_sim_ambient");
+            assert_eq!(text(breach, "refusal"), "FDCARE-REF-122");
+            assert_eq!(breach.get("blocking"), Some(&JsonValue::Bool(true)));
+            assert_ne!(text(breach, "due"), text(breach, "observed_at"));
+            assert_eq!(text(clocks, "unresolved_holding_breaches"), "1");
+            assert_eq!(
+                text(clocks, "custody_digest_v3"),
+                world
+                    .expected
+                    .cell_state_digest_v3(RegisterCellKind::Custody)
+                    .to_hex()
+            );
+        } else {
+            assert!(unit.get("holding_breach").is_none());
+            assert!(clocks.get("unresolved_holding_breaches").is_none());
+        }
+        assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+    }
+}
+
+#[test]
 fn custody_reads_show_the_s0_registers_and_refuse_without_writing() {
     let world = provision();
     let expected = &world.expected;

@@ -233,6 +233,11 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
         A stale link returns `346` with a fresh case read. Refresh triage to locate the alert again.
         Default holding limits remain explicitly estimated and never determine the governing legal rule.
         Unknown custody retains its running holding deadline in triage, case show and ops snapshot.
+        A late physical recovery leaves `case show` with a blocking `holding_breach` containing the
+        provisional start, deadline, observation and limit. `ops snapshot` counts these unresolved
+        breaches separately from running deadlines and binds them to the version 3 custody digest.
+        Both reads retain the interlock after refrigeration. Neither grants clearance. The fields
+        are absent for unaffected histories, including the frozen S0 envelopes.
         Large JSON queues fit the sealed envelope's byte budget while preserving source coverage,
         priority order, total counts and exact omitted counts.
     - `fdcare next [--count N]` (1 to 50, default 5) turns ranked triage items and orientation reads into typed

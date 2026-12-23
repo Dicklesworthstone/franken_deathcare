@@ -491,9 +491,17 @@
   containing open transfers from the ledger because the derived digest now binds both endpoints.
   Custody loss retains an existing ambient holding-clock start independently of the loss timestamp. Repeated
   gaps and partial reconciliation cannot restart or discharge it, including a partial refrigerated restoration.
-  A completed ambient restoration resumes that interval; only completed, capacity-accepted refrigeration
-  discharges it. An explicit ambient partial restoration starts a clock when none was previously running.
-  The retained clock is bound into the derived state digest without changing event bytes.
+  A completed ambient restoration resumes that interval. Completed, capacity-accepted refrigeration ends
+  the physical ambient interval. An ambient partial restoration starts one if none was running.
+  The Sim intake limit is 24 hours, inclusive to the microsecond. A proposal can tighten that limit.
+  Give, storage, container, lineage and terminal proposals refuse an overdue advance with 122.
+  Receipt, loss and recovery preserve the first missed deadline before updating the physical state.
+  An unresolved breach blocks further advancement, even after the unit reaches a cooler.
+  Version 3 appends ordered breach records only when present. Event, v1 and v2 bytes stay unchanged.
+  The physical label provides no legal clearance. `evaluate_occupied_holding_clock` separates provisional
+  intake, an earlier supported origin and unknown origin. It checks the first qualifying act or calibrated
+  reading against the deadline in event time, with exact 40 °F bounds and a matching occupancy interval,
+  compartment and vehicle. Unknown origin or unrepresentable times fail closed.
 - **INV-SCOPE-2 (§30.5):** Boundary modules `authz`, `effects`, and `utter` import only S0, `fdcare-claim`,
   `fdcare-law`, and each other's public types, never sibling world modules; `utter::seal` call sites are restricted.
 - **KILL-ATLAS-1:** Never impute unknown national-atlas numbers (`FDCARE-REF-700`).

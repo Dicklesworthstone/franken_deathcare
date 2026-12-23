@@ -6,13 +6,13 @@
 
 use fdcare_core::ids::{
     CaseId, CustodyLegId, Digest32, DiscrepancyId, OccurrenceId, OperatorId, RemainsUnitId,
-    ResourceId, RoleId, SiteId, TagDigest, TenantDecedentKey,
+    ResourceId, RoleId, SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey,
 };
 use fdcare_core::time::DcInstant;
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState,
-    DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, LineageEventId,
-    NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind, RegisterPayload, RemainsForm,
+    DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, DiscrepancyKind, LineageEventId, NoopRegisterTraceSink,
+    ProviderCaseId, RegisterCellKind, RegisterPayload, RemainsForm, SplitChildSpec,
     VecRegisterTraceSink, WorldRegisterProjection,
 };
 
@@ -165,6 +165,9 @@ impl Scenario {
             payload.cell_kind(), &payload.to_canonical_bytes(), &mut self.trace,
         ).expect_err("unsafe transition must refuse");
         assert_eq!(error.code(), expected);
+        if expected == 122 {
+            assert_eq!(error.exit_code(), 3);
+        }
         assert_eq!(self.state, before, "refusal must retain custody and its clock");
         assert_eq!(self.state.state_digest(), before.state_digest());
         assert_eq!(self.trace.events.last().unwrap().refusal_code, Some(expected));
@@ -179,7 +182,246 @@ impl Scenario {
         }
         assert_eq!(replay, self.state);
         assert_eq!(replay.state_digest(), self.state.state_digest());
+        assert_eq!(replay.state_digest_v3(), self.state.state_digest_v3());
     }
+}
+
+fn boundary(offset: i64) -> DcInstant {
+    DcInstant::from_micros(time(24).as_micros() + offset)
+}
+
+fn give() -> CustodyEvent {
+    CustodyEvent::RecordGiveLeg {
+        leg_id: CustodyLegId::mint(60),
+        occurrence: OccurrenceId::mint(6),
+        unit: RemainsUnitId::mint(1),
+        from_holder: role("director"),
+        to_holder: role("receiver"),
+        tag: tag(1),
+        from_location: location(1, false),
+        countersign_by: time(25),
+        at: time(23),
+    }
+}
+
+fn receive(refrigerated: bool, at: DcInstant) -> CustodyEvent {
+    CustodyEvent::RecordReceiveLeg {
+        leg_id: CustodyLegId::mint(60),
+        occurrence: OccurrenceId::mint(6),
+        unit: RemainsUnitId::mint(1),
+        receiver_holder: role("receiver"),
+        tag: tag(1),
+        to_location: location(2, refrigerated),
+        at,
+    }
+}
+
+fn proposals(at: DcInstant, limit: u32) -> [CustodyEvent; 3] {
+    let unit = RemainsUnitId::mint(1);
+    let release_act_ref = Digest32::blake3(b"sim-release");
+    [
+        CustodyEvent::MoveStorage {
+            unit,
+            holder: role("director"),
+            tag: tag(1),
+            to_location: location(2, true),
+            holding_limit_hours: limit,
+            at,
+        },
+        CustodyEvent::ReleaseToDisposition {
+            unit,
+            tag: tag(1),
+            to_role: role("recipient"),
+            destination_digest: Digest32::blake3(b"synthetic-recipient"),
+            holding_limit_hours: limit,
+            release_act_ref,
+            at,
+        },
+        CustodyEvent::InterUnit {
+            unit,
+            tag: tag(1),
+            space: SpaceId::new(SiteId::mint(1), SectionId::mint(1), 5),
+            holding_limit_hours: limit,
+            release_act_ref,
+            at,
+        },
+    ]
+}
+
+#[test]
+fn physical_evidence_preserves_the_first_missed_deadline_through_cold_recovery() {
+    let unit = RemainsUnitId::mint(1);
+    for offset in [-1, 0, 1] {
+        for cold in [false, true] {
+            for route in ["receive", "recovery", "partial"] {
+                let mut s = Scenario::default();
+                s.intake(1, location(1, false), 0);
+                let at = boundary(offset);
+                if route == "receive" {
+                    s.record(give());
+                    s.refused(release(1, 24), 126);
+                    s.record(receive(cold, at));
+                } else {
+                    s.gap(1, 10, 22);
+                    if route == "partial" {
+                        s.gap(1, 11, 23);
+                        s.record(close(1, 11, Some(location(2, true)), 23));
+                        s.assert_unknown(1, 22, Some(0));
+                    }
+                    s.record(CustodyEvent::CloseDiscrepancy {
+                        discrepancy_id: DiscrepancyId::mint(10),
+                        unit,
+                        restored_holder: Some(role("receiver")),
+                        restored_location: Some(location(2, cold)),
+                        act_ref: Digest32::blake3(b"sim-evidence"),
+                        at,
+                    });
+                }
+                let current = &s.state.units[&unit];
+                assert_eq!(current.custody_since, at);
+                assert!(
+                    matches!(&current.custody, CustodyState::InCustody { holder, .. }
+                    if holder == &role("receiver"))
+                );
+                assert_eq!(
+                    s.state.refrigerated_occupancy(SiteId::mint(2)),
+                    u32::from(cold)
+                );
+                s.assert_clock(1, (!cold).then_some(0));
+                if offset == 1 {
+                    let breach = current
+                        .holding_breach
+                        .expect("late evidence must survive cooling");
+                    assert_eq!(
+                        (breach.started_at, breach.due_at, breach.observed_at),
+                        (time(0), time(24), at)
+                    );
+                    s.refused(release(1, 26), 122);
+                    let mut move_again = storage_move(1, location(2, false), 26);
+                    if let CustodyEvent::MoveStorage { holder, .. } = &mut move_again {
+                        *holder = role("receiver");
+                    }
+                    s.refused(move_again, 122);
+                    s.gap(1, 40, 27);
+                    s.record(close(1, 40, Some(location(2, true)), 28));
+                    assert_eq!(s.state.units[&unit].holding_breach, Some(breach));
+                    s.refused(release(1, 29), 122);
+                    let mut missing = s.state.clone();
+                    missing.units.get_mut(&unit).unwrap().holding_breach = None;
+                    assert_eq!(missing.state_digest_v2(), s.state.state_digest_v2());
+                    assert_ne!(missing.state_digest_v3(), s.state.state_digest_v3());
+                } else {
+                    assert!(current.holding_breach.is_none());
+                    s.record(release(1, if cold { 26 } else { 24 }));
+                }
+                s.replay_matches();
+            }
+        }
+    }
+}
+
+#[test]
+fn the_sim_intake_limit_can_only_be_tightened_by_a_proposal() {
+    let mut original = Scenario::default();
+    original.intake(1, location(1, false), 0);
+    for limit in [24, 25, u32::MAX] {
+        for proposal in proposals(boundary(1), limit) {
+            original.refused(proposal, 122);
+        }
+    }
+    for proposal in proposals(boundary(-1), 25) {
+        original.refused(proposal, 120);
+    }
+    for proposal in proposals(boundary(-1), 23) {
+        original.refused(proposal, 122);
+    }
+    for (at, limit) in [(boundary(0), 24), (boundary(-1), 24), (time(23), 23)] {
+        for proposal in proposals(at, limit) {
+            let mut accepted = original.fork();
+            accepted.record(proposal);
+            accepted.replay_matches();
+        }
+    }
+    let mut late_give = give();
+    if let CustodyEvent::RecordGiveLeg { at, .. } = &mut late_give {
+        *at = boundary(1);
+    }
+    original.refused(late_give, 122);
+    original.record(give());
+    original.refused(receive(true, time(26)), 126);
+    original.record(CustodyEvent::MarkTransferExpired {
+        unit: RemainsUnitId::mint(1),
+        discrepancy_id: DiscrepancyId::mint(5),
+        at: time(26),
+    });
+    original.refused(release(1, 27), 127);
+    original.record(close(1, 5, Some(location(2, true)), 27));
+    assert_eq!(
+        original.state.units[&RemainsUnitId::mint(1)]
+            .holding_breach
+            .unwrap()
+            .observed_at,
+        time(26)
+    );
+    original.refused(release(1, 28), 122);
+    original.replay_matches();
+}
+
+#[test]
+fn a_full_cooler_does_not_spend_the_receipt_or_create_a_breach() {
+    let mut s = Scenario::default();
+    s.record(CustodyEvent::RegisterCoolerCapacity {
+        site: SiteId::mint(2),
+        rated_bays: 1,
+        at: time(0),
+    });
+    s.intake(1, location(1, false), 0);
+    s.intake(2, location(2, true), 0);
+    s.record(give());
+    s.refused(receive(true, boundary(1)), 123);
+    s.record(release(2, 24));
+    s.record(receive(true, boundary(1)));
+    assert_eq!(s.state.refrigerated_occupancy(SiteId::mint(2)), 1);
+    s.refused(release(1, 25), 122);
+    s.replay_matches();
+}
+
+#[test]
+fn split_and_reunion_neither_restart_nor_hide_the_obligation() {
+    let mut s = Scenario::default();
+    s.intake(1, location(1, false), 0);
+    let split = |at| CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(10),
+        parent: RemainsUnitId::mint(1),
+        children: [2, 3]
+            .into_iter()
+            .map(|id| SplitChildSpec {
+                unit: RemainsUnitId::mint(id),
+                tag: tag(id),
+                destination_digest: Digest32::blake3(b"shared-destination"),
+            })
+            .collect(),
+        act_ref: Digest32::blake3(b"sim-split"),
+        at,
+    };
+    s.refused(split(boundary(1)), 122);
+    s.record(split(time(23)));
+    for id in [2, 3] {
+        s.assert_clock(id, Some(0));
+    }
+    let reunion = |at| CustodyEvent::ReuniteUnits {
+        event_id: LineageEventId::mint(11),
+        inputs: vec![RemainsUnitId::mint(2), RemainsUnitId::mint(3)],
+        output: RemainsUnitId::mint(4),
+        output_tag: tag(4),
+        act_ref: Digest32::blake3(b"sim-reunion"),
+        at,
+    };
+    s.refused(reunion(boundary(1)), 122);
+    s.record(reunion(boundary(0)));
+    s.assert_clock(4, Some(0));
+    s.refused(storage_move(4, location(2, true), 25), 122);
+    s.replay_matches();
 }
 
 #[test]

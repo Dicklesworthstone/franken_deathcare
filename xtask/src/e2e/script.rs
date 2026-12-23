@@ -5193,6 +5193,21 @@ pub fn wp13_m0_e2e_script() -> Script {
             expect,
         )
     };
+    let recovery_expect = Expect::ok()
+        .with_json_path("/timely/world", JsonValue::str("sim:W-custody"))
+        .and_then(|e| e.with_json_path("/late/world", JsonValue::str("sim:W-custody")))
+        .and_then(|e| e.with_json_path("/timely/unit", JsonValue::Int(103)))
+        .and_then(|e| e.with_json_path("/late/unit", JsonValue::Int(103)))
+        .and_then(|e| e.with_json_path("/timely/code", JsonValue::Int(122)))
+        .and_then(|e| e.with_json_path("/late/code", JsonValue::Int(122)))
+        .and_then(|e| e.with_json_path("/timely/exit", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/late/exit", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/timely/observed", JsonValue::Int(1_700_151_200_000_000)))
+        .and_then(|e| e.with_json_path("/late/observed", JsonValue::Int(1_700_151_200_000_001)))
+        .and_then(|e| e.with_json_path("/timely_holds", JsonValue::Int(1)))
+        .and_then(|e| e.with_json_path("/late_holds", JsonValue::Int(2)))
+        .map(|e| e.with_evidence(PathPat::Exact("wp13/holding.json".to_owned())))
+        .expect("WP-13 recovery deadline and retained hold");
 
     Script {
         name: "wp-13-m0".to_owned(),
@@ -5471,6 +5486,7 @@ pub fn wp13_m0_e2e_script() -> Script {
                 ],
                 hard_325_expect,
             ),
+            bare_step("holding-recovery-cli", "holding-recovery", recovery_expect),
         ],
         expected_failed_steps: 0,
         golden_log_relpath: None,

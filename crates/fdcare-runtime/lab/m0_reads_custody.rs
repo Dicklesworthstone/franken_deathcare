@@ -13,14 +13,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use fdcare_core::ids::{Digest32, TenantId, WorldKind};
+use fdcare_core::ids::{Digest32, DiscrepancyId, TenantId, WorldKind};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{CellId, CellMacKey, NoopTraceSink, OperationId, RecordTime};
 use fdcare_ledger::registers::RegisterLedgerEngine;
 use fdcare_runtime::filesystem::{FilesystemStore, StoreIdentity};
 use fdcare_world::binding::{WorldCatalog, WorldDescriptor, WorldSelector};
+use fdcare_world::custody::MICROS_PER_HOUR;
 use fdcare_world::registers::{
-    CaseEvent, CounterexampleScheduleId, CustodyEvent, RegisterPayload, build_s0_s1_s2_schedules,
+    CaseEvent, CounterexampleScheduleId, CustodyEvent, CustodyState, DiscrepancyKind,
+    RegisterPayload, build_s0_s1_s2_schedules,
 };
 
 /// Catalog world the partition belongs to.
@@ -85,6 +87,10 @@ pub fn cell_keys() -> BTreeMap<CellId, CellMacKey> {
 
 /// Provision `dir` and return the one-line JSON summary printed on success.
 pub fn seed(dir: &Path) -> Result<String, String> {
+    provision(dir, None)
+}
+
+fn provision(dir: &Path, late_recovery: Option<bool>) -> Result<String, String> {
     if dir.join("ledger").exists() {
         return Err("partition already provisioned in this directory".into());
     }
@@ -105,7 +111,8 @@ pub fn seed(dir: &Path) -> Result<String, String> {
     let mut store =
         FilesystemStore::create(&dir.join("ledger"), identity, cell_keys()).map_err(err)?;
     let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, EPOCH);
-    let events = s0_events_through_cooler_full()?;
+    let mut events = s0_events_through_cooler_full()?;
+    let move_event = late_recovery.and_then(|_| events.pop());
     for (step, event) in events.iter().enumerate() {
         let at = event_instant(event)?;
         engine
@@ -117,6 +124,15 @@ pub fn seed(dir: &Path) -> Result<String, String> {
                 &mut NoopTraceSink,
             )
             .map_err(err)?;
+    }
+    if let Some(late) = late_recovery {
+        return recover(
+            dir,
+            store,
+            engine,
+            move_event.ok_or("missing S0 move")?,
+            late,
+        );
     }
     let view = store.register_projection(&mut NoopTraceSink).map_err(err)?;
     let sites = &view.state.cooler_capacity;
@@ -136,13 +152,145 @@ pub fn seed(dir: &Path) -> Result<String, String> {
     ))
 }
 
-/// Entry point for `--m0-reads-custody-seed <dir>`; returns the process exit code.
-pub fn run(args: &[String]) -> i32 {
-    let [dir] = args else {
-        eprintln!("Usage: fdcare-lab --m0-reads-custody-seed <dir>");
-        return 2;
+/// Branch from the same populated S0 prefix. First attempt a prohibited move,
+/// then reuse its operation id for real evidence of loss and recovery. The
+/// command has no caller-supplied events, roles, keys or deployment selector.
+fn recover(
+    dir: &Path,
+    mut store: FilesystemStore,
+    mut engine: RegisterLedgerEngine,
+    move_event: RegisterPayload,
+    late: bool,
+) -> Result<String, String> {
+    let RegisterPayload::Custody(CustodyEvent::MoveStorage {
+        unit,
+        holder,
+        tag,
+        to_location,
+        holding_limit_hours,
+        ..
+    }) = move_event
+    else {
+        return Err("S0 must end with a move".to_owned());
     };
-    match seed(Path::new(dir)) {
+    let mut sink = NoopTraceSink;
+    let before = store.register_projection(&mut sink).map_err(err)?;
+    let initial = before
+        .state
+        .units
+        .get(&unit)
+        .ok_or("missing ambient unit")?;
+    let CustodyState::InCustody {
+        ambient_since: Some(start),
+        ..
+    } = &initial.custody
+    else {
+        return Err("missing S0 ambient interval".to_owned());
+    };
+    let deadline = start.as_micros() + 24 * MICROS_PER_HOUR;
+    let op = OperationId::from_seed_and_step(OPERATION_SEED, 100);
+    let anchor = engine.snapshot_anchor(&mut store, &mut sink).map_err(err)?;
+    let recorded = RecordTime::new(deadline + 10, "sim_recovery_clock", 0).map_err(err)?;
+    let attempt = RegisterPayload::Custody(CustodyEvent::MoveStorage {
+        unit,
+        holder,
+        tag,
+        to_location,
+        holding_limit_hours,
+        at: DcInstant::from_micros(deadline + 1),
+    });
+    let denied = engine
+        .commit_event(&mut store, op, &attempt, recorded.clone(), &mut sink)
+        .err()
+        .ok_or("accepted overdue move")?;
+    if (denied.code(), denied.exit_code()) != (122, 3)
+        || engine.snapshot_anchor(&mut store, &mut sink).map_err(err)? != anchor
+        || store.register_projection(&mut sink).map_err(err)?.state != before.state
+    {
+        return Err("refusal did not preserve the populated custody register".to_owned());
+    }
+    let at = DcInstant::from_micros(deadline + i64::from(late));
+    let discrepancy_id = DiscrepancyId::mint(174);
+    let recovery = [
+        RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+            discrepancy_id,
+            kind: DiscrepancyKind::RestoreGap,
+            unit,
+            at: DcInstant::from_micros(deadline - MICROS_PER_HOUR),
+        }),
+        RegisterPayload::Custody(CustodyEvent::CloseDiscrepancy {
+            discrepancy_id,
+            unit,
+            restored_holder: None,
+            restored_location: Some(to_location),
+            act_ref: Digest32::blake3(b"sim-s0-recovery"),
+            at,
+        }),
+    ];
+    engine
+        .commit_batch(&mut store, op, &recovery, recorded, &mut sink)
+        .map_err(err)?;
+    let after = engine.snapshot_anchor(&mut store, &mut sink).map_err(err)?;
+    if after == anchor {
+        return Err("recovery did not commit".to_owned());
+    }
+    drop(store);
+    let identity = StoreIdentity::new(
+        WorldSelector::parse(WORLD).map_err(err)?.world().clone(),
+        TenantId::mint(TENANT).map_err(err)?,
+    );
+    let mut reopened =
+        FilesystemStore::open_read_only(&dir.join("ledger"), identity, cell_keys()).map_err(err)?;
+    let replay =
+        RegisterLedgerEngine::new(WorldKind::Sim, TenantId::mint(TENANT).map_err(err)?, EPOCH);
+    let (_, view) = replay
+        .verify_bit_identical_replay(&mut reopened, &after, &mut sink)
+        .map_err(err)?;
+    let current = view
+        .state
+        .units
+        .get(&unit)
+        .ok_or("recovered unit missing")?;
+    if current
+        .holding_breach
+        .map(|b| (b.started_at, b.due_at.as_micros(), b.observed_at))
+        != late.then_some((*start, deadline, at))
+        || current.tag != tag
+        || current.custody_since != at
+        || !matches!(current.custody, CustodyState::InCustody { location, ambient_since: None, .. }
+            if location == to_location)
+        || view.state.refrigerated_occupancy(to_location.site) != 4
+    {
+        return Err("replay disagrees with the physical recovery".to_owned());
+    }
+    Ok(format!(
+        r#"{{"world":"{WORLD}","unit":{},"due":{deadline},"observed":{},"late":{late},"code":{},"exit":{},"custody":"{}","digest":"{}"}}"#,
+        unit.as_u64(),
+        at.as_micros(),
+        denied.code(),
+        denied.exit_code(),
+        view.state
+            .cell_state_digest_v3(fdcare_world::registers::RegisterCellKind::Custody)
+            .to_hex(),
+        view.state.state_digest().to_hex(),
+    ))
+}
+
+/// Entry point for `--m0-reads-custody-seed <dir> [--timely-recovery|--late-recovery]`.
+pub fn run(args: &[String]) -> i32 {
+    let result = match args {
+        [dir] => seed(Path::new(dir)),
+        [dir, option] if matches!(option.as_str(), "--timely-recovery" | "--late-recovery") => {
+            provision(Path::new(dir), Some(option == "--late-recovery"))
+        }
+        _ => {
+            eprintln!(
+                "Usage: fdcare-lab --m0-reads-custody-seed <dir> [--timely-recovery|--late-recovery]"
+            );
+            return 2;
+        }
+    };
+    match result {
         Ok(summary) => {
             println!("{summary}");
             0
@@ -156,9 +304,24 @@ pub fn run(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use fdcare_world::registers::CustodyState;
-
     use super::*;
+
+    #[test]
+    fn both_recoveries_reopen_after_a_refused_proposal() {
+        for late in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "fdcare-cold-{}-{late}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let summary = provision(&dir, Some(late)).unwrap();
+            assert!(summary.contains(&format!(r#""late":{late},"code":122,"exit":3"#)));
+            assert!(provision(&dir, Some(late)).is_err());
+        }
+    }
 
     #[test]
     fn seed_commits_the_s0_prefix_to_a_full_cooler_once() {

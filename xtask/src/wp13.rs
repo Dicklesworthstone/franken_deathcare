@@ -139,6 +139,7 @@ pub fn wp13_usage() -> &'static str {
     "Usage: xtask wp13-m0 <step> [flags]\n\
      Steps:\n\
        bd049-registers [--out <rel>] [--omit-output]\n\
+       holding-recovery\n\
        bd050-custody --registers <rel> [--out <rel>] [--give-leg-out <rel>] [--omit-output]\n\
        fdcare-why --code <u16>\n\
        neg-tampered-give-342 --registers <rel> --custody <rel> --give-leg <rel>\n\
@@ -203,6 +204,10 @@ pub fn execute_wp13_subcommand_in_sandbox(
     }
 
     match step {
+        "holding-recovery" => match check_recovery_reads(world_dir, repo_root, fdcare_bin) {
+            Ok(report) => (0, format!("{report}\n"), String::new()),
+            Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
+        },
         "bd049-registers" => step_bd049_registers(rest, world_dir, &effective_world, seed),
         "bd050-custody" => step_bd050_custody(rest, repo_root, world_dir, &effective_world, seed),
         "fdcare-why" => step_fdcare_why(rest, repo_root, fdcare_bin),
@@ -1161,6 +1166,165 @@ fn verified_intake<'a>(
         second,
         contract,
     })
+}
+
+/// Read two partitions through the normal CLI and verify the sealed results.
+/// The runtime remains out of process. Only the public Sim evidence summary
+/// enters the shared log, never the keys or filesystem paths.
+fn check_recovery_reads(
+    world_dir: &Path,
+    repo_root: &Path,
+    binary: Option<&Path>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    use crate::m0_reads_custody::{DIR, WORLD, invoke_at, partition_digest};
+    use fdcare_claim::envelope::{
+        Envelope, JsonValue as Field, VerifyOptions, format_dc_instant_rfc3339 as instant,
+    };
+    let lab = crate::m0_reads::lab_binary(repo_root)?;
+    let binary = match binary {
+        Some(bin) => bin.to_path_buf(),
+        None => cached_fdcare_bin(repo_root)?,
+    };
+    let mut report = BTreeMap::new();
+    for (scenario, late) in [("timely", false), ("late", true)] {
+        let root = resolve_sandbox_rel(world_dir, &format!("wp13/{scenario}"))?;
+        fs::create_dir_all(&root)?;
+        let root = root.canonicalize()?;
+        let out = std::process::Command::new(&lab)
+            .env_clear()
+            .arg("--m0-reads-custody-seed")
+            .arg(root.join(DIR))
+            .arg(format!("--{scenario}-recovery"))
+            .output()?;
+        if !out.status.success() {
+            return Err(format!(
+                "failed to commit {scenario} recovery: {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+            .into());
+        }
+        let evidence = parse_json(std::str::from_utf8(&out.stdout)?.trim())?;
+        // S0 unit 103 was taken in at hour 18. The two physical recoveries
+        // differ by one microsecond, with the same later record time.
+        let due = 1_700_000_000_000_000 + 42 * MICROS_PER_HOUR;
+        let observed = due + i64::from(late);
+        if json_str(&evidence, "world") != Some(WORLD)
+            || json_u64(&evidence, "unit") != Some(103)
+            || json_i64(&evidence, "due") != Some(due)
+            || json_i64(&evidence, "observed") != Some(observed)
+            || json_bool(&evidence, "late") != Some(late)
+            || json_u64(&evidence, "code") != Some(122)
+            || json_u64(&evidence, "exit") != Some(3)
+        {
+            return Err(format!("inconsistent {scenario} seed evidence").into());
+        }
+        let before = partition_digest(&root)?;
+        let read = |argv: &[&str]| -> Result<Envelope, Box<dyn std::error::Error>> {
+            let args = argv.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            let (exit, raw, _) = invoke_at(&root, &binary, &args, "1700300000")?;
+            if exit != 0 {
+                return Err(format!("{scenario} {argv:?} failed with exit {exit}").into());
+            }
+            let envelope = Envelope::decode_and_verify(
+                raw.trim(),
+                &VerifyOptions {
+                    require_certificate: true,
+                    ..VerifyOptions::default()
+                },
+            )?;
+            let snapshot = argv == ["ops", "snapshot"];
+            let capacity_holds = envelope
+                .holds()
+                .iter()
+                .filter(|h| h.id == "G-HOLD:S-10")
+                .count();
+            let breached = envelope
+                .holds()
+                .iter()
+                .filter(|h| {
+                    h.predicate == "clock_breach"
+                        && h.id == "HOLDING-U-103"
+                        && h.clears_on == "no Sim clearance available"
+                })
+                .count();
+            if !envelope.deadlines().is_empty()
+                || capacity_holds != usize::from(snapshot)
+                || breached != usize::from(late)
+                || envelope.holds().len() != breached + capacity_holds
+            {
+                return Err(
+                    format!("{scenario} {argv:?} confused a breach with a deadline").into(),
+                );
+            }
+            Ok(envelope)
+        };
+        let case = read(&["case", "show", "C-1-3"])?;
+        let rows = case
+            .data()
+            .get("custody")
+            .and_then(Field::as_object)
+            .and_then(|o| o.get("units"))
+            .and_then(Field::as_array)
+            .ok_or("missing units")?;
+        let [Field::Object(row)] = rows else {
+            return Err("expected only the recovered unit".into());
+        };
+        let breach = row.get("holding_breach");
+        if row.get("holding_clock") != Some(&Field::Null)
+            || row.get("environment").and_then(Field::as_str) != Some("Refrigerated")
+            || row.get("unit").and_then(Field::as_str) != Some("U-103")
+            || row.get("bay").and_then(Field::as_str) != Some("B-4")
+            || breach.is_some() != late
+        {
+            return Err(format!("{scenario} case show lost a recovery field").into());
+        }
+        if let Some(breach) = breach {
+            let b = breach.as_object().ok_or("missing missed-deadline fields")?;
+            if b.get("due").and_then(Field::as_str)
+                != Some(instant(DcInstant::from_micros(due)).as_str())
+                || b.get("observed_at").and_then(Field::as_str)
+                    != Some(instant(DcInstant::from_micros(observed)).as_str())
+                || b.get("blocking") != Some(&Field::Bool(true))
+                || b.get("basis").and_then(Field::as_str) != Some("provisional_sim_ambient")
+            {
+                return Err("case show lost the boundary or suggested clearance".into());
+            }
+        }
+        let ops = read(&["ops", "snapshot"])?;
+        let snapshot = ops
+            .data()
+            .get("snapshot")
+            .and_then(Field::as_object)
+            .ok_or("missing snapshot")?;
+        let clocks = snapshot
+            .get("clocks")
+            .and_then(Field::as_object)
+            .ok_or("missing clocks")?;
+        if snapshot.get("state_digest").and_then(Field::as_str) != json_str(&evidence, "digest")
+            || clocks.get("running").and_then(Field::as_str) != Some("0")
+            || clocks
+                .get("unresolved_holding_breaches")
+                .and_then(Field::as_str)
+                != late.then_some("1")
+            || (late
+                && clocks.get("custody_digest_v3").and_then(Field::as_str)
+                    != json_str(&evidence, "custody"))
+            || partition_digest(&root)? != before
+        {
+            return Err(format!("{scenario} snapshot or read-only ledger mismatch").into());
+        }
+        report.insert(
+            format!("{scenario}_holds"),
+            JsonValue::Int(i128::try_from(ops.holds().len())?),
+        );
+        report.insert(scenario.to_owned(), evidence);
+    }
+    let summary = JsonValue::Object(report).to_canonical_json();
+    write_sandbox_file(
+        &resolve_sandbox_rel(world_dir, "wp13/holding.json")?,
+        summary.as_bytes(),
+    )?;
+    Ok(summary)
 }
 
 struct SuccessorTrial {

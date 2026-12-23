@@ -1596,7 +1596,9 @@ impl HoldingBreach {
     }
 
     pub(crate) fn elapsed_hours(self) -> u64 {
-        self.observed_at.as_micros().abs_diff(self.started_at.as_micros())
+        self.observed_at
+            .as_micros()
+            .abs_diff(self.started_at.as_micros())
             .div_ceil(crate::custody::MICROS_PER_HOUR as u64)
     }
 }
@@ -1632,14 +1634,20 @@ pub struct ProjectedRemainsUnit {
 }
 
 impl ProjectedRemainsUnit {
-    fn breach_at(&self, at: DcInstant, hours: u32) -> Result<Option<HoldingBreach>, RegisterRefusal> {
+    fn breach_at(
+        &self,
+        at: DcInstant,
+        hours: u32,
+    ) -> Result<Option<HoldingBreach>, RegisterRefusal> {
         if let Some(breach) = self.holding_breach {
             return Ok(Some(breach));
         }
         let started = match self.custody {
             CustodyState::InCustody { ambient_since, .. }
             | CustodyState::InTransfer { ambient_since, .. } => ambient_since,
-            CustodyState::CustodyUnknown { last_ambient_since, .. } => last_ambient_since,
+            CustodyState::CustodyUnknown {
+                last_ambient_since, ..
+            } => last_ambient_since,
             _ => None,
         };
         let Some(started_at) = started else {
@@ -1673,7 +1681,11 @@ impl ProjectedRemainsUnit {
 
     /// Receive, loss and reconciliation describe what happened. Inspect
     /// the old interval before replacing it with the attested physical state.
-    fn record_evidence(&mut self, custody: CustodyState, at: DcInstant) -> Result<(), RegisterRefusal> {
+    fn record_evidence(
+        &mut self,
+        custody: CustodyState,
+        at: DcInstant,
+    ) -> Result<(), RegisterRefusal> {
         self.holding_breach = self.breach_at(at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
         self.transition(custody, at);
         Ok(())

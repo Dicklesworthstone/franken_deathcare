@@ -232,6 +232,10 @@
     §15.2 `S0` schedule (`fdcare_world::registers::build_s0_s1_s2_schedules`), committed event by event through
     `RegisterLedgerEngine`, up to the move that fills site 10's four-bay cooler (10 events, 4 cases, 4 units, all
     refrigerated). It invents no event, fetches nothing and refuses an already-provisioned directory.
+    The optional `--timely-recovery` and `--late-recovery` cases branch just before the S0 move.
+    Each proves that a refused late move leaves the projection and anchor unchanged, reuses the
+    operation ID for a Sim loss and recovery, then verifies a fresh read-only replay. The deadlines
+    are identical. The second recovery arrives one microsecond late.
   - `fdcare-lab --forecast-register-seed <dir>`, `--statcan-stale-seed <dir>`, `--statcan-stale-release <dir>`
     (BD-061 / BD-039, binary-private module `lab/forecast_register.rs`): provisions Sim forecast and vintage-tape
     `FilesystemStore` partitions (`CELL-FCST` + `CELL-TAPE`) and appends follow-on StatCan releases for

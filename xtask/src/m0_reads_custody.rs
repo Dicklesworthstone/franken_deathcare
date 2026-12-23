@@ -37,7 +37,7 @@ use crate::e2e::{Expect, JsonValue, PathPat, RefusalCode, Script, Step, parse_js
 /// Catalog world `fdcare-lab --m0-reads-custody-seed` provisions and every `fdcare` call binds.
 pub const WORLD: &str = "sim:W-custody";
 const TENANT: &str = "operator-custody";
-const DIR: &str = "m0-reads-custody";
+pub(crate) const DIR: &str = "m0-reads-custody";
 const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads-custody/fdcare-trace.jsonl";
@@ -105,6 +105,15 @@ fn fdcare_argv(phase: &str) -> Option<Vec<String>> {
 
 /// Run `fdcare <argv> --json` bound to [`WORLD`] with the sandbox root as working directory.
 fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, String), String> {
+    invoke_at(root, binary, argv, EPOCH)
+}
+
+pub(crate) fn invoke_at(
+    root: &Path,
+    binary: &Path,
+    argv: &[String],
+    epoch: &str,
+) -> Result<(i32, String, String), String> {
     let dir = root.join(DIR);
     // Resolve FDCARE_BIN in the caller's directory before switching to the sandbox.
     let binary = binary.canonicalize().map_err(err)?;
@@ -123,7 +132,7 @@ fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, S
         .env("FDCARE_TENANT", TENANT)
         .env("FDCARE_TRACE_LOG", root.join(TRACE_LOG))
         .envs([crate::e2e::run::TRACE_KEY])
-        .env("SOURCE_DATE_EPOCH", EPOCH)
+        .env("SOURCE_DATE_EPOCH", epoch)
         .output()
         .map_err(err)?;
     Ok((
@@ -134,7 +143,7 @@ fn invoke(root: &Path, binary: &Path, argv: &[String]) -> Result<(i32, String, S
 }
 
 /// BLAKE3 over every partition file's relative path and bytes, in path order.
-fn partition_digest(root: &Path) -> Result<String, String> {
+pub(crate) fn partition_digest(root: &Path) -> Result<String, String> {
     let base = root.join(DIR).join("ledger");
     let mut files = Vec::new();
     let mut stack = vec![base.clone()];

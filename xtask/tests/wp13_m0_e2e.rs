@@ -2,7 +2,7 @@
 //!
 //! Pure `std`-only test harness driving the compiled `xtask` and `fdcare` binaries against real
 //! on-disk five-cell register persistence (`Wp13FsStore`), zero mocks, zero network, zero PII:
-//! - runs `xtask e2e wp-13-m0` and verifies all 37 steps of `target/test-logs/wp-13-m0.jsonl`
+//! - runs `xtask e2e wp-13-m0` and verifies all 38 steps of `target/test-logs/wp-13-m0.jsonl`
 //!   (BD-049 five register cells & `proptest:registers-append-only` -> BD-050 two-leg bilateral
 //!   custody + `GATE-CUSTODY-00` + `KA-DC-8` + `CUSTODY_HARM_MARGIN == 0` + BD-026 `LegalClock` +
 //!   BD-008 `AuthzEngine` -> live `fdcare why 342` -> cross-component negatives `342`/`114`/`109`/
@@ -128,8 +128,8 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         log_path.display()
     );
     assert_eq!(summary.seed, 13, "log={}", log_path.display());
-    assert_eq!(summary.steps, 37, "log={}", log_path.display());
-    assert_eq!(summary.passed, 37, "log={}", log_path.display());
+    assert_eq!(summary.steps, 38, "log={}", log_path.display());
+    assert_eq!(summary.passed, 38, "log={}", log_path.display());
     assert_eq!(summary.failed, 0, "log={}", log_path.display());
     assert!(
         summary.failed_assertions.is_empty(),
@@ -194,6 +194,7 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         "hard-rule-reserved-act-by-agent-340",
         "hard-rule-fdcare-no-agent-reserved-act-524",
         "hard-rule-real-lane-closed-325",
+        "holding-recovery-cli",
     ];
     let observed_names: Vec<&str> = steps.iter().map(|s| s.step.as_str()).collect();
     assert_eq!(
@@ -277,6 +278,22 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     }
 
     // Verify exact exit code, refusal code, and non-empty fix text on every negative & hard-rule step.
+    let recovery = &steps[37];
+    assert!(
+        recovery
+            .evidence_paths
+            .iter()
+            .any(|p| p == "wp13/holding.json")
+    );
+    for (key, expected) in [("/timely_holds", 1), ("/late_holds", 2)] {
+        assert!(recovery.assertions.iter().any(|a| a.ok
+            && a.expect == a.observed
+            && a.observed.as_object().is_some_and(|fields| {
+                fields.get("json_path").and_then(JsonValue::as_str) == Some(key)
+                    && fields.get("value") == Some(&JsonValue::Int(expected))
+            })));
+    }
+
     let expected_refusals: [(usize, i32, &str); 34] = [
         (3, 6, "FDCARE-REF-342"),
         (4, 6, "FDCARE-REF-114"),

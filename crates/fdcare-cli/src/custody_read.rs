@@ -740,7 +740,10 @@ fn countersignature(
     Some((*given_at, deadline))
 }
 
-fn unit_json(unit: &ProjectedRemainsUnit, transfer: Option<&(DcInstant, DeadlineItem)>) -> JsonValue {
+fn unit_json(
+    unit: &ProjectedRemainsUnit,
+    transfer: Option<&(DcInstant, DeadlineItem)>,
+) -> JsonValue {
     let (state, holder, location, ambient_since) = custody_parts(&unit.custody);
     let clock = ambient_since.map_or(JsonValue::Null, |since| {
         object(vec![
@@ -779,15 +782,18 @@ fn unit_json(unit: &ProjectedRemainsUnit, transfer: Option<&(DcInstant, Deadline
         ("authorization_records", int(unit.authorization_count)),
     ];
     if let Some(breach) = unit.holding_breach {
-        fields.push(("holding_breach", object(vec![
-            ("since", s(instant(breach.started_at))),
-            ("due", s(instant(breach.due_at))),
-            ("observed_at", s(instant(breach.observed_at))),
-            ("limit_hours", int(breach.limit_hours)),
-            ("basis", s("provisional_sim_ambient")),
-            ("refusal", s("FDCARE-REF-122")),
-            ("blocking", JsonValue::Bool(true)),
-        ])));
+        fields.push((
+            "holding_breach",
+            object(vec![
+                ("since", s(instant(breach.started_at))),
+                ("due", s(instant(breach.due_at))),
+                ("observed_at", s(instant(breach.observed_at))),
+                ("limit_hours", int(breach.limit_hours)),
+                ("basis", s("provisional_sim_ambient")),
+                ("refusal", s("FDCARE-REF-122")),
+                ("blocking", JsonValue::Bool(true)),
+            ]),
+        ));
     }
     if let Some((given, deadline)) = transfer {
         fields.push((
@@ -1204,17 +1210,27 @@ fn ops_snapshot(
         .hwm(CellId::OperationJournal)
         .map(|(seq, _)| seq);
     let (clocks, running) = clocks_digest(proj);
-    let missed = proj.units.values().filter(|u| u.holding_breach.is_some()).count();
+    let missed = proj
+        .units
+        .values()
+        .filter(|u| u.holding_breach.is_some())
+        .count();
     let mut clock_fields = vec![
         ("digest", s(clocks.to_hex())),
         ("running", count(running)),
-        ("default_limit_hours", int(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)),
+        (
+            "default_limit_hours",
+            int(DEFAULT_HOLDING_CLOCK_LIMIT_HOURS),
+        ),
     ];
     if missed > 0 {
         clock_fields.push(("unresolved_holding_breaches", count(missed)));
-        clock_fields.push(("custody_digest_v3", s(
-            proj.cell_state_digest_v3(RegisterCellKind::Custody).to_hex()
-        )));
+        clock_fields.push((
+            "custody_digest_v3",
+            s(proj
+                .cell_state_digest_v3(RegisterCellKind::Custody)
+                .to_hex()),
+        ));
     }
     let mut deadlines = holding_clock_deadlines(proj.units.values());
     let mut transfers = Vec::new();
@@ -1394,7 +1410,10 @@ fn ops_snapshot(
         proj.units.len(),
     );
     if missed > 0 {
-        let _ = writeln!(text, "unresolved Sim holding breaches {missed} (122, blocked)");
+        let _ = writeln!(
+            text,
+            "unresolved Sim holding breaches {missed} (122, blocked)"
+        );
     }
     text.push_str(&transfer_text);
     for case in shown_cases {

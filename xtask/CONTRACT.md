@@ -206,6 +206,11 @@
     then retries the same operation ID at the receipt instant. Fresh replay must match
     the complete projection and independently expected holder, location, identity,
     occupancy and time. The tamper step checks the version 3 digest alongside v1 and v2.
+    The `holding-recovery-cli` step runs `fdcare-lab` out of process against two fresh Sim
+    partitions, then verifies the compiled `case show` and `ops snapshot` envelopes. The
+    comparisons include the exact recovery times, custody digest, occupancy, the independent
+    full-cooler hold, the missed deadline and partition bytes before and after both reads.
+    Only the public summary is included as `wp13/holding.json`.
     The 108, 109, 114, 122, 342 and 754 trials check the original intake time against
     both reopened units. The 108 trial uses the verified custody head in the replay
     anchor. The simulated observation must refuse before availability and pass at
