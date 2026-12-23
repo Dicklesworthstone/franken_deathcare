@@ -98,11 +98,30 @@ function share(name: string, alt: string): Shell["share"] {
   };
   return { src: file(name) ?? file("home") ?? "/media/share/home.jpg", wide: file(`${name}-wide`) ?? file("home-wide"), alt };
 }
-// Entrances (.reveal, home.css) come in as they reach the screen. They are watched from here, as the parser adds them,
-// a frame at a time until the page is parsed: watched from home.ts, a module that runs once the whole page is parsed,
-// a reader who scrolled in the first seconds on a phone slowed four times found the screen empty for four seconds. On
-// a chapter's page nothing counts as on screen until the page is shown at the chapter (the script after its opener).
-const js = `<script>document.documentElement.classList.add("js");if(window.IntersectionObserver){const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){io.unobserve(e.target);e.target.classList.add("seen")}},{rootMargin:"0px 0px -6% 0px",threshold:.02}),watched=new WeakSet,look=()=>{const b=document.body;if(!b||b.dataset.start&&!b.classList.contains("at"))return;for(const el of document.getElementsByClassName("reveal"))if(!watched.has(el)){watched.add(el);io.observe(el)}},loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look)}</script>`;
+const js = `<script>${[
+  `const R=document.documentElement;R.classList.add("js");`,
+  // A link to a place in the page followed from elsewhere (/#custody, as the address reads after the chapter menu is
+  // used) opens the page there. The browser moves there itself as soon as it has the place, gliding (site.css): on a
+  // phone slowed four times the top of the site showed for three seconds, then the page glided 24,000 px down to the
+  // custody chapter. Until the parser is past the place's section the page shows nothing under the header (home.css),
+  // then it jumps there, and until the page has loaded the browser's own moves are jumps too. A reload or a return
+  // leaves the page to the browser, which puts it back where the reader was.
+  `{const h=location.hash.slice(1),n=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0];`,
+  `if(h&&(!n||n.type==="navigate")){let id="",gone=false;try{id=decodeURIComponent(h)}catch(e){}`,
+  `R.classList.add("going","arriving");addEventListener("load",()=>R.classList.remove("arriving"));`,
+  `const go=()=>{if(gone)return;const t=document.getElementById(id),parsed=document.readyState!=="loading";`,
+  `if(!parsed&&!(t&&(t.closest("section")||t).nextElementSibling)){requestAnimationFrame(go);return}`,
+  `gone=true;try{if(t)t.scrollIntoView({block:"start",behavior:"instant"})}finally{R.classList.remove("going")}};`,
+  `requestAnimationFrame(go);document.addEventListener("DOMContentLoaded",go)}}`,
+  // Entrances (.reveal, home.css) come in as they reach the screen. They are watched from here, as the parser adds
+  // them, a frame at a time until the page is parsed: watched from home.ts, a module that runs once the whole page is
+  // parsed, a reader who scrolled in the first seconds on a phone slowed four times found the screen empty for four
+  // seconds. Nothing counts as on screen until the page is shown where it opens: at a chapter, on its own page (the
+  // script after its opener), or at the place a link leads to.
+  `if(window.IntersectionObserver){const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){io.unobserve(e.target);e.target.classList.add("seen")}},{rootMargin:"0px 0px -6% 0px",threshold:.02}),watched=new WeakSet,`,
+  `look=()=>{const b=document.body;if(!b||R.classList.contains("going")||b.dataset.start&&!b.classList.contains("at"))return;for(const el of document.getElementsByClassName("reveal"))if(!watched.has(el)){watched.add(el);io.observe(el)}},`,
+  `loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look)}`,
+].join("")}</script>`;
 const engineMeta = engineFiles.map(([name, path]) => `<meta name="wasm-${name}" content="${path}">`).join("");
 const head = `${js}${engineMeta}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ ...o, version: asset }));

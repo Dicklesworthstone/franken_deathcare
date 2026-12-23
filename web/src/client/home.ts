@@ -2,15 +2,27 @@
 
 import { figures } from "virtual:figures";
 
-// A chapter's own page (/custody/ and so on) is the whole site, opened at that chapter. Figures above
-// it load meanwhile, so the chapter is held in place until the reader moves, or for a few seconds.
+// A chapter's own page (/custody/ and so on) is the whole site, opened at that chapter, and a link to a place in the
+// page followed from elsewhere (/#lab) opens the page at that place (build.ts). Figures above it load meanwhile, so the
+// place is held until the reader moves, or for a few seconds. A reload or a return with a place in the address is left
+// where the browser puts it back.
 const opening = document.body.dataset.start;
 // The page's own script at the chapter shows the page (build.ts); this is the backstop if it never ran.
 document.body.classList.add("at");
-if (opening && !location.hash) {
-  const target = document.getElementById(opening);
+const arrived = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "navigate";
+const place = (): HTMLElement | null => {
+  if (!location.hash) return opening ? document.getElementById(opening) : null;
+  if (arrived !== "navigate") return null;
+  try {
+    return document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  } catch {
+    return null;
+  }
+};
+{
+  const target = place();
   if (target) {
-    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    if (!location.hash && "scrollRestoration" in history) history.scrollRestoration = "manual";
     let held = true;
     const pin = () => held && target.scrollIntoView({ block: "start", behavior: "instant" });
     const grown = new ResizeObserver(pin);
