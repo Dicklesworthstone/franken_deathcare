@@ -855,6 +855,54 @@ fn assert_inconsistent_history(
 }
 
 #[test]
+fn refused_reads_establish_a_lower_bound_without_spending_the_operation() {
+    let mut store = InMemoryFaultStore::default();
+    post_evidence(&mut store, CellId::Site, vec![], 0);
+    let earlier = request(&mut store, "correctable");
+    post_evidence(&mut store, CellId::Site, vec![], 1);
+    let current = request(&mut store, "correctable");
+    let err = sequencer()
+        .submit(
+            &mut store,
+            current.clone(),
+            |_, _| Err(191),
+            &mut NoopTraceSink,
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), 231);
+    store.simulate_restart();
+    let report = sequencer()
+        .recover_and_republish(&mut store, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(
+        (report.committed_entries, report.republished_writes),
+        (0, 0)
+    );
+    assert_eq!(submit(&mut store, earlier.clone()).unwrap_err().code(), 231);
+
+    // Both versions authenticate. Only the refusal establishes that the
+    // read-only cell already stood at #1 before the subsequent decision.
+    let mut inconsistent = store.clone();
+    let corrected = submit(&mut store, current.clone()).unwrap();
+    assert_eq!(corrected.journal_entry.seq, 1);
+    let body = read_cas_verified(&store, SIM, JOURNAL, corrected.opj_record.record.body).unwrap();
+    let mut plan = PlannedOpEnvelope::decode_canonical(&body).unwrap();
+    plan.entry.reads = earlier.reads;
+    append_retained_decision(&mut inconsistent, &plan, current.recorded.clone());
+    assert_inconsistent_history(&mut inconsistent, &current, 1);
+
+    store.simulate_restart();
+    let report = sequencer()
+        .recover_and_republish(&mut store, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(
+        (report.committed_entries, report.republished_writes),
+        (1, 0)
+    );
+    assert_eq!(submit(&mut store, current).unwrap(), corrected);
+}
+
+#[test]
 fn a_decision_cannot_observe_its_own_first_publication() {
     let mut store = InMemoryFaultStore::default();
     let req = request(&mut store, "first");

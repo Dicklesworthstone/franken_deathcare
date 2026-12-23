@@ -11,9 +11,9 @@ use fdcare_core::ids::{
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::cas::{MetadataContract, read_cas_verified};
 use fdcare_ledger::ledger::{
-    Anchor, AppendRequest, CellId, CommitSequencer, InMemoryFaultStore, InvariantScopeId,
-    LedgerRefusal, LedgerWriter, NoopTraceSink, OperationId, PlannedCellWrite, PlannedOpEnvelope,
-    RecordKind, RecordTime, SequencedOperationRequest,
+    Anchor, AppendRequest, CellId, CommitDecision, CommitSequencer, InMemoryFaultStore,
+    InvariantScopeId, LedgerRefusal, LedgerWriter, NoopTraceSink, OperationId, PlannedCellWrite,
+    PlannedOpEnvelope, RecordKind, RecordTime, SequencedOperationRequest,
 };
 use fdcare_ledger::registers::{
     FIVE_REGISTER_CELLS, RegisterLedgerEngine, RegisterLedgerError, cell_id_for_register,
@@ -439,10 +439,14 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         fdcare_ledger::ledger::GENESIS_PREV,
     );
 
-    for body_bytes in [
-        bytes[..6].to_vec(),
-        wrong_digest.to_canonical_bytes().unwrap(),
-        stale.to_canonical_bytes().unwrap(),
+    let mut denied = wrong_digest.clone();
+    denied.entry.decision = CommitDecision::Refused(191);
+    denied.write_specs.clear();
+    for (body_bytes, published) in [
+        (bytes[..6].to_vec(), true),
+        (wrong_digest.to_canonical_bytes().unwrap(), true),
+        (stale.to_canonical_bytes().unwrap(), true),
+        (denied.to_canonical_bytes().unwrap(), false),
     ] {
         let mut scenario = baseline.clone();
         let mut writer = LedgerWriter::open(
@@ -469,12 +473,14 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
             )
             .unwrap();
         writer.close(&mut scenario.store).unwrap();
-        scenario.append_publication(
-            &observation(1),
-            RecordKind::ClaimCommit,
-            recorded(2),
-            vec![(journal, 1)],
-        );
+        if published {
+            scenario.append_publication(
+                &observation(1),
+                RecordKind::ClaimCommit,
+                recorded(2),
+                vec![(journal, 1)],
+            );
+        }
         let anchor = scenario.anchor();
         let segments = scenario.segments();
         scenario.store.simulate_restart();

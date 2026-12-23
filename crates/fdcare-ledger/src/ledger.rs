@@ -6585,7 +6585,7 @@ impl CommitSequencer {
             touched_cells.insert(CellId::OperationJournal);
         }
 
-        let mut committed_plans = BTreeMap::new();
+        let mut plans = BTreeMap::new();
         for (opj_rec, _) in &opj_records {
             let env_bytes = crate::cas::read_cas_verified(
                 store,
@@ -6611,11 +6611,12 @@ impl CommitSequencer {
                     "more than one decision after commitment",
                 ));
             }
-            if envelope.entry.decision != CommitDecision::Committed {
-                continue;
+            // A refusal witnessed the read versions under the same lease. It
+            // neither consumes the operation ID nor owns any publications.
+            if envelope.entry.decision == CommitDecision::Committed {
+                by_operation.insert(envelope.entry.op, seq);
+                decisions.insert(seq, opj_rec.clone());
             }
-            by_operation.insert(envelope.entry.op, seq);
-            decisions.insert(seq, opj_rec.clone());
             for spec in &envelope.write_specs {
                 // Validate the whole historical contract plan before republishing any suffix.
                 // Keep its authenticated source intact and attribute refusal to the journal.
@@ -6631,10 +6632,10 @@ impl CommitSequencer {
                 }
                 touched_cells.insert(spec.cell);
             }
-            committed_plans.insert(opj_rec.seq, envelope);
+            plans.insert(seq, envelope);
         }
 
-        let mut verified = self.verify_decision_reads(store, &committed_plans, sink)?;
+        let mut verified = self.verify_decision_reads(store, &plans, sink)?;
 
         // An operation may depend on earlier CELL-OPJ entries. Attribute a record
         // to its unique matching write plan, not to every journal entry it cites.
@@ -6685,7 +6686,7 @@ impl CommitSequencer {
                 let owners: Vec<_> = journal_refs
                     .into_iter()
                     .filter(|seq| {
-                        committed_plans.get(seq).is_some_and(|plan| {
+                        plans.get(seq).is_some_and(|plan| {
                             plan.write_specs
                                 .iter()
                                 .any(|spec| spec.matches_publication(&record, *seq))
@@ -6718,11 +6719,11 @@ impl CommitSequencer {
         // Publication identity is a planned occurrence, not a body digest. Two
         // identical records in one cell must each be published once. Validate all
         // existing per-cell prefixes before appending any missing suffix.
-        for (&seq, envelope) in &committed_plans {
+        for (&seq, envelope) in &plans {
             if let Some(prior) = incomplete {
                 return Err(inconsistent_decision(
                     prior,
-                    "another commitment follows an unfinished decision",
+                    "another decision follows an unfinished publication",
                 ));
             }
             order.observe(&envelope.entry)?;
@@ -6755,10 +6756,11 @@ impl CommitSequencer {
             }
         }
 
+        plans.retain(|_, plan| plan.entry.decision == CommitDecision::Committed);
         Ok(VerifiedOperations {
             by_operation,
             decisions,
-            committed_plans,
+            committed_plans: plans,
             published,
             touched_cells,
             incomplete,

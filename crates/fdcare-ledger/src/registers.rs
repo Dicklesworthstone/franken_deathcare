@@ -798,26 +798,22 @@ impl FiveRegisterReplayKernel {
                 )
                 .into());
             }
-            if envelope.entry.decision == CommitDecision::Committed {
-                committed.insert(envelope.entry.op);
-                order.observe(&envelope.entry)?;
-                // A receipt need not include a read-only source. Check every version
-                // in this cut. Retry and recovery check the complete read vector.
-                for &(cell, pos, digest) in &envelope.entry.reads {
-                    if versions
-                        .get(&(cell, pos))
-                        .is_some_and(|actual| *actual != digest)
-                    {
-                        return Err(
-                            inconsistent_decision(seq, "recorded read digest changed").into()
-                        );
-                    }
+            order.observe(&envelope.entry)?;
+            // A receipt need not include a read-only source. Check every version
+            // in this cut. Retry and recovery check the complete read vector.
+            for &(cell, pos, digest) in &envelope.entry.reads {
+                if versions
+                    .get(&(cell, pos))
+                    .is_some_and(|actual| *actual != digest)
+                {
+                    return Err(inconsistent_decision(seq, "recorded read digest changed").into());
                 }
-            } else {
-                // A refusal has no publications. A record citing it as its
-                // owner was already rejected in ordered_entries.
+            }
+            if envelope.entry.decision != CommitDecision::Committed {
+                // The refusal witnessed its reads but did not spend the ID.
                 continue;
             }
+            committed.insert(envelope.entry.op);
             let mut specs: Vec<_> = envelope
                 .write_specs
                 .iter()
