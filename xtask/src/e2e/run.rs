@@ -411,6 +411,7 @@ pub fn run_script(
                             | "cli-reads-fixture"
                             | "linked-reads-fixture"
                             | "reads-access-fixture"
+                            | "reads-atlas-fixture"
                             | "wp09-fixture"
                             | "m0-verb-behavior"
                     )
@@ -1783,12 +1784,13 @@ fn run_xtask_inproc_fallback(
             }
         }
         "atlas-fixture" | "demand-fixture" | "cli-reads-fixture" | "linked-reads-fixture"
-        | "reads-access-fixture" | "wp09-fixture" => {
+        | "reads-access-fixture" | "reads-atlas-fixture" | "wp09-fixture" => {
             let run = match args[0].as_str() {
                 "atlas-fixture" => crate::atlas::execute_in_sandbox,
                 "demand-fixture" => crate::demand::execute_in_sandbox,
                 "linked-reads-fixture" => crate::linked_reads::execute_in_sandbox,
                 "reads-access-fixture" => crate::reads_access::execute_in_sandbox,
+                "reads-atlas-fixture" => crate::reads_atlas::execute_in_sandbox,
                 "wp09-fixture" => crate::wp09::execute_in_sandbox,
                 _ => crate::cli_reads::execute_in_sandbox,
             };

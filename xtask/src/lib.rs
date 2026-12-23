@@ -35,6 +35,7 @@ pub mod owner_m0;
 pub mod parity;
 pub mod pool_read;
 pub mod reads_access;
+pub mod reads_atlas;
 pub mod refusals;
 pub mod registries;
 pub mod reserved_acts;
@@ -235,6 +236,9 @@ pub fn run_cli(args: &[String], repo_root: &Path) -> i32 {
         }
         "reads-access-fixture" => {
             run_captured_subcommand(reads_access::execute_subcommand(&args[1..], repo_root))
+        }
+        "reads-atlas-fixture" => {
+            run_captured_subcommand(reads_atlas::execute_subcommand(&args[1..], repo_root))
         }
         "wp09-fixture" => run_captured_subcommand(wp09::execute_subcommand(&args[1..], repo_root)),
         "m0-verb-behavior" => {
@@ -501,6 +505,7 @@ fn print_usage() {
            cli-reads-fixture <phase> `ask list` and `data verify-firewall` through the fdcare binary (BD-059, BD-060)\n\
            linked-reads-fixture <phase> Status, histories, captures and forecasts read by following printed commands (WP-23)\n\
            reads-access-fixture <phase> Rights and recorded lineage of the atlas artifacts a census counted (BD-228)\n\
+           reads-atlas-fixture <phase> 10,000 drawn atlas and demand values, audited from the recorded envelopes (BD-306)\n\
            wp09-fixture <phase> What the filed atlas census and the demand archives say of the same places (WP-09)\n\
            m0-verb-behavior       Which active verbs answered in the command scenarios, from fdcare's own trace; --timing adds speed and size (BD-055)\n\
            statcan-stale-fixture <phase> BD-039 offline StatCan 13-10-0768 stale/resume fixture\n\

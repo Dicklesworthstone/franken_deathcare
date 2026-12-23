@@ -50,13 +50,13 @@ const WORLD: &str = "sim:W-demand-gate";
 const SOURCE: DemandSource = DemandSource::WonderProvisionalResidence;
 const RENDERS: usize = 10_000;
 /// First synthetic release; later vintages follow at one-week spacing.
-const RELEASE: i64 = 1_790_000_000;
-const WEEK: i64 = 604_800;
+pub(crate) const RELEASE: i64 = 1_790_000_000;
+pub(crate) const WEEK: i64 = 604_800;
 const READ_AT: i64 = RELEASE + 8 * WEEK;
 /// Statistics Canada's `getCubeMetadata` response for 13-10-0768, captured in week 1.
 const STATCAN_METADATA: &str = "data/snapshots/week1/cas/blake3/94/948491cfc27d8673d5644479810805963f1a06eb67edbc3f036e6cfabd392be2";
 const STATCAN_AS_OF: &str = "2026-11-28";
-const USAGE: &str = "Usage: xtask demand-fixture <seed|import-replay|chain-ladder|revisions|states|reliability|export|complement|coarse|neg-export-leak|neg-export-complement|cli-revisions|cli-protected|cli-lanes|cli-show|stale-clock|cli-stale-lanes|cli-stale-show|neg-small-count|neg-tampered|unchanged>\n";
+const USAGE: &str = "Usage: xtask demand-fixture <seed|import-replay|chain-ladder|revisions|states|reliability|export|complement|coarse|neg-export-leak|neg-export-complement|cli-revisions|cli-protected|cli-lanes|cli-show|stale-clock|cli-stale-lanes|cli-stale-show|neg-small-count|neg-tampered|neg-new-release|unchanged>\n";
 
 /// `(slot, region, counts at v1, v2, v3)`. `None` is a cell the vintage does not publish.
 /// The cohorts are the plan's toy triangle; `US-OK` carries the 12 → 11 correction.
@@ -699,10 +699,14 @@ fn reliability() -> Result<(bool, String), String> {
 }
 
 /// Fixed-seed SplitMix64: the export must be the same on every run.
-struct Random(u64);
+pub(crate) struct Random(u64);
 
 impl Random {
-    fn below(&mut self, bound: u64) -> u64 {
+    pub(crate) const fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    pub(crate) fn below(&mut self, bound: u64) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -1138,13 +1142,13 @@ fn stale_clock(repo_root: &Path) -> Result<(bool, String), String> {
     ))
 }
 
-fn fdcare(
+fn asked(
     root: &Path,
     binary: Option<&Path>,
     archive: &Path,
     args: &[&str],
     at: i64,
-) -> Result<(i32, String, String), String> {
+) -> Result<Command, String> {
     let binary = binary
         .ok_or("the compiled fdcare binary is required (FDCARE_BIN)")?
         .canonicalize()
@@ -1153,7 +1157,8 @@ fn fdcare(
         return Err("refusing to invoke a binary other than fdcare".into());
     }
     let dir = root.join(DIR);
-    let out = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .env_clear()
         .current_dir(root)
         .arg("demand")
@@ -1164,14 +1169,28 @@ fn fdcare(
         .env("FDCARE_DEMAND_CONFIG", archive.join("demand.toml"))
         .env("FDCARE_TRACE_LOG", dir.join("fdcare-trace.jsonl"))
         .envs([crate::e2e::run::TRACE_KEY])
-        .env("SOURCE_DATE_EPOCH", at.to_string())
-        .output()
-        .map_err(err)?;
-    Ok((
-        out.status.code().unwrap_or(5),
-        String::from_utf8(out.stdout).map_err(err)?,
-        String::from_utf8(out.stderr).map_err(err)?,
-    ))
+        .env("SOURCE_DATE_EPOCH", at.to_string());
+    Ok(command)
+}
+
+fn fdcare(
+    root: &Path,
+    binary: Option<&Path>,
+    archive: &Path,
+    args: &[&str],
+    at: i64,
+) -> Result<(i32, String, String), String> {
+    crate::atlas::answer(&mut asked(root, binary, archive, args, at)?)
+}
+
+/// `fdcare demand` over one filed WONDER archive when every release is out, not yet run.
+pub(crate) fn command(
+    root: &Path,
+    binary: Option<&Path>,
+    archive: &str,
+    args: &[&str],
+) -> Result<Command, String> {
+    asked(root, binary, &root.join(DIR).join(archive), args, READ_AT)
 }
 
 /// What `fdcare demand` answers over one filed WONDER archive when every release is out.
@@ -1320,6 +1339,21 @@ fn neg_small_count(root: &Path, binary: Option<&Path>) -> Result<(i32, String, S
     fdcare(root, binary, &dir, &["revisions"], READ_AT)
 }
 
+/// A read begun before the newest release was filed, and continued after it.
+fn neg_new_release(root: &Path, binary: Option<&Path>) -> Result<(i32, String, String), String> {
+    let dir = root.join(DIR).join("before-release");
+    let captures = exact_captures()?;
+    let before = &captures[..2];
+    write_captures(&dir, before, archive_of(before)?.replay_digest())?;
+    let first = fdcare(root, binary, &dir, &["revisions", "--limit", "1"], READ_AT)?;
+    let first = parse_json(first.1.trim()).map_err(err)?;
+    let cursor = at(&first, &["page", "next_cursor"])
+        .and_then(JsonValue::as_str)
+        .ok_or("the revisions fit on one page")?;
+    let args = ["revisions", "--limit", "1", "--cursor", cursor];
+    read(root, binary, "exact", &args)
+}
+
 /// The exact archive with one digit changed in one stored content object.
 fn neg_tampered(root: &Path, binary: Option<&Path>) -> Result<(i32, String, String), String> {
     let source = root.join(DIR).join("exact");
@@ -1392,6 +1426,7 @@ fn run(
         "cli-stale-show" => statcan(&["show", "--source", "1.22", "--geo", "Ontario"]),
         "neg-small-count" => neg_small_count(root, binary),
         "neg-tampered" => neg_tampered(root, binary),
+        "neg-new-release" => neg_new_release(root, binary),
         "unchanged" => {
             let ok = file("captures-digest.txt")? == captures_digest(&dir)?;
             Ok(verdict((

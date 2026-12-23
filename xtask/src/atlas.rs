@@ -28,11 +28,13 @@ const VINTAGE: &str = "synthetic-skeleton-v1";
 pub(crate) const OBSERVED: &str = "1700003600";
 /// Sites after which the generating rule repeats.
 const CYCLE: u64 = 168;
+/// Enough sites for every state and jurisdiction of the rule, and a third of the time to read.
+const READS: u64 = 56;
 /// The size of the gate's skeleton (BD-043).
 const NATIONAL: u64 = 1_000;
 const RENDERS: u64 = 10_000;
 const RENDER_SEED: &str = "43";
-const USAGE: &str = "Usage: xtask atlas-fixture <seed|seed-national|seed-places|renders|lint|node-known|node-unknown|neg-naked-number|neg-planted-scenario|neg-osm-id|neg-odbl-value|neg-manifest-byte|gaps|gaps-replay|gaps-state|gaps-access|gaps-every-access|gaps-expired|data-gaps|data-gaps-geo|neg-gaps-row|neg-gaps-cursor|search-state|search-kind|rules|unchanged>\n";
+const USAGE: &str = "Usage: xtask atlas-fixture <seed|seed-national|seed-places|seed-reads|renders|lint|node-known|node-unknown|neg-naked-number|neg-planted-scenario|neg-osm-id|neg-odbl-value|neg-manifest-byte|gaps|gaps-replay|gaps-state|gaps-access|gaps-every-access|gaps-expired|data-gaps|data-gaps-geo|neg-gaps-row|neg-gaps-cursor|search-state|search-kind|rules|unchanged>\n";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -40,17 +42,17 @@ fn err(e: impl std::fmt::Display) -> String {
 
 /// One declared attribute as the generating rule defined it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Truth {
-    jurisdiction: Option<String>,
-    state: String,
-    access: String,
-    source: String,
-    planted: String,
+pub(crate) struct Truth {
+    pub(crate) jurisdiction: Option<String>,
+    pub(crate) state: String,
+    pub(crate) access: String,
+    pub(crate) source: String,
+    pub(crate) planted: String,
 }
 
-type TruthTable = BTreeMap<(String, String), Truth>;
+pub(crate) type TruthTable = BTreeMap<(String, String), Truth>;
 
-fn table<const N: usize>(text: &str, header: &str) -> Result<Vec<[String; N]>, String> {
+pub(crate) fn table<const N: usize>(text: &str, header: &str) -> Result<Vec<[String; N]>, String> {
     let mut lines = text.lines();
     if lines.next() != Some(header) {
         return Err(format!("expected the columns {header:?}"));
@@ -66,7 +68,7 @@ fn table<const N: usize>(text: &str, header: &str) -> Result<Vec<[String; N]>, S
         .collect()
 }
 
-fn read_truth(dir: &Path) -> Result<TruthTable, String> {
+pub(crate) fn read_truth(dir: &Path) -> Result<TruthTable, String> {
     let text = fs::read_to_string(dir.join("truth.tsv")).map_err(|e| format!("truth.tsv: {e}"))?;
     let mut out = BTreeMap::new();
     for [
@@ -562,7 +564,7 @@ struct Cell {
 
 type Cells = BTreeMap<(Option<String>, String), Cell>;
 
-const STATES: [(&str, &str); 9] = [
+pub(crate) const STATES: [(&str, &str); 9] = [
     ("known", "Known"),
     ("estimated", "Estimated"),
     ("unknown", "Unknown"),
@@ -781,10 +783,11 @@ fn run(
     let registries = repo_root.join("registries");
     let file = |name: &str| fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"));
     match phase {
-        "seed" | "seed-national" | "seed-places" => {
+        "seed" | "seed-national" | "seed-places" | "seed-reads" => {
             let sites = match phase {
                 "seed" => CYCLE.to_string(),
                 "seed-national" => NATIONAL.to_string(),
+                "seed-reads" => READS.to_string(),
                 _ => "places".to_owned(),
             };
             let out = lab(

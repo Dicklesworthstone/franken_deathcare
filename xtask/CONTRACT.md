@@ -385,6 +385,10 @@
     or missing source and a configured archive. The scored forecast is settled by the seed, through the library call
     behind the operator's command; `forecast resolve` itself is only seen to refuse `318`, because its permitted path
     needs an operator's own host.
+  - `reads_atlas` (`xtask/src/reads_atlas.rs`, bead 1.75, `reads-atlas-fixture`, `e2e:m0-reads-atlas`): 10,000 values
+    that the compiled atlas and demand reads print or withhold, drawn by a fixed seed over 56 synthetic sites and two
+    synthetic archives. A render is one value and not one process. The audit opens the recorded envelopes alone and
+    fails on an empty sample or a missing class. It says nothing about a national atlas or a real release.
   - `reads_access` (`xtask/src/reads_access.rs`, bead 1.77, `reads-access-fixture`, `e2e:m0-reads-access`): the atlas,
     demand and law fixtures in one sandbox. Its own phases follow the command a census prints to the rights of the
     core it counted, and compare the sources, observation time and lineage node named there with the files on disk;

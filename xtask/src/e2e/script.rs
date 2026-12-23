@@ -7341,6 +7341,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::cli_reads::firewall_script(),
         crate::linked_reads::e2e_script(),
         crate::reads_access::e2e_script(),
+        crate::reads_atlas::e2e_script(),
         crate::wp09::e2e_script(),
         crate::trust_base::script(),
         crate::verb_behavior::e2e_script(),
