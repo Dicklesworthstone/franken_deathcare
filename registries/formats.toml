@@ -12,7 +12,7 @@ format = "FMT-FORMATS-1"
 owner = "§12.3"
 edit = "curated"
 milestone = "M0"
-digest = "d2bd7c619d479352030cd4201a58869a8ec3725fafb0c497a76874c19b9ad4ed"
+digest = "86c011b4cd9526d1685af422e39071d8ced754303e199ee39739e2c860ea3c70"
 
 # --- Frozen M0 text/envelope format (BD-054) ---
 [[format]]
