@@ -392,6 +392,20 @@ fn night() -> Out<Vec<(&'static str, i64, RegisterPayload)>> {
     let edition = EditionId::mint(owed.edition_id.as_str()).map_err(err)?;
     let price = usd(owed.contract_price.mantissa())?;
     let trustee = || role("trustee");
+    let care_fund = TrustEvent::EstablishTrust {
+        trust: TrustId::mint(900),
+        kind: TrustKindTag::PerpetualCare,
+        site: SiteId::mint(20),
+        edition: edition.clone(),
+        trustee_role: trustee()?,
+        currency: FaUnitRef::usd(),
+        at: at(10)?,
+    };
+    // Existing balance at the start of this night, independent of the
+    // first grave sale (right 7001) fourteen minutes later.
+    let opening = care_fund
+        .opening_care_principal(usd(41_200_000)?, at(11)?)
+        .map_err(err)?;
     let mut log = vec![
         (
             "cooler",
@@ -450,39 +464,13 @@ fn night() -> Out<Vec<(&'static str, i64, RegisterPayload)>> {
                 source_contract: Some(ContractId::mint(501)),
                 source_right: None,
                 amount: usd(owed.total_deposited.mantissa())?,
-                edition: edition.clone(),
+                edition,
                 computed_digest: owed.output_digest,
                 at: at(9)?,
             }),
         ),
-        (
-            "care-fund",
-            10,
-            RegisterPayload::Trust(TrustEvent::EstablishTrust {
-                trust: TrustId::mint(900),
-                kind: TrustKindTag::PerpetualCare,
-                site: SiteId::mint(20),
-                edition: edition.clone(),
-                trustee_role: trustee()?,
-                currency: FaUnitRef::usd(),
-                at: at(10)?,
-            }),
-        ),
-        (
-            "care-principal",
-            11,
-            RegisterPayload::Trust(TrustEvent::RecordDeposit {
-                trust: TrustId::mint(900),
-                source_contract: None,
-                // Opening principal predates this night's first sale. Right 7001
-                // is issued at minute 25 and contributes nothing to this balance.
-                source_right: None,
-                amount: usd(41_200_000)?,
-                edition,
-                computed_digest: Digest32::blake3(b"company-night|opening|900|USD|41200000|11"),
-                at: at(11)?,
-            }),
-        ),
+        ("care-fund", 10, RegisterPayload::Trust(care_fund)),
+        ("care-principal", 11, RegisterPayload::Trust(opening)),
         (
             "care-income",
             12,
@@ -688,8 +676,42 @@ mod tests {
     #[test]
     fn opening_principal_is_present_before_the_first_grave_sale() -> Out<()> {
         let mut projection = WorldRegisterProjection::new();
+        let mut typed = WorldRegisterProjection::new();
+        let computed = preneed()?;
+        assert_eq!(computed.total_deposited.mantissa(), 900_000);
         let mut saw_opening = false;
         for (name, minute, payload) in night()? {
+            if name == "deposit" {
+                assert!(matches!(&payload,
+                    RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                        computed_digest, amount, source_contract: Some(id), ..
+                    }) if *computed_digest == computed.output_digest
+                        && amount.mantissa() == 900_000 && *id == ContractId::mint(501)
+                ));
+            }
+            if name == "care-principal" {
+                for (cents, time, right) in [
+                    (41_200_001, 11, None),
+                    (41_200_000, 12, None),
+                    (41_200_000, 11, Some(RightId::mint(7001))),
+                ] {
+                    let mut changed = payload.clone();
+                    if let RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                        amount, at: when, source_right, ..
+                    }) = &mut changed
+                    {
+                        *amount = usd(cents)?;
+                        *when = at(time)?;
+                        *source_right = right;
+                    }
+                    let refusal = typed
+                        .apply_payload(&changed, &mut NoopRegisterTraceSink)
+                        .expect_err("unsubstantiated opening");
+                    assert_eq!((refusal.code(), refusal.exit_code()), (140, 3));
+                    assert_eq!(typed, projection);
+                }
+            }
+            typed.apply_payload(&payload, &mut NoopRegisterTraceSink).map_err(err)?;
             projection
                 .apply_canonical_bytes(
                     payload.cell_kind(),
@@ -697,6 +719,7 @@ mod tests {
                     &mut NoopRegisterTraceSink,
                 )
                 .map_err(err)?;
+            assert_eq!(typed, projection, "{name}");
             if name == "care-principal" {
                 assert_eq!(minute, 11);
                 assert!(projection.rights.is_empty());
@@ -721,6 +744,14 @@ mod tests {
             projection.trusts[&TrustId::mint(900)].principal_minor,
             41_200_000
         );
+        assert_eq!(projection.trusts[&TrustId::mint(900)].balance_minor(), 43_060_000);
+        assert_eq!(projection.trusts[&TrustId::mint(501)].balance_minor(), 900_000);
+        for id in ["resell-grave", "raid-care-fund", "swap-1001", "late-1004"] {
+            let (_, event) = attempt(id)?;
+            typed.apply_payload(&event, &mut NoopRegisterTraceSink)
+                .expect_err("invalid practice move");
+            assert_eq!(typed, projection, "{id}");
+        }
         Ok(())
     }
 }
