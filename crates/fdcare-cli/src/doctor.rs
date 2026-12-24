@@ -1170,7 +1170,7 @@ pub(super) fn law_pack_report(ctx: &ProbeContext<'_>) -> ComponentReport {
         return failed("not_admitted", 524, "fdcare-law is not admitted by the loaded allowlist")
             .fact("fdcare_law_admitted", JsonValue::Bool(false));
     }
-    let (now, _) = match super::store_read::clock(ctx.env) {
+    let (now, _) = match super::store_read::invocation_clock(ctx.env) {
         Ok(clock) => clock,
         Err(super::store_read::ReadError(code, _)) => {
             return failed("clock_unavailable", code, "law verification has no usable UTC clock");

@@ -19,6 +19,10 @@ per-row cadence, missing/overdue captures, and original-text replayability. Chan
 exit 4; the live verification report is composed alongside source health as described below; malformed editions refuse 110, missing source bindings/files 250, corruption or unsafe paths 251,
 excluded source rows 257, bad arguments 346, and unavailable clock 248. Lists paginate in edition/source order.
 Reads reject symlinks, traversal, oversized inputs, future observations and inconsistent capture dates.
+The law diagnostic records the UTC invocation time to microsecond precision before loading the
+registries. Source freshness, the envelope's `as_of` and the edition verification date all use
+that instant, even if the read crosses midnight. An explicit `SOURCE_DATE_EPOCH` selects exact
+whole seconds. Evidence captured after the invocation belongs to a later read.
 Both the native manifest and the host build of `web/wasm/fdcare` resolve the defaults from the same
 checkout, independent of the working directory. The law readers reject empty or non-Unicode registry
 and snapshot paths. A missing or invalid operator selection never triggers a retry with the defaults.

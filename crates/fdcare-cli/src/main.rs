@@ -117,9 +117,18 @@ struct CliResult {
 }
 
 /// Injectable environment snapshot (anchor credentials + determinism/hygiene env vars).
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Debug)]
 struct CliEnv {
     vars: BTreeMap<String, String>,
+    /// Snapshot the invocation before loading registries. A diagnostic may
+    /// finish in a different second or on a different UTC day.
+    invoked_at: std::time::SystemTime,
+}
+
+impl Default for CliEnv {
+    fn default() -> Self {
+        Self::from_lookup(|_| None)
+    }
 }
 
 /// The native and web manifests compile this same binary. Match only their
@@ -151,6 +160,7 @@ impl CliEnv {
     }
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let invoked_at = std::time::SystemTime::now();
         let mut vars = BTreeMap::new();
         // Only absence selects a default. A non-Unicode selector is an explicit
         // invalid path. Never lossily convert it into a different pathname.
@@ -199,7 +209,7 @@ impl CliEnv {
                 vars.insert(key.to_owned(), val);
             }
         }
-        Self { vars }
+        Self { vars, invoked_at }
     }
 
     fn get(&self, key: &str) -> Option<&str> {
@@ -2724,6 +2734,39 @@ mod tests {
             verification.get("state").and_then(JsonValue::as_str),
             Some("unverified_editions")
         );
+    }
+
+    #[test]
+    fn law_source_and_verification_use_the_invocation_on_both_sides_of_midnight() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let args = ["doctor", "--component", "law_pack", "--json"].map(String::from);
+        let midnight = UNIX_EPOCH + Duration::from_secs(1_796_169_600);
+        let tick = Duration::from_micros(1);
+        // Dispatch these readings from the same checkout long after their
+        // invocation. Neither registry loading nor source checks can move them.
+        for (invoked_at, as_of, date) in [
+            (midnight - tick, "2026-12-01T23:59:59.999999Z", "2026-12-01"),
+            (midnight + tick, "2026-12-02T00:00:00.000001Z", "2026-12-02"),
+        ] {
+            let env = CliEnv {
+                invoked_at,
+                ..CliEnv::default()
+            };
+            let regs = CliRegistries::load(None);
+            let result = dispatch_with_env(&args, &regs, &env);
+            assert_eq!(result.exit_code, 4, "{}", result.stdout);
+            let envelope = verify_sealed_envelope(&result.stdout);
+            assert_eq!(envelope.anchor().as_of.as_deref(), Some(as_of));
+            let report = envelope.data().get("doctor").unwrap().as_object().unwrap();
+            let verification = report.get("verification").unwrap().as_object().unwrap();
+            let facts = verification.get("facts").unwrap().as_object().unwrap();
+            assert_eq!(
+                facts.get("as_of_date").and_then(JsonValue::as_str),
+                Some(date)
+            );
+            assert_eq!(report.get("missing_count"), report.get("source_checks"));
+        }
     }
 
     #[test]

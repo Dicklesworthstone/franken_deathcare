@@ -42,7 +42,9 @@ fn config_text(root: &Path, archive: Digest32, manifests: &[Digest32]) -> String
 fn environment(root: &Path, text: &str) -> CliEnv {
     let path = root.join("native-demand.toml");
     fs::write(&path, text).unwrap();
-    CliEnv { vars: BTreeMap::from([("FDCARE_DEMAND_CONFIG".into(), path.to_str().unwrap().into())]) }
+    CliEnv::from_lookup(|key| {
+        (key == "FDCARE_DEMAND_CONFIG").then(|| path.clone().into_os_string())
+    })
 }
 
 fn node(pins: [Digest32; 5]) -> LineageNode {

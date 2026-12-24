@@ -17,7 +17,7 @@ use fdcare_law::source_watch::{
 };
 use fdcare_law::{Edition, decode_fmt_edition_1};
 
-use super::store_read::{ReadError, precise_clock as diagnostic_clock};
+use super::store_read::{ReadError, invocation_clock as diagnostic_clock};
 use super::*;
 
 const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
@@ -745,6 +745,19 @@ mod clock_tests {
             parse_dc_instant_rfc3339(&as_of, "law_clock").unwrap(),
             observed
         );
+    }
+
+    #[test]
+    fn unavailable_invocation_clock_refuses_unless_an_explicit_epoch_was_supplied() {
+        let mut env = CliEnv {
+            invoked_at: std::time::UNIX_EPOCH - std::time::Duration::from_secs(1),
+            ..CliEnv::default()
+        };
+        assert_eq!(diagnostic_clock(&env).unwrap_err().0, 248);
+        env.vars.insert("SOURCE_DATE_EPOCH".into(), "1".into());
+        let (observed, as_of) = diagnostic_clock(&env).unwrap();
+        assert_eq!(observed.as_micros(), 1_000_000);
+        assert_eq!(as_of, "1970-01-01T00:00:01Z");
     }
 
     #[test]

@@ -126,10 +126,23 @@ pub(super) fn clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
 /// Captures and forecast commitments retain microseconds. Rounding the live
 /// clock down to a whole second would put recent evidence in the future.
 pub(super) fn precise_clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
+    precise_clock_with(env, SystemTime::now)
+}
+
+/// Source health and edition validity must use the same observation, even
+/// when registry loading or reading the immutable history crosses midnight.
+pub(super) fn invocation_clock(env: &CliEnv) -> Result<(DcInstant, String), ReadError> {
+    precise_clock_with(env, || env.invoked_at)
+}
+
+fn precise_clock_with(
+    env: &CliEnv,
+    sample: impl FnOnce() -> SystemTime,
+) -> Result<(DcInstant, String), ReadError> {
     if env.get("SOURCE_DATE_EPOCH").is_some() {
         return clock(env);
     }
-    let micros = SystemTime::now()
+    let micros = sample()
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| i64::try_from(elapsed.as_micros()).ok())
