@@ -671,6 +671,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fdcare_ledger::ledger::Anchor;
     use fdcare_world::registers::{NoopRegisterTraceSink, WorldRegisterProjection};
 
     #[test]
@@ -734,7 +735,7 @@ mod tests {
             assert_eq!(view(&mut company)?, before);
         }
 
-        company.submit(*minute, opening)?.map_err(err)?;
+        let posted_body = company.submit(*minute, opening)?.map_err(err)?;
         drop(company);
         let mut cold = Company::open(&dir)?;
         let credited = view(&mut cold)?;
@@ -755,10 +756,29 @@ mod tests {
             .map_err(err)?;
         assert_eq!(retry.journal_entry.op, original);
         assert_eq!(retry.journal_entry.seq, step);
-        assert_eq!(
-            retry.closed_anchor.to_anchor_ref().map_err(err)?,
-            credited.anchor_ref
-        );
+        let [posting] = retry.published_records.as_slice() else {
+            return Err("expected exactly one published opening".into());
+        };
+        assert_eq!(posting.record.cell, CellId::Trust);
+        assert_eq!(posting.record.body, posted_body);
+        // The receipt covers this publication and its journal decision.
+        // The full projection also retains the earlier cooler and contract.
+        let receipt = Anchor(vec![
+            (CellId::Trust, 3, posting.digest),
+            (CellId::OperationJournal, step, retry.opj_record.digest),
+        ]);
+        assert_eq!(retry.closed_anchor, receipt);
+        let mut full = before.high_water_mark.clone();
+        assert_eq!(full.0.len(), 4);
+        for (cell, seq, digest) in &mut full.0 {
+            if let Some((next, value)) = receipt.hwm(*cell) {
+                assert_eq!(next, *seq + 1);
+                (*seq, *digest) = (next, value);
+            }
+        }
+        assert_eq!(full, credited.high_water_mark);
+        assert_eq!(full.to_anchor_ref().map_err(err)?, credited.anchor_ref);
+        assert_eq!(view(&mut cold)?, credited);
         // A fresh operation is a second posting, even for identical bytes.
         let duplicate = cold
             .submit(*minute, opening)?
