@@ -13,7 +13,7 @@ use fdcare_ledger::cas::{MetadataContract, read_cas_verified};
 use fdcare_ledger::ledger::{
     Anchor, AppendRequest, CellId, CommitDecision, CommitSequencer, InMemoryFaultStore,
     InvariantScopeId, LedgerRefusal, LedgerWriter, NoopTraceSink, OperationId, PlannedCellWrite,
-    PlannedOpEnvelope, RecordKind, RecordTime, SequencedOperationRequest,
+    PlannedOpEnvelope, RecordKind, RecordTime, SequencedOperationRequest, Store,
 };
 use fdcare_ledger::registers::{
     FIVE_REGISTER_CELLS, RegisterLedgerEngine, RegisterLedgerError, cell_id_for_register,
@@ -407,6 +407,53 @@ fn raw_request(
 }
 
 #[test]
+fn retained_plan_metadata_has_one_encoding_for_each_key_flag() {
+    for (payload, expected) in [(capacity(2), 0), (observation(1), 1)] {
+        let mut scenario = Scenario::ready();
+        let receipt = scenario
+            .engine
+            .commit_batch(
+                &mut scenario.store,
+                OperationId::from_label("flag"),
+                &[payload],
+                recorded(2),
+                &mut NoopTraceSink,
+            )
+            .unwrap();
+        let mut bytes = read_cas_verified(
+            &scenario.store,
+            WorldKind::Sim,
+            CellId::OperationJournal,
+            receipt.opj_record.record.body,
+        )
+        .unwrap();
+        let plan = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+        assert_eq!(plan.to_canonical_bytes().unwrap(), bytes);
+        assert_eq!(plan.write_specs.len(), 1);
+        assert_eq!(
+            plan.write_specs[0].metadata.carries_pseudonymous_keys,
+            expected == 1
+        );
+        let previous = plan.entry.to_v0_bytes_for_compat_test().unwrap();
+        assert_eq!(
+            fdcare_ledger::ledger::OperationJournalEntry::decode_canonical(&previous).unwrap(),
+            plan.entry
+        );
+
+        // The final field of a single-write plan is the key flag. No other
+        // byte may acquire the same meaning as an authenticated true value.
+        assert_eq!(bytes.last(), Some(&expected));
+        for flag in 2..=u8::MAX {
+            *bytes.last_mut().unwrap() = flag;
+            assert!(matches!(
+                PlannedOpEnvelope::decode_canonical(&bytes),
+                Err(LedgerRefusal::InvalidInput { .. })
+            ));
+        }
+    }
+}
+
+#[test]
 fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
     let mut baseline = Scenario::ready();
     let initial = baseline.anchor();
@@ -466,6 +513,24 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
     let mut empty = recursive.clone();
     empty.entry.writes.clear();
 
+    // Retain all of the evidence needed to republish this exact observation.
+    // Check the flag both before and after the dependent publication.
+    let plan = PlannedOpEnvelope::decode_canonical(&bytes).unwrap();
+    let mut pending = baseline.clone();
+    let digest = plan.write_specs[0].body_digest;
+    pending
+        .store
+        .put_cas_object(WorldKind::Sim, digest, &observation(1).to_canonical_bytes())
+        .unwrap();
+    pending.store.fsync_cas(WorldKind::Sim, digest).unwrap();
+    let mut aliased = bytes.clone();
+    assert_eq!(aliased.last(), Some(&1));
+    *aliased.last_mut().unwrap() = 2;
+    let mut blank_scope = plan.clone();
+    blank_scope.entry.scopes[0].0 = " ".into();
+    let mut bad_clock = plan;
+    bad_clock.write_specs[0].recorded.evidence.source.clear();
+
     // Both head digests are genuine. The new observation, however, already
     // depends on a case update that the older case head cannot include.
     let mut advanced = baseline.clone();
@@ -491,6 +556,10 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         (denied.to_canonical_bytes().unwrap(), false, &baseline),
         (recursive.to_canonical_bytes().unwrap(), false, &baseline),
         (empty.to_canonical_bytes().unwrap(), false, &baseline),
+        (aliased.clone(), false, &pending),
+        (aliased, true, &baseline),
+        (blank_scope.to_canonical_bytes().unwrap(), true, &baseline),
+        (bad_clock.to_canonical_bytes().unwrap(), false, &pending),
         (mixed.to_canonical_bytes().unwrap(), true, &advanced),
     ] {
         let mut scenario = source.clone();
@@ -539,6 +608,14 @@ fn replay_and_recovery_reject_unreadable_or_inconsistent_journal_evidence() {
         assert_eq!(scenario.segments(), segments);
         scenario.assert_recovery_conflict_preserves_bytes();
     }
+    pending.append_journal(1, bytes);
+    pending.store.simulate_restart();
+    let recovery = engine()
+        .recover_and_republish(&mut pending.store, &mut NoopTraceSink)
+        .unwrap();
+    assert_eq!(recovery.republished_writes, 1);
+    assert_eq!(pending.segments(), valid.segments());
+    assert_eq!(pending.replay(), valid.replay());
     assert_eq!(
         valid.replay().units[&RemainsUnitId::mint(1)].observation_count,
         1

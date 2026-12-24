@@ -2364,7 +2364,7 @@ impl OperationJournalEntry {
         let mut scopes = Vec::with_capacity(scopes_len);
         for _ in 0..scopes_len {
             let (s, next) = decode_len_str(rest, 256)?;
-            scopes.push(InvariantScopeId(s));
+            scopes.push(InvariantScopeId::new(s)?);
             rest = next;
         }
 
@@ -2568,6 +2568,7 @@ impl PlannedOpEnvelope {
             }
             let (instant_us, next) = decode_i64(next)?;
             let (source, next) = decode_len_str(next, MAX_TIME_SOURCE_LEN)?;
+            validate_time_source(&source)?;
             let (offset_bound_us, next) = decode_u64(next)?;
             let (label_tag, next) = decode_u8(next)?;
             let label = match label_tag {
@@ -2594,6 +2595,17 @@ impl PlannedOpEnvelope {
                 }
             };
             let (carries_flag, next) = decode_u8(next)?;
+            // A retained plan can authorize a retry or a new publication.
+            // Accept only the two flag bytes the writer can produce.
+            let carries_pseudonymous_keys = match carries_flag {
+                0 => false,
+                1 => true,
+                other => {
+                    return Err(LedgerRefusal::InvalidInput {
+                        detail: format!("invalid planned write pseudonymous key flag {other}"),
+                    });
+                }
+            };
             write_specs.push(PlannedWriteMeta {
                 cell,
                 kind,
@@ -2610,7 +2622,7 @@ impl PlannedOpEnvelope {
                     label,
                     purpose,
                     retention,
-                    carries_pseudonymous_keys: carries_flag != 0,
+                    carries_pseudonymous_keys,
                 },
             });
             rest = next;

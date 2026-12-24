@@ -106,6 +106,10 @@
       decisions even when only a refusal or a publication established it. An
       observation cannot depend on its own decision or a later journal position.
       A genuine digest from the wrong point in that order refuses 235.
+      Retained decisions must use valid invariant scopes and time sources. Each
+      planned write encodes its pseudonymous key flag as exactly 0 or 1.
+      Register replay, retry and recovery refuse malformed plans with 235
+      even when the journal and every published cell authenticate.
       The journal lease covers these checks before any tail cleanup. An
       inconsistent history preserves even uncommitted bytes. Recovery verifies
       the entire missing suffix before discarding tails, then rechecks each
