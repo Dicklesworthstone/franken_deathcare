@@ -1028,9 +1028,12 @@ fn fuzz_assetbase_csv_mutants_never_panic_and_seal_only_canonical_bytes() {
         assert_eq!(tally.cases, FUZZ_ROUNDS, "{form}");
         // Coverage: mutants reached every verdict, so the checks above were not vacuous.
         assert!(tally.sealed > 0, "{form}: no mutant was the canonical bytes");
-        assert!(tally.codes.len() >= 3, "{form}: refusals {:?}", tally.codes);
     }
+    // A list is refused as malformed (251) or for naming a part that is not stored (250); it has
+    // no rows of its own to reach the other codes.
+    assert_eq!(lists.codes, BTreeSet::from([250, 251]), "list: refusals");
     for (form, tally) in [("core", &cores), ("odbl", &odbls)] {
+        assert!(tally.codes.len() >= 3, "{form}: refusals {:?}", tally.codes);
         assert!(tally.decoded > tally.sealed, "{form}: no mutant decoded beyond the original");
         assert!(tally.noncanonical > 0, "{form}: no decodable noncanonical mutant");
     }
