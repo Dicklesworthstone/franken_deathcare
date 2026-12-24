@@ -567,11 +567,6 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
             }
         }
     }
-    // The bundle is laid out beside these by whoever verifies it, so it does not list itself.
-    for rel in format_inputs.iter().filter(|rel| rel.as_str() != BUNDLE_PATH) {
-        put(repo_root, &mut files, rel, "schema", &mut v);
-    }
-
     let mut sources = Vec::new();
     if let Err(e) = walk_files(repo_root, SNAPSHOT_DIR, &mut sources) {
         v.push(e);
@@ -598,6 +593,11 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
 
     let environment = b3(env.as_bytes());
     records::bind(repo_root, &mut records, &mut files, &docs, &environment, &mut v);
+    // Last, so that a file the bundle lists already keeps its kind (an environment file, a source, a record's). The
+    // bundle is laid out beside the rest by whoever verifies it, so it does not list itself.
+    for rel in format_inputs.iter().filter(|rel| rel.as_str() != BUNDLE_PATH) {
+        put(repo_root, &mut files, rel, "schema", &mut v);
+    }
     bounds::check(&mut records);
     if !v.is_empty() {
         return Err(v);
