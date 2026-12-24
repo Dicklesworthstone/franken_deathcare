@@ -120,12 +120,17 @@ pub(crate) fn invoke_at(
     if !binary.is_file() {
         return Err("FDCARE_BIN must name a file".into());
     }
-    let output = crate::refusals::fdcare_command(&binary)
-        .env_clear()
-        .current_dir(root)
-        .args(argv)
-        .arg("--json")
-        .env("FDCARE_WORLD", WORLD)
+    let mut command = crate::refusals::fdcare_command(&binary);
+    command.env_clear().current_dir(root).args(argv);
+    // A sealed case link already supplies both flags. Follow its exact
+    // argument vector without silently supplying a missing world binding.
+    if !argv.iter().any(|arg| arg == "--json") {
+        command.arg("--json");
+    }
+    if !argv.iter().any(|arg| arg == "--world") {
+        command.env("FDCARE_WORLD", WORLD);
+    }
+    let output = command
         .env("FDCARE_WORLD_CATALOG", dir.join("catalog.toml"))
         .env("FDCARE_STORE_ROOT", dir.join("ledger"))
         .env("FDCARE_STORE_KEYS", dir.join("keys.toml"))
