@@ -131,7 +131,8 @@
     `PARITY_GOLDENS_RELDIR`, `DEFAULT_PARITY_LOG_RELPATH`, `ROBOT_DOCS_TOPICS`, `NEG_PARITY_CASES`,
     `ParityFinding`, `GateParityReport`, `check_gate_parity_dc_01`, `emit_parity_goldens`,
     `execute_check_parity_subcommand`, `execute_check_parity_subcommand_with_bin` (enforces zero drift across
-    `registries/verbs.toml`, `fdcare-cli/src/main.rs` CLI leaves, live `fdcare` completions/help/12 `robot-docs`
+    `registries/verbs.toml`, `fdcare-cli/src/main.rs` CLI leaves (an id in a live `dispatch_active_verb` arm pattern;
+    a commented-out arm, an arm answering `None` or an id passed to a call is not a leaf), live `fdcare` completions/help/12 `robot-docs`
     topics, and `mcp_projection.json` with zero `fdcare-mcp` crate at M0, plus 7 isolated negative checks; also
     extends `refusals` with `fix_cmd`-vs-`verbs.toml` validation and `fix-cmd-not-in-verbs`).
     The JSON check verifies each topic's FMT-ENV-1 certificate and active actions, compares the

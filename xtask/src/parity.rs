@@ -1541,27 +1541,94 @@ fn build_mcp_projection_manifest(
     )
 }
 
+/// The verb ids `dispatch_active_verb` hands to a handler: a quoted id in an arm's pattern, alone or
+/// joined by `|`, whose arm does not answer `None`. Comments are removed first, and an id passed as
+/// an argument is not in a pattern, so neither counts as wiring.
 fn extract_wired_verb_ids_from_main_rs(src: &str) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     let Some(start) = src.find("fn dispatch_active_verb(") else {
         return ids;
     };
     let tail = &src[start..];
-    let body_end = tail.find("\n}\n").unwrap_or(tail.len());
-    let mut rest = &tail[..body_end];
+    let body = without_comments(&tail[..tail.find("\n}\n").unwrap_or(tail.len())]);
+    let mut pattern = Vec::new();
+    let mut rest = body.as_str();
     while let Some(pos) = rest.find("\"verb-") {
         let after = &rest[pos + 1..];
-        if let Some(end_q) = after.find('"') {
-            let id = &after[..end_q];
-            if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                ids.insert(id.to_owned());
-            }
-            rest = &after[end_q + 1..];
-        } else {
+        let Some(end_q) = after.find('"') else {
             break;
+        };
+        let id = &after[..end_q];
+        rest = &after[end_q + 1..];
+        let next = rest.trim_start();
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            pattern.clear();
+            continue;
         }
+        pattern.push(id.to_owned());
+        if next.starts_with('|') && !next.starts_with("||") {
+            continue;
+        }
+        if let Some(arm) = next.strip_prefix("=>")
+            && !arm.trim_start().starts_with("None")
+        {
+            ids.extend(pattern.drain(..));
+        }
+        pattern.clear();
     }
     ids
+}
+
+/// Rust source with its `//` and `/* */` comments blanked out, string and char literals kept.
+fn without_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next());
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                in_string = true;
+                out.push(c);
+            }
+            ('\'', Some('"' | '\\')) => {
+                out.push(c);
+                if chars.next_if_eq(&'\\').is_some() {
+                    out.push('\\');
+                }
+                out.extend(chars.next());
+            }
+            ('/', Some('/')) => {
+                for skipped in chars.by_ref() {
+                    if skipped == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for skipped in chars.by_ref() {
+                    if last == '*' && skipped == '/' {
+                        break;
+                    }
+                    last = skipped;
+                }
+                out.push(' ');
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn stamp_meta_digest_line(raw: &str, new_digest: &str) -> Result<String, String> {
@@ -1624,6 +1691,31 @@ mod tests {
             .parent()
             .expect("xtask lives directly under repo root")
             .to_path_buf()
+    }
+
+    /// A commented-out arm, an arm that answers `None` and an id passed to a call are not wiring.
+    #[test]
+    fn only_a_live_dispatch_arm_wires_a_verb() {
+        let src = concat!(
+            "fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {\n",
+            "    match row.id.as_str() {\n",
+            "        \"verb-a\" => Some(handle_a),\n",
+            "        \"verb-b\"\n",
+            "        | \"verb-c\" => Some(handle_bc),\n",
+            "        // \"verb-d\" => Some(handle_d),\n",
+            "        /* \"verb-e\" => Some(handle_e), */\n",
+            "        \"verb-f\" | \"verb-g\" => None,\n",
+            "        \"verb-h\" => Some(|row, rest| lookup(\"verb-i\", '\"', \"a // b\", row, rest)),\n",
+            "        _ => None,\n",
+            "    }\n",
+            "}\n",
+        );
+        let wired: Vec<_> = extract_wired_verb_ids_from_main_rs(src).into_iter().collect();
+        assert_eq!(wired, ["verb-a", "verb-b", "verb-c", "verb-h"]);
+        let real = fs::read_to_string(repo_root().join("crates/fdcare-cli/src/main.rs")).unwrap();
+        let body = &real[real.find("fn dispatch_active_verb(").unwrap()..];
+        let arms = body[..body.find("\n}\n").unwrap()].matches(" => Some(").count();
+        assert!(extract_wired_verb_ids_from_main_rs(&real).len() >= arms);
     }
 
     #[test]
