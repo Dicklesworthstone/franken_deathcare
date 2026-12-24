@@ -11,7 +11,7 @@ use fdcare_core::time::DcInstant;
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, ContractEvent, CustodyEvent, CustodyLocation, CustodyState,
     HoldingBreach, LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind as Cell,
-    RegisterPayload as P, SimMaturityEvidence, SpaceEvent, TrustEvent, TrustKindTag,
+    RegisterPayload as P, RemainsForm, SimMaturityEvidence, SpaceEvent, TrustEvent, TrustKindTag,
     WorldRegisterProjection as View,
 };
 
