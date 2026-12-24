@@ -58,6 +58,8 @@
   rights and evidence checks. The pin may name one core or the list of a vintage's parts; every
   part is read and verified first, and one missing or changed part refuses the whole (235). Outputs
   include the atlas and its exact anchor, manifest, content and catalog digests. This adds no persisted format or authority.
+  Each load emits one `atlas_load` trace event: the manifest pin and either the content digest, anchored claim sequence,
+  vintage, site count and catalog digest, or the refusal code and exit. No row, claim or site identity is logged.
   - A classed Sim inventory interval must cite the matching `CELL-SITE` witness by direct
     dependency, sequence, recorded time and input digest. Only that record at the same
     anchor supplies its descriptive reference model. Reads verify CAS bytes bounded at

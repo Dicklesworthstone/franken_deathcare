@@ -31,7 +31,9 @@ use fdcare_core::rights::assetbase::{
 use fdcare_core::rights::{LicenceLane, LineageNode};
 use fdcare_ledger::cas::{BoundedCasReadError, read_cas_verified_bounded};
 use fdcare_ledger::claims::{ClaimLedgerView, ClaimReadError};
-use fdcare_ledger::ledger::{Anchor, CellId, LedgerReader, RecordKind, TraceSink};
+use fdcare_ledger::ledger::{
+    Anchor, CellId, LedgerReader, LedgerTraceEvent, RecordKind, TraceSink,
+};
 use fdcare_world::atlas::{Atlas, ClaimResolver};
 
 use crate::filesystem::FilesystemStore;
@@ -121,7 +123,53 @@ fn malformed() -> AtlasReadError {
 /// `AssetbaseCore::open_with` then verifies its entire canonical encoding, content,
 /// source catalog, lanes and crossing contract before claims are read. When the
 /// manifest is a vintage in parts, every part is held to the same checks first.
+///
+/// Every load ends in one `atlas_load` event on `sink`: the manifest pin, and either the content
+/// digest, the claim cell's anchored sequence number, the vintage, site count and catalog digest,
+/// or the refusal. No row is logged.
 pub fn load_atlas(
+    store: &mut FilesystemStore,
+    cells: &[CellId],
+    request: AtlasReadRequest<'_>,
+    sink: &mut dyn TraceSink,
+) -> Result<LoadedAtlas, AtlasReadError> {
+    let world = store.identity().world().kind();
+    let manifest = request.manifest;
+    let vintage = request.vintage.clone();
+    let result = load(store, cells, request, sink);
+    let (detail, body) = match &result {
+        Ok(loaded) => (
+            format!(
+                "vintage={} sites={} catalog={}",
+                vintage.as_str(),
+                loaded.atlas.sites(&vintage).map_or(0, <[_]>::len),
+                loaded.catalog.to_hex()
+            ),
+            Some(loaded.content),
+        ),
+        Err(error) => (format!("vintage={} {error}", vintage.as_str()), None),
+    };
+    sink.emit(LedgerTraceEvent {
+        event: "atlas_load",
+        world,
+        cell: CellId::Claim,
+        epoch: 1,
+        // The claim prefix the atlas was read at.
+        seq: result
+            .as_ref()
+            .ok()
+            .and_then(|loaded| loaded.anchor.hwm(CellId::Claim))
+            .map(|(seq, _)| seq),
+        digest: Some(manifest),
+        body,
+        refusal_code: result.as_ref().err().map(|error| error.code()),
+        exit_code: result.as_ref().err().map(|error| error.exit_code()),
+        detail,
+    });
+    result
+}
+
+fn load(
     store: &mut FilesystemStore,
     cells: &[CellId],
     request: AtlasReadRequest<'_>,

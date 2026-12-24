@@ -29,6 +29,7 @@ use fdcare_ledger::cas::MetadataContract;
 use fdcare_ledger::claims::commit_claim;
 use fdcare_ledger::ledger::{
     AppendRequest, CellId, CellMacKey, LedgerWriter, NoopTraceSink, RecordKind, RecordTime,
+    VecTraceSink,
 };
 use fdcare_runtime::atlas::{
     AtlasReadError, AtlasReadRequest, LoadedAtlas, MAX_ATLAS_MANIFEST_BYTES, load_atlas, open_core,
@@ -482,6 +483,63 @@ fn manifest_content_and_catalog_tampering_fail_closed_without_writes() {
         .err()
         .unwrap();
     assert_eq!(error.code(), 235);
+}
+
+/// Logging at the read's decision point: one `atlas_load` event per load, carrying the manifest
+/// pin and what it opened, or the refusal.
+#[test]
+fn every_load_ends_in_one_atlas_load_event() {
+    let traced = |fixture: &Fixture| {
+        let mut store = FilesystemStore::open_read_only(
+            &fixture.root.join("ledger"),
+            fixture.identity.clone(),
+            keys(),
+        )
+        .unwrap();
+        let mut sink = VecTraceSink::new();
+        let result = load_atlas(
+            &mut store,
+            &CELLS,
+            AtlasReadRequest {
+                artifact_root: &fixture.artifact_root(),
+                vintage: fixture.vintage.clone(),
+                manifest: fixture.core.digest(),
+                producer: fixture.producer,
+                catalog: &fixture.catalog,
+            },
+            &mut sink,
+        );
+        let loads: Vec<_> = sink
+            .events
+            .into_iter()
+            .filter(|event| event.event == "atlas_load")
+            .collect();
+        (result, loads)
+    };
+    let fixture = Fixture::new();
+    let (loaded, events) = traced(&fixture);
+    let loaded = loaded.unwrap();
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event.digest, Some(fixture.core.digest()));
+    assert_eq!(event.body, Some(loaded.content));
+    assert_eq!((event.refusal_code, event.exit_code), (None, None));
+    assert!(event.seq.is_some());
+    assert_eq!(event.seq, loaded.anchor.hwm(CellId::Claim).map(|(seq, _)| seq));
+    assert!(event.detail.contains(&format!("sites={}", fixture.core.sites().len())));
+    assert!(event.detail.contains(&loaded.catalog.to_hex()));
+    assert!(event.to_jsonl().starts_with("{\"event\":\"atlas_load\""));
+
+    let fixture = Fixture::new();
+    let mut bytes = fixture.core.content().to_vec();
+    bytes.push(b' ');
+    fs::write(fixture.content_path(), bytes).unwrap();
+    let (refused, events) = traced(&fixture);
+    assert_eq!(refused.err().unwrap().code(), 235);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].digest, Some(fixture.core.digest()));
+    assert_eq!((events[0].refusal_code, events[0].exit_code), (Some(235), Some(8)));
+    assert_eq!((events[0].body, events[0].seq), (None, None));
 }
 
 #[test]
