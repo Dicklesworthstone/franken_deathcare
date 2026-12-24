@@ -236,6 +236,12 @@
     prior and final cuts, cold receipts, refusal 140, conflict 231 and all
     persisted files with an independent clean store. The evidence binds
     the funding source revision, both sale inputs, credit and final anchor.
+    The `neg-refusal-142` step reopens the persisted care account and requires
+    exactly the committed 100,000 of principal and 2,500 of income. A
+    distribution far past the income refuses 142, as does each of the three
+    debit kinds one unit past it. A distribution of exactly the income is then
+    accepted in memory, after which no kind may draw one more unit. The step
+    writes nothing; the balance stays 100,000.
     The `aggregate-contract-cohort` step rejects an unapproved cohort in a mixed
     space and contract operation (175, exit 7). It checks the original heads,
     event counts, right and stored bytes, then retries the same operation ID.

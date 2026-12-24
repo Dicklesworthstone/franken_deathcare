@@ -5608,7 +5608,16 @@ pub fn wp13_m0_e2e_script() -> Script {
             reg_step("neg-bd049-right-double-issue-134", "neg-refusal-134", 3, 134),
             reg_step("neg-bd049-inter-over-capacity-135", "neg-refusal-135", 3, 135),
             reg_step("neg-bd049-trust-deposit-short-140", "neg-refusal-140", 3, 140),
-            reg_step("neg-bd049-principal-not-permitted-142", "neg-refusal-142", 3, 142),
+            register_step(
+                "neg-bd049-principal-not-permitted-142",
+                "neg-refusal-142",
+                simple_refusal_expect(3, 142)
+                    .with_json_path("/principal", JsonValue::Int(100_000))
+                    .and_then(|e| e.with_json_path("/income_drawn", JsonValue::Int(2_500)))
+                    .and_then(|e| e.with_json_path("/refused_debits", JsonValue::Int(7)))
+                    .and_then(|e| e.with_json_path("/balance_after", JsonValue::Int(100_000)))
+                    .expect("WP-13 care principal backs no debit"),
+            ),
             reg_step("neg-bd049-cohort-key-pii-175", "neg-refusal-175", 7, 175),
             reg_step("neg-bd049-payment-allocation-176", "neg-refusal-176", 3, 176),
             reg_step("neg-bd049-maturity-unattested-179", "neg-refusal-179", 3, 179),

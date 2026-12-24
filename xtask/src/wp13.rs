@@ -106,6 +106,9 @@ pub const WP13_DEFAULT_SEED: u64 = 13;
 
 /// Base deterministic Sim instant (`2026-04-12T00:00:00Z` in microseconds).
 const WP13_BASE_MICROS: i64 = 1_775_952_000_000_000;
+/// Principal and income the BD-049 setup commits to the perpetual-care trust1.
+const WP13_TRUST1_PRINCIPAL: i128 = 100_000;
+const WP13_TRUST1_INCOME: i128 = 2_500;
 
 /// Pinned active law-pack edition bound into `CELL-CONTRACT`, `CELL-TRUST`, and `LegalClock`.
 const WP13_ACTIVE_EDITION: &str = "ED-US-TX-HOLDING-2026-V1";
@@ -999,14 +1002,14 @@ fn step_bd049_registers(
                     trust: trust1,
                     source_contract: Some(contract1),
                     source_right: Some(right1),
-                    amount: usd_positive(100_000),
+                    amount: usd_positive(WP13_TRUST1_PRINCIPAL),
                     edition: edition.clone(),
                     computed_digest: sim_digest(b"wp13-trust-dep", seed, 1),
                     at: t4,
                 }),
                 RegisterPayload::Trust(TrustEvent::RecordIncomeOrGain {
                     trust: trust1,
-                    signed_amount: Money::from_minor(FaUnitRef::usd(), 2_500),
+                    signed_amount: Money::from_minor(FaUnitRef::usd(), WP13_TRUST1_INCOME),
                     flow_source_digest: sim_digest(b"wp13-trust-inc", seed, 1),
                     at: t4,
                 }),
@@ -5062,7 +5065,11 @@ fn step_neg_refusal_140(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     }
 }
 
-/// `142 PrincipalSourceNotPermitted` (exit 3): perpetual-care withdrawal invading principal on persisted trust1.
+/// `142 PrincipalSourceNotPermitted` (exit 3): perpetual-care principal backs no debit of any kind on
+/// the persisted trust1. The reopened account must hold exactly the deposit and income the setup
+/// committed. A distribution far past the income refuses, as does each kind of debit one unit past it.
+/// A distribution of exactly the income is then accepted in memory, after which no kind may draw one
+/// more unit. Nothing is written to the ledger.
 fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
         .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
@@ -5075,17 +5082,99 @@ fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         Err(resp) => return resp,
     };
     let trust1 = TrustId::mint(json_u64(&reg_doc, "trust_id").unwrap_or(13_301));
-    let mut rsink = NoopRegisterTraceSink;
-    let invade_principal = RegisterPayload::Trust(TrustEvent::RecordDistribution {
-        trust: trust1,
-        amount: usd_positive(50_000),
-        act_ref: sim_digest(b"wp13-142", seed, 1),
-        at: DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR),
-    });
-    match proj.apply_payload(&invade_principal, &mut rsink) {
-        Err(err) if err.code() == 142 => register_refusal_json(&err, &[]),
-        other => unexpected_refusal(142, &format!("{other:?}")),
+    let contract1 = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let draw = |kind: u8, amount: i128, n: u64| {
+        let (amount, act_ref) = (usd_positive(amount), sim_digest(b"wp13-142", seed, n));
+        RegisterPayload::Trust(match kind {
+            0 => TrustEvent::RecordWithdrawal {
+                trust: trust1,
+                amount,
+                act_ref,
+                at,
+            },
+            1 => TrustEvent::RecordDistribution {
+                trust: trust1,
+                amount,
+                act_ref,
+                at,
+            },
+            _ => TrustEvent::RecordRefund {
+                trust: trust1,
+                contract: contract1,
+                amount,
+                act_ref,
+                at,
+            },
+        })
+    };
+    let account = |proj: &WorldRegisterProjection| {
+        proj.trusts.get(&trust1).map(|t| {
+            (
+                t.principal_minor,
+                t.income_minor,
+                t.checked_debits_minor(),
+                t.checked_spendable_minor(),
+            )
+        })
+    };
+    let committed = Some((
+        WP13_TRUST1_PRINCIPAL,
+        WP13_TRUST1_INCOME,
+        Some(0),
+        Some(WP13_TRUST1_INCOME),
+    ));
+    if account(&proj) != committed {
+        return unexpected_refusal(
+            142,
+            &format!(
+                "reopened trust1 {:?} is not the committed deposit and income",
+                account(&proj)
+            ),
+        );
     }
+    let mut rsink = NoopRegisterTraceSink;
+    let first = match proj.apply_payload(&draw(1, 50_000, 1), &mut rsink) {
+        Err(err) if err.code() == 142 => err,
+        other => return unexpected_refusal(142, &format!("{other:?}")),
+    };
+    let mut refused = 1_u64;
+    let mut n = 1;
+    for (amount, after) in [(WP13_TRUST1_INCOME + 1, false), (1, true)] {
+        if after
+            && let Err(err) = proj.apply_payload(&draw(1, WP13_TRUST1_INCOME, 9), &mut rsink)
+        {
+            return unexpected_refusal(142, &format!("the eligible distribution refused: {err}"));
+        }
+        for kind in 0..3 {
+            n += 1;
+            match proj.apply_payload(&draw(kind, amount, n), &mut rsink) {
+                Err(err) if err.code() == 142 => refused += 1,
+                other => {
+                    return unexpected_refusal(
+                        142,
+                        &format!("debit kind {kind} of {amount}: {other:?}"),
+                    );
+                }
+            }
+        }
+        if !after && account(&proj) != committed {
+            return unexpected_refusal(142, "a refused debit changed trust1");
+        }
+    }
+    let balance = proj.trusts[&trust1].checked_balance_minor();
+    let minor = |v: Option<i128>| {
+        JsonFieldVal::U64(v.and_then(|v| u64::try_from(v).ok()).unwrap_or(u64::MAX))
+    };
+    register_refusal_json(
+        &first,
+        &[
+            ("principal", minor(Some(WP13_TRUST1_PRINCIPAL))),
+            ("income_drawn", minor(Some(WP13_TRUST1_INCOME))),
+            ("refused_debits", JsonFieldVal::U64(refused)),
+            ("balance_after", minor(balance)),
+        ],
+    )
 }
 
 /// `175 CohortKeyPiiField` (exit 7): forbidden token inside `CELL-CONTRACT` `CohortKey`.
