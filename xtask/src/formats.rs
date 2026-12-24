@@ -2250,6 +2250,65 @@ fn live_workspace_file_for_text_format(format_id: &str) -> Option<&'static str> 
     }
 }
 
+/// The files under `repo_root` that [`check_frozen_formats`] reads, relative, for evidence that cites its verdict and
+/// must be re-checked offline over the same bytes (the M0 evidence bundle). Only files that exist are listed: where
+/// one is missing the check fails on it, and fails the same way wherever the listed files are laid out.
+///
+/// Kept in step with the reads above by `e2e:m0-evidence-claims`, which runs the check again over only the files a
+/// bundle lists and fails when its verdict differs.
+pub fn frozen_check_inputs(repo_root: &Path) -> BTreeSet<String> {
+    let mut inputs: BTreeSet<String> = [FORMATS_REGISTRY_RELPATH, FORMATS_MANIFEST_RELPATH]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let rows = fs::read_to_string(repo_root.join(FORMATS_REGISTRY_RELPATH))
+        .ok()
+        .and_then(|raw| parse_format_registry(&raw).ok())
+        .map(|(_, rows, _)| rows)
+        .unwrap_or_default();
+    for row in rows.iter().filter(|r| r.freeze_status == "frozen") {
+        let binary = row.codec == "binary-le-handwritten";
+        if !binary && row.id == "FMT-ENV-1" {
+            // `envelopes::verify_inventory`: three registries and the whole envelope goldens directory.
+            for name in ["verbs.toml", "refusals.toml", "refusal_families.toml"] {
+                inputs.insert(format!("registries/{name}"));
+            }
+            let dir = crate::envelopes::ENVELOPE_GOLDENS_RELDIR;
+            for entry in fs::read_dir(repo_root.join(dir)).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_file())
+                    && let Some(name) = entry.file_name().to_str()
+                {
+                    inputs.insert(format!("{dir}/{name}"));
+                }
+            }
+            continue;
+        }
+        inputs.insert(
+            row.golden_path
+                .clone()
+                .unwrap_or_else(|| format!("{FORMATS_GOLDENS_RELDIR}/{}.golden.toml", row.id)),
+        );
+        if !binary && let Some(live) = live_workspace_file_for_text_format(&row.id) {
+            inputs.insert(live.to_owned());
+        }
+    }
+    // The ADR-LEDGER-03 dependency lints.
+    for name in BINARY_FORMAT_CRATES.iter().chain(PERSISTED_FORMAT_CRATES) {
+        inputs.insert(format!("crates/{name}/Cargo.toml"));
+    }
+    for name in PERSISTED_FORMAT_CRATES {
+        let mut sources = Vec::new();
+        let _ = collect_rs_files(&repo_root.join("crates").join(name).join("src"), &mut sources);
+        inputs.extend(
+            sources
+                .iter()
+                .filter_map(|p| p.strip_prefix(repo_root).ok()?.to_str().map(|s| s.replace('\\', "/"))),
+        );
+    }
+    inputs.retain(|rel| repo_root.join(rel).is_file());
+    inputs
+}
+
 // ============================================================================
 // FMT-TERMS-1 golden generator and `freeze-formats --emit-golden` (fdc-97uu)
 // ============================================================================

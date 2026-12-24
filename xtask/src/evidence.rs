@@ -491,26 +491,31 @@ impl Ctx<'_> {
 // Never award criterion 2 on the strength of registry labels alone. Reuse
 // the bytes hashed into the bundle and require strict verification if all
 // decoders are declared. The format reader only checks bundle syntax.
-fn format_gaps(root: &Path, bytes: &[u8]) -> Vec<String> {
-    use crate::formats::{FreezeFormatsOptions, check_frozen_formats, inventory};
+/// What keeps the M0 formats from being frozen, and the files that verdict rests on. Once nothing is pending the
+/// verdict is the strict freeze check, which reads goldens, registries and crate sources beyond the schema files; they
+/// are returned so that the bundle lists them and its offline rebuild reaches the same verdict.
+fn format_gaps(root: &Path, bytes: &[u8]) -> (Vec<String>, BTreeSet<String>) {
+    use crate::formats::{FreezeFormatsOptions, check_frozen_formats, frozen_check_inputs, inventory};
     let Ok(raw) = std::str::from_utf8(bytes) else {
-        return vec!["invalid UTF-8 in registries/formats.toml".into()];
+        return (vec!["invalid UTF-8 in registries/formats.toml".into()], BTreeSet::new());
     };
     let (digest, declared) = match inventory::declared(raw) {
         Ok(items) => items,
-        Err(e) => return vec![e.to_string()],
+        Err(e) => return (vec![e.to_string()], BTreeSet::new()),
     };
     if !declared.pending.is_empty() {
-        return declared.pending.iter().map(|(id, owner)| {
+        let gaps = declared.pending.iter().map(|(id, owner)| {
             format!("{id}: freeze_status pending in registries/formats.toml (owning bead {owner})")
         }).collect();
+        return (gaps, BTreeSet::new());
     }
     let opts = FreezeFormatsOptions { strict_no_pending: true, ..Default::default() };
-    match check_frozen_formats(root, &opts) {
+    let gaps = match check_frozen_formats(root, &opts) {
         Ok(report) if report.registry_digest == digest => Vec::new(),
         Ok(_) => vec!["format registry changed during strict verification".into()],
         Err(e) => vec![format!("{} failed {}", e.format_id, e.rule)],
-    }
+    };
+    (gaps, frozen_check_inputs(root))
 }
 
 /// Assemble the M0 bundle from the tree at `repo_root`.
@@ -547,10 +552,11 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
     schema_paths.extend(crate::docschema::REGIONS.iter().map(|r| r.source));
     let mut docs = BTreeMap::new();
     let mut gaps = vec!["missing registries/formats.toml".to_owned()];
+    let mut format_inputs = BTreeSet::new();
     for rel in schema_paths {
         let Some(bytes) = put(repo_root, &mut files, rel, "schema", &mut v) else { continue };
         if rel == crate::formats::FORMATS_REGISTRY_RELPATH {
-            gaps = format_gaps(repo_root, &bytes);
+            (gaps, format_inputs) = format_gaps(repo_root, &bytes);
         }
         if rel.ends_with(".toml") {
             match parse_toml(&String::from_utf8_lossy(&bytes)) {
@@ -560,6 +566,10 @@ pub fn build(repo_root: &Path) -> Result<Bundle, Vec<Violation>> {
                 Err(e) => v.push(Violation::new("input.schema", rel, format!("TOML parse error: {e}"))),
             }
         }
+    }
+    // The bundle is laid out beside these by whoever verifies it, so it does not list itself.
+    for rel in format_inputs.iter().filter(|rel| rel.as_str() != BUNDLE_PATH) {
+        put(repo_root, &mut files, rel, "schema", &mut v);
     }
 
     let mut sources = Vec::new();
