@@ -44,6 +44,8 @@
 
 #![forbid(unsafe_code)]
 
+mod funding;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
@@ -2007,9 +2009,17 @@ pub struct ProjectedTrust {
     pub edition: EditionId,
     pub trustee_role: RoleId,
     pub currency: FaUnitRef,
+    /// Effective instant of the establishment used for this account.
+    pub established_at: DcInstant,
+    /// Even offsetting income entries consume the opportunity to open a balance.
+    pub has_postings: bool,
+    /// Pre-construction credits may fund just one project per account.
+    pub construction_project: Option<u64>,
     pub principal_minor: i128,
     /// A late cancellation cannot retroactively orphan an accepted deposit.
     pub latest_right_deposit: BTreeMap<RightId, DcInstant>,
+    /// Includes the contract bound to a cited right, even on a right-only credit.
+    pub latest_contract_deposit: BTreeMap<ContractId, DcInstant>,
     pub income_minor: i128,
     pub distributions_minor: i128,
     pub withdrawals_minor: i128,
@@ -4460,6 +4470,18 @@ impl WorldRegisterProjection {
                         return Err(c.missing_match("no effective match for this fulfilment"));
                     }
                 }
+                if status.terminal()
+                    && let Some(t) = self.trusts.values().find(|t| {
+                        t.latest_contract_deposit
+                            .get(contract)
+                            .is_some_and(|last| last > at)
+                    })
+                {
+                    return Err(RegisterRefusal::TrustDepositShort {
+                        trust: t.trust,
+                        detail: "termination would orphan an accepted deposit".to_owned(),
+                    });
+                }
                 c.status = *status;
                 c.status_at = *at;
                 Ok("contract_status_updated")
@@ -4468,6 +4490,16 @@ impl WorldRegisterProjection {
     }
 
     fn apply_trust_event(&mut self, ev: &TrustEvent) -> Result<&'static str, RegisterRefusal> {
+        // These mutations are transactional in apply_payload. Track activity
+        // separately from the net balance, which can return to zero.
+        if let TrustEvent::RecordIncomeOrGain { trust, .. }
+        | TrustEvent::RecordWithdrawal { trust, .. }
+        | TrustEvent::RecordDistribution { trust, .. }
+        | TrustEvent::RecordRefund { trust, .. } = ev
+            && let Some(t) = self.trusts.get_mut(trust)
+        {
+            t.has_postings = true;
+        }
         match ev {
             TrustEvent::EstablishTrust {
                 trust,
@@ -4476,7 +4508,7 @@ impl WorldRegisterProjection {
                 edition,
                 trustee_role,
                 currency,
-                ..
+                at,
             } => {
                 if self.trusts.contains_key(trust) {
                     return Err(RegisterRefusal::TrustDepositShort {
@@ -4493,8 +4525,12 @@ impl WorldRegisterProjection {
                         edition: edition.clone(),
                         trustee_role: trustee_role.clone(),
                         currency: currency.clone(),
+                        established_at: *at,
+                        has_postings: false,
+                        construction_project: None,
                         principal_minor: 0,
                         latest_right_deposit: BTreeMap::new(),
+                        latest_contract_deposit: BTreeMap::new(),
                         income_minor: 0,
                         distributions_minor: 0,
                         withdrawals_minor: 0,
@@ -4503,48 +4539,7 @@ impl WorldRegisterProjection {
                 );
                 Ok("trust_established")
             }
-            TrustEvent::RecordDeposit {
-                trust,
-                amount,
-                source_right,
-                at,
-                ..
-            } => {
-                if let Some(right) = source_right
-                    && !self.rights.get(right).is_some_and(|r| r.effective_at(*at))
-                {
-                    return Err(RegisterRefusal::TrustDepositShort {
-                        trust: *trust,
-                        detail: format!("right {right} is not effective at deposit time"),
-                    });
-                }
-                let t = self.trusts.get_mut(trust).ok_or_else(|| {
-                    RegisterRefusal::TrustDepositShort {
-                        trust: *trust,
-                        detail: format!("deposit cites unknown trust {trust}"),
-                    }
-                })?;
-                if amount.unit() != &t.currency {
-                    return Err(RegisterRefusal::TrustDepositShort {
-                        trust: *trust,
-                        detail: "deposit currency disagrees with trust currency".to_owned(),
-                    });
-                }
-                t.principal_minor = t
-                    .principal_minor
-                    .checked_add(amount.mantissa())
-                    .ok_or_else(|| RegisterRefusal::TrustDepositShort {
-                        trust: *trust,
-                        detail: "trust principal overflow".to_owned(),
-                    })?;
-                if let Some(right) = source_right {
-                    t.latest_right_deposit
-                        .entry(*right)
-                        .and_modify(|last| *last = (*last).max(*at))
-                        .or_insert(*at);
-                }
-                Ok("trust_deposit_recorded")
-            }
+            TrustEvent::RecordDeposit { .. } => self.record_deposit(ev),
             TrustEvent::RecordIncomeOrGain {
                 trust,
                 signed_amount,
