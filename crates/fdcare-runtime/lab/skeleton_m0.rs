@@ -63,7 +63,7 @@ use fdcare_world::ops::queues::{OfferedLoad, erlang_b};
 use fdcare_world::registers::{
     CaseChannel, CaseEpisodeStatus, CaseEvent, ContractEvent, CustodyEvent, CustodyLocation,
     DEFAULT_HOLDING_CLOCK_LIMIT_HOURS, LineageEventId, NoopRegisterTraceSink, ProviderCaseId,
-    RegisterPayload, RemainsForm, TrustEvent, TrustKindTag, WorldRegisterProjection,
+    RegisterCellKind, RegisterPayload, RemainsForm, TrustEvent, TrustKindTag, WorldRegisterProjection,
 };
 
 /// Catalog world provisioned for `e2e:skeleton-m0`.
@@ -124,6 +124,15 @@ pub fn cell_keys() -> BTreeMap<CellId, CellMacKey> {
         .collect()
 }
 
+fn require_same_registers(
+    replayed: &WorldRegisterProjection,
+    expected: &WorldRegisterProjection,
+) -> Result<(), String> {
+    replayed
+        .compare_state(expected)
+        .map_err(|cell| format!("stage 7 register disagreement in {}", cell.canonical_id()))
+}
+
 /// Provision `dir`, run all eight Walking Skeleton v0 stages deterministically, and return a
 /// one-line JSON summary (zero absolute paths, zero wall-clock timestamps, zero PII).
 pub fn run_skeleton(dir: &Path, registries: &Path) -> Result<String, String> {
@@ -148,9 +157,11 @@ pub fn run_skeleton(dir: &Path, registries: &Path) -> Result<String, String> {
     let tenant = TenantId::mint(TENANT).map_err(err)?;
     let identity = StoreIdentity::new(selector.world().clone(), tenant.clone());
     let mut store =
-        FilesystemStore::create(&dir.join("ledger"), identity, cell_keys()).map_err(err)?;
+        FilesystemStore::create(&dir.join("ledger"), identity.clone(), cell_keys()).map_err(err)?;
     let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, EPOCH);
     let mut in_mem = WorldRegisterProjection::new();
+    let mut comparison_input = WorldRegisterProjection::new();
+    let mut swapped_input = None;
     let mut op_step: u64 = 0;
 
     let mut commit = |event: &RegisterPayload,
@@ -170,6 +181,21 @@ pub fn run_skeleton(dir: &Path, registries: &Path) -> Result<String, String> {
             .map_err(err)?;
         in_mem
             .apply_payload(event, &mut NoopRegisterTraceSink)
+            .map_err(err)?;
+        // A second valid fold changes one input excluded from the historical
+        // read summary. Never submit that alternative to the store.
+        let mut other = event.clone();
+        if let RegisterPayload::Trust(TrustEvent::EstablishTrust { trustee_role, .. }) = &mut other
+        {
+            *trustee_role = RoleId::mint("alternate-trustee").map_err(err)?;
+            swapped_input = Some(other.digest());
+        }
+        comparison_input
+            .apply_canonical_bytes(
+                other.cell_kind(),
+                &other.to_canonical_bytes(),
+                &mut NoopRegisterTraceSink,
+            )
             .map_err(err)?;
         Ok(Digest32::blake3(&event.to_canonical_bytes()))
     };
@@ -575,14 +601,39 @@ pub fn run_skeleton(dir: &Path, registries: &Path) -> Result<String, String> {
     // ------------------------------------------------------------------------
     // Stage 7: Immutable replay (real) — closed anchor + certified replay + CAS.
     // ------------------------------------------------------------------------
+    let written = store.register_projection(&mut NoopTraceSink).map_err(err)?;
+    require_same_registers(&written.state, &in_mem)?;
+    drop(store);
+    let mut store = FilesystemStore::open_read_write(&dir.join("ledger"), identity, cell_keys())
+        .map_err(err)?;
     let view = store.register_projection(&mut NoopTraceSink).map_err(err)?;
-    if view.state.state_digest() != in_mem.state_digest() {
-        return Err("persisted register projection disagrees with in-memory fold".into());
+    require_same_registers(&view.state, &in_mem)?;
+    let swapped_input = swapped_input.ok_or("missing alternate establishment")?.to_hex();
+    let original_input = ev_trust_est.digest().to_hex();
+    let rejected = view
+        .state
+        .compare_state(&comparison_input)
+        .err()
+        .ok_or("stage 7 accepted the alternate trust terms")?;
+    if original_input == swapped_input
+        || comparison_input.total_applied() != view.state.total_applied()
+        || comparison_input.state_digest() != view.state.state_digest()
+        || rejected != RegisterCellKind::Trust
+    {
+        return Err("stage 7 failed to distinguish the alternate trust terms".into());
     }
+    let rejected_cell = rejected.canonical_id();
+    let revision = Digest32::blake3(include_bytes!("skeleton_m0.rs")).to_hex();
     let all_cells: Vec<CellId> = KEYS.iter().map(|&(cell, _, _)| cell).collect();
     let anchor = LedgerReader::new(WorldKind::Sim)
         .snapshot_closed_anchor(&mut store, &all_cells, &mut NoopTraceSink)
         .map_err(err)?;
+    if written.high_water_mark != anchor
+        || view.high_water_mark != anchor
+        || written.output_digest != view.output_digest
+    {
+        return Err("stage 7 ledger changed across restart".into());
+    }
     let build = ReplayBuild {
         code_rev: GitRev::parse("fixture-unrecorded").map_err(err)?,
         toolchain: ToolchainId::parse("nightly-2026-08-31").map_err(err)?,
@@ -648,6 +699,11 @@ pub fn run_skeleton(dir: &Path, registries: &Path) -> Result<String, String> {
          cert_digest={}\n\
          replay_output_digest={}\n\
          register_state_digest={}\n\
+         comparison=full\n\
+         comparison_revision={revision}\n\
+         rejected_cell={rejected_cell}\n\
+         original_input={original_input}\n\
+         swapped_input={swapped_input}\n\
          stage1_digest={}\n\
          stage2_digest={}\n\
          stage3_digest={}\n\
@@ -742,6 +798,29 @@ mod tests {
             fs::read_to_string(dir_b.join("stages.txt")).unwrap(),
             "stages.txt must be byte-identical across runs"
         );
+        let selector = WorldSelector::parse(WORLD).unwrap();
+        let identity = StoreIdentity::new(selector.world().clone(), TenantId::mint(TENANT).unwrap());
+        let read = |dir: &Path| {
+            let mut store = FilesystemStore::open_read_only(
+                &dir.join("ledger"), identity.clone(), cell_keys(),
+            ).unwrap();
+            store.register_projection(&mut NoopTraceSink).unwrap()
+        };
+        let before = read(&dir_a);
+        let mut alternate = read(&dir_b);
+        assert_eq!(before.high_water_mark, alternate.high_water_mark);
+        require_same_registers(&before.state, &alternate.state).unwrap();
+        alternate.state.trusts.get_mut(&TrustId::mint(22601)).unwrap().trustee_role =
+            RoleId::mint("private-synthetic-role").unwrap();
+        assert_eq!(before.state.state_digest(), alternate.state.state_digest());
+        assert_eq!(
+            require_same_registers(&before.state, &alternate.state).unwrap_err(),
+            "stage 7 register disagreement in CELL-TRUST"
+        );
+        let after = read(&dir_a);
+        assert_eq!(before.high_water_mark, after.high_water_mark);
+        assert_eq!(before.state, after.state);
+        assert_eq!(before.state, read(&dir_b).state);
         assert!(
             run_skeleton(&dir_a, &root.join("registries")).is_err(),
             "second run in same directory must refuse"

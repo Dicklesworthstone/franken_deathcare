@@ -5337,6 +5337,8 @@ pub fn wp13_m0_e2e_script() -> Script {
             ),
         )
         .expect("funding source identity")
+        .with_json_path("/funding/rejected_cell", JsonValue::str("CELL-TRUST"))
+        .expect("alternate trustee must disagree on the trust cell")
         .with_evidence(PathPat::Exact("wp13/space-calendar.json".to_owned()));
     for (path, value) in [
         ("/issued", 20),

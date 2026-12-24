@@ -17,7 +17,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -115,15 +114,10 @@ fn step_bd226(
         ));
     }
 
-    let stages_raw = fs::read_to_string(skel_dir.join("stages.txt")).map_err(err)?;
-    let stages: BTreeMap<&str, &str> = stages_raw
-        .lines()
-        .filter_map(|l| l.split_once('='))
-        .collect();
-    let cert_digest = (*stages.get("cert_digest").ok_or("missing cert_digest")?).to_owned();
-    let replay_output =
-        (*stages.get("replay_output_digest").ok_or("missing replay_output_digest")?).to_owned();
-    let stage8_digest = (*stages.get("stage8_digest").ok_or("missing stage8_digest")?).to_owned();
+    let stages = crate::skeleton_m0::checked_stages(&skel_dir)?;
+    let cert_digest = stages.get("cert_digest").ok_or("missing cert_digest")?.clone();
+    let replay_output = stages.get("replay_output_digest").ok_or("missing replay_output_digest")?.clone();
+    let stage8_digest = stages.get("stage8_digest").ok_or("missing stage8_digest")?.clone();
 
     // Real CLI replay of the certified trace + snapshot/case/rules checks.
     let (rc_rep, out_rep, err_rep) =

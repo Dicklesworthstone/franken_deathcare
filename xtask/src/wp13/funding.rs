@@ -102,6 +102,14 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
     let later = credit(750, at(30), None);
     let mut typed = WorldRegisterProjection::new();
     let mut decoded = WorldRegisterProjection::new();
+    let mut alternate = WorldRegisterProjection::new();
+    let mut changed = terms.clone();
+    if let TrustEvent::EstablishTrust { trustee_role, .. } = &mut changed {
+        *trustee_role = sim_role("alternate_trustee");
+    }
+    let swapped_terms = RegisterPayload::Trust(changed.clone());
+    let swapped_opening =
+        RegisterPayload::Trust(changed.opening_care_principal(usd_positive(41_200_000), at(1))?);
     for p in setup.iter().chain(&accepted).chain([&later]) {
         let direct = typed.apply_payload(p, &mut NoopRegisterTraceSink)?;
         let folded = decoded.apply_canonical_bytes(
@@ -112,6 +120,16 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
         if direct != folded || typed != decoded {
             return Err("funding payloads diverged before ledger replay".into());
         }
+        let candidate = match p {
+            RegisterPayload::Trust(TrustEvent::EstablishTrust { .. }) => &swapped_terms,
+            RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                source_contract: None,
+                source_right: None,
+                ..
+            }) => &swapped_opening,
+            _ => p,
+        };
+        alternate.apply_payload(candidate, &mut NoopRegisterTraceSink)?;
     }
     let mut control = None;
     let mut observed = None;
@@ -186,6 +204,14 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
             .err()
             .ok_or("different principal reused a committed id")?;
         let (_, replayed) = reader.verify_bit_identical_replay(&mut cold, &end, &mut sink)?;
+        if replayed.state.compare_state(&typed).is_err()
+            || replayed.state.state_digest() != alternate.state_digest()
+            || replayed.state.compare_state(&alternate) != Err(RegisterCellKind::Trust)
+        {
+            return Err(
+                "funding comparison missed alternate trustee or changed another cell".into(),
+            );
+        }
         if retry != receipt
             || (conflict.code(), conflict.exit_code()) != (231, 6)
             || reader.snapshot_anchor(&mut cold, &mut sink)? != end
@@ -210,6 +236,10 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
         }
     }
     let (end, state, _, receipt, conflict) = control.ok_or("missing clean funding ledger")?;
+    let rejected = state
+        .compare_state(&alternate)
+        .err()
+        .ok_or("alternate trustee accepted")?;
     let (refusal, exit, fix) = observed.ok_or("missing linked-credit refusal")?;
     let source = Digest32::blake3(&fs::read(
         repo_root.join("crates/fdcare-world/src/registers/funding.rs"),
@@ -229,6 +259,14 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
     Ok(JsonValue::Object(
         [
             ("revision".into(), JsonValue::str(source.to_hex())),
+            (
+                "alternate_input".into(),
+                JsonValue::str(swapped_terms.digest().to_hex()),
+            ),
+            (
+                "rejected_cell".into(),
+                JsonValue::str(rejected.canonical_id()),
+            ),
             (
                 "contract".into(),
                 JsonValue::Int(source_contract.contract.as_u64().into()),

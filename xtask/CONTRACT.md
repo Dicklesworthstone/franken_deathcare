@@ -362,6 +362,11 @@
     `e2e:m0-reads-law`), `skeleton_m0` (`xtask/src/skeleton_m0.rs`, BD-226, `e2e:skeleton-m0`), and `wonder_lane`
     (`xtask/src/wonder_lane.rs`, BD-038, `e2e:wonder-lane`): composed and offline sandbox fixtures driving compiled
     `fdcare`, `fdcare-lab`, and `fdcare-ingest` binaries.
+    Both skeleton and WP-38 consumers check the full comparison mode,
+    lab source revision, two independently encoded trust inputs, rejected
+    cell and replay evidence before accepting the handoff. WP-13 compares
+    its reopened state against an alternate care trustee under the same
+    historical read digest. The five demonstration stand-ins stay explicit.
   - `atlas` (`xtask/src/atlas.rs`, BD-043/BD-044, `GATE-ATLAS-00`, `atlas-fixture`): `e2e:atlas-skeleton` imports a
     1,000-site synthetic core artifact through `fdcare-lab`, checks 10,000 factual renders and 40 planted scenario
     values against a truth table written before import, and runs the INV-ATLAS-4 negatives through the `fdcare`

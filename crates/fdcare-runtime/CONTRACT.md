@@ -274,6 +274,11 @@
     and exercises two-leg `BilateralCustodyLedger` conservation
     (`CUSTODY_HARM_MARGIN == 0`, residual `0`). The run mints a real `FMT-CERT-1` `Exact` replay certificate stored in
     CAS and writes `stages.txt` (`demonstration=true`, `replaces_machinery_gate=false`, `consumer_facing_bytes=0`).
+    Before certification, stage 7 compares the complete typed fold with the
+    persisted and reopened projections and checks the same closed anchor.
+    A separate canonical fold changes only the trustee. The historical read
+    digest must agree and the full comparison must reject it at CELL-TRUST.
+    Only the cell, source revision and input digests leave the comparison.
     It fetches nothing, writes zero consumer-facing bytes, refuses an already-provisioned directory, and replaces
     no machinery gate.
 - **Planned later M0/M2 types:** `RecoveryCheckpoint` (`FMT-RECOVERY-1`), column provider (`FMT-COLUMN-1`, M2).

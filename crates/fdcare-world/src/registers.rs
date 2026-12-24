@@ -2080,6 +2080,56 @@ pub struct WorldRegisterProjection {
 }
 
 impl WorldRegisterProjection {
+    /// Compare the complete in-process projections. Return only the first
+    /// disagreeing cell in wire order, never a value from the private rows.
+    /// Historical state digests summarize particular fields for readers.
+    /// They cannot establish equivalence for the next transition.
+    pub fn compare_state(&self, other: &Self) -> Result<(), RegisterCellKind> {
+        // Exhaustive on purpose. Adding a projection field requires assigning
+        // it to a cell here. Nested rows use their derived structural equality.
+        let Self {
+            cases,
+            provider_decedent_index,
+            cooler_capacity,
+            units,
+            custody_legs,
+            lineage_events_seen,
+            lineage_children,
+            objections,
+            open_objections,
+            discrepancies,
+            spaces,
+            rights,
+            contracts,
+            trusts,
+            applied_per_cell,
+        } = self;
+        for cell in RegisterCellKind::ALL_FIVE {
+            let equal = match cell {
+                RegisterCellKind::Custody => {
+                    cooler_capacity == &other.cooler_capacity
+                        && units == &other.units
+                        && custody_legs == &other.custody_legs
+                        && lineage_events_seen == &other.lineage_events_seen
+                        && lineage_children == &other.lineage_children
+                        && objections == &other.objections
+                        && open_objections == &other.open_objections
+                        && discrepancies == &other.discrepancies
+                }
+                RegisterCellKind::Case => {
+                    cases == &other.cases && provider_decedent_index == &other.provider_decedent_index
+                }
+                RegisterCellKind::Space => spaces == &other.spaces && rights == &other.rights,
+                RegisterCellKind::Contract => contracts == &other.contracts,
+                RegisterCellKind::Trust => trusts == &other.trusts,
+            };
+            if !equal || applied_per_cell.get(&cell) != other.applied_per_cell.get(&cell) {
+                return Err(cell);
+            }
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()

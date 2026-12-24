@@ -401,6 +401,10 @@
     remain observations. Only the funding kernel computes the amount due.
     The v1 through v5 summaries retain their historical encodings. Compare
     the complete projection for the new decision fields.
+  - `WorldRegisterProjection::compare_state` compares all five registers in
+    wire order, including private histories, indices and counts. Map insertion
+    order has no effect. A mismatch reports only the first cell. Neither v1,
+    v2 nor a later read summary can establish full decision equivalence.
   - M0 contract cohorts accept two exact ASCII series. The quarterly trust series
     (`2026Q1-65_74-F-TRUST`) uses Q1 through Q4, a ten-year band starting in 5
     and `F` or `M`. The annual preneed series (`age-70-79-v2026-preneed`) uses

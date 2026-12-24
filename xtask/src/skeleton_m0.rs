@@ -58,15 +58,65 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn read_stages(root: &Path) -> Result<BTreeMap<String, String>, String> {
-    let text = fs::read_to_string(root.join(DIR).join("stages.txt")).map_err(err)?;
+fn comparison_inputs() -> [(&'static str, String); 5] {
+    use fdcare_core::ids::{EditionId, TrustId};
+    use fdcare_core::money::FaUnitRef;
+    use fdcare_world::registers::{RegisterPayload, TrustEvent, TrustKindTag};
+
+    let terms = |role| {
+        RegisterPayload::Trust(TrustEvent::EstablishTrust {
+            trust: TrustId::mint(22601),
+            kind: TrustKindTag::PreneedFuneral,
+            site: SiteId::mint(10),
+            edition: EditionId::mint("US-TX-PRENEED-2026-SYNTH").expect("synthetic edition"),
+            trustee_role: RoleId::mint(role).expect("synthetic trustee"),
+            currency: FaUnitRef::usd(),
+            at: DcInstant::from_secs(1_796_108_400).expect("07:00 Sim time"),
+        })
+        .digest()
+        .to_hex()
+    };
+    [
+        ("comparison", "full".into()),
+        (
+            "comparison_revision",
+            Digest32::blake3(include_bytes!("../../crates/fdcare-runtime/lab/skeleton_m0.rs")).to_hex(),
+        ),
+        ("rejected_cell", "CELL-TRUST".into()),
+        ("original_input", terms("trustee")),
+        ("swapped_input", terms("alternate-trustee")),
+    ]
+}
+
+fn parse_stages(text: &str) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     for line in text.lines() {
-        if let Some((k, v)) = line.split_once('=') {
-            map.insert(k.to_owned(), v.to_owned());
+        let (k, v) = line.split_once('=').ok_or("invalid skeleton stage field")?;
+        if map.insert(k.to_owned(), v.to_owned()).is_some() {
+            return Err("duplicate skeleton stage field".into());
         }
     }
+    for (key, expected) in comparison_inputs() {
+        if map.get(key) != Some(&expected) {
+            return Err(format!("stage 7 missing or inconsistent {key}"));
+        }
+    }
+    let inputs = ["cert_digest", "replay_output_digest", "register_state_digest"]
+        .map(|k| req_stage(&map, k))
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    if Digest32::blake3(inputs.join(":").as_bytes()).to_hex() != req_stage(&map, "stage7_digest")? {
+        return Err("stage 7 replay evidence mismatch".into());
+    }
     Ok(map)
+}
+
+pub(crate) fn checked_stages(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    parse_stages(&fs::read_to_string(dir.join("stages.txt")).map_err(err)?)
+}
+
+fn read_stages(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    checked_stages(&root.join(DIR))
 }
 
 fn req_stage<'a>(stages: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str, String> {
@@ -85,9 +135,20 @@ fn seed_and_run(root: &Path, repo_root: &Path) -> Result<(i32, String, String), 
         .arg(repo_root.join("registries"))
         .output()
         .map_err(err)?;
+    let mut stdout = String::from_utf8(out.stdout).map_err(err)?;
+    if out.status.success() {
+        let stages = read_stages(root)?;
+        let JsonValue::Object(mut summary) = parse_json(stdout.trim()).map_err(err)? else {
+            return Err("missing skeleton summary".into());
+        };
+        for (key, _) in comparison_inputs() {
+            summary.insert(key.to_owned(), JsonValue::str(req_stage(&stages, key)?));
+        }
+        stdout = JsonValue::Object(summary).to_canonical_json();
+    }
     Ok((
         out.status.code().unwrap_or(5),
-        String::from_utf8(out.stdout).map_err(err)?,
+        stdout,
         String::from_utf8(out.stderr).map_err(err)?,
     ))
 }
@@ -763,6 +824,14 @@ pub fn e2e_script() -> Script {
     let s = JsonValue::str;
     let t = JsonValue::Bool(true);
     let f = JsonValue::Bool(false);
+    let compare = |mut checks: Expect| {
+        for (key, value) in comparison_inputs() {
+            checks = checks
+                .with_json_path(&format!("/{key}"), JsonValue::str(value))
+                .expect("stage 7 comparison identity");
+        }
+        checks.with_evidence(PathPat::Exact("skeleton-m0/stages.txt".to_owned()))
+    };
 
     Script {
         name: "skeleton-m0".to_owned(),
@@ -773,7 +842,7 @@ pub fn e2e_script() -> Script {
             step(
                 "seed-and-run",
                 "seed-and-run",
-                expect(
+                compare(expect(
                     0,
                     &[
                         ("/ok", t.clone()),
@@ -784,10 +853,12 @@ pub fn e2e_script() -> Script {
                         ("/law_class", s("Synthetic")),
                         ("/consumer_facing_bytes", JsonValue::Int(0)),
                         ("/stages", JsonValue::Int(8)),
+                        ("/stub_stages", JsonValue::Int(5)),
+                        ("/real_stages", JsonValue::Int(3)),
                         ("/conservation_residual", JsonValue::Int(0)),
                         ("/custody_harm_margin", JsonValue::Int(0)),
                     ],
-                ),
+                )),
             ),
             step(
                 "world-open",
@@ -1048,6 +1119,31 @@ pub fn e2e_script() -> Script {
 mod tests {
     use super::*;
     use crate::e2e::{validate_argv, validate_world_id};
+
+    #[test]
+    fn a_partial_or_substituted_comparison_cannot_support_a_receipt() {
+        let cert = Digest32::blake3(b"cert").to_hex();
+        let replay = Digest32::blake3(b"replay").to_hex();
+        let summary = Digest32::blake3(b"summary").to_hex();
+        let stage = Digest32::blake3(format!("{cert}:{replay}:{summary}").as_bytes()).to_hex();
+        let partial = format!("cert_digest={cert}\nreplay_output_digest={replay}\nregister_state_digest={summary}\nstage7_digest={stage}\n");
+        assert!(parse_stages(&partial).is_err());
+        let mut all = partial;
+        for (k, v) in comparison_inputs() {
+            all.push_str(&format!("{k}={v}\n"));
+        }
+        let original = parse_stages(&all).unwrap();
+        for changed in [
+            all.replace("comparison=full", "comparison=v1"),
+            all.replace("CELL-TRUST", "CELL-CASE"),
+            all.replace(&original["swapped_input"], &original["original_input"]),
+            all.replace(&original["comparison_revision"], &cert),
+            all.replace(&summary, &cert),
+            format!("{all}comparison=full\n"),
+        ] {
+            assert!(parse_stages(&changed).is_err());
+        }
+    }
 
     #[test]
     fn skeleton_m0_script_and_negatives_are_well_formed() {
