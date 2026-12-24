@@ -1,0 +1,17 @@
+# Gate record for GATE-ATLAS-00, skeleton clauses (plan §13.8, P3A GATE-ATLAS-00; BD-043).
+# Clause (d), the gaps census regenerating from the skeleton, is BD-044's and stays open here.
+# Produced at d048e0d by `cargo test -j 1 -p xtask --test atlas_e2e` on an rch remote worker (2 passed, 1213 s).
+
+[gate]
+id = "GATE-ATLAS-00"
+version = 1
+milestone = "M0"
+owner = "§13.8"
+bead = "fdc-program-upi.1.45"
+effect = "Blocks"
+outcome = "Passed"
+clauses_open = ["d"]
+command = "cargo test -j 1 -p xtask --test atlas_e2e"
+log_path = "target/test-logs/atlas-skeleton.jsonl"
+arithmetic = "e2e:atlas-skeleton 11/11 and replay byte-identical: 1,000 synthetic sites load through the shipped AssetbaseCore reader from their manifests; renders=10000 seeded renders, states_seen=5, naked_numbers=0, wrong_values=0, wrong_states=0, wrong_access=0, wrong_scalars=0, undeclared=0, scenarios=40, scenario_leaks=0, failed=[], verdict of render 9999 = pass; planted controls: one naked number on a NotObservable attribute is caught (exit 8, naked_numbers=1), one scenario value reaching a factual render is caught (exit 8, scenario_leaks=1, state Unknown); INV-ATLAS-4 lint: artifacts=2, violations=0, planted OSM id -> 254, planted OSM path -> 254, planted ODbL value -> 253; atlas node show answers a known capacity with access BulkDownload and an unknown attribute with access PublicOnRequest from the catalog; refusals neg-osm-id 254 exit 7, neg-odbl-value 253 exit 7, neg-manifest-byte 235 exit 8; inputs unchanged across every read. Unit: fuzz:assetbase-csv (rights::assetbase, f2f58e3), proptest:atlas-render and main-never-links-ingest (fdcare-world tests/atlas_skeleton.rs), fdcare-runtime tests/atlas_reads.rs, xtask --lib atlas 12/12."
+licenses = "ExactFixtures: the 1,000 synthetic sites, the 10,000 renders drawn from seed 43 and the enumerated planted defects (P(pass | planted defect) = 0 for each); not real AssetbaseCore or AssetbaseOdbl vintages, which wait on the day-1 capture (BD-003, [H]), and not the gaps census (clause d, BD-044)."
