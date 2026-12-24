@@ -20,7 +20,9 @@ use fdcare_core::rights::firewall::{ArmAOutcome, DistributionPolicy, evaluate_ar
 use fdcare_core::rights::label_classes::{
     ArmBOutcome, ArmCOutcome, evaluate_arm_b, evaluate_arm_c,
 };
-use fdcare_core::rights::lineage::{ArmDExpected, ArmDOutcome, evaluate_arm_d};
+use fdcare_core::rights::lineage::{
+    ArmDExpected, ArmDFixture, ArmDOutcome, arm_d_fixtures, evaluate_arm_d_over,
+};
 
 use super::{
     CliEnv, CliRegistries, CliResult, DeterminismClass, Digest32, EnvelopeBuilder,
@@ -190,6 +192,8 @@ pub(super) fn authenticate(raw: &str, schema: &str) -> Result<(TomlDocument, Dig
 struct Inputs {
     matrix: LaneSinkMatrix,
     policy: DistributionPolicy,
+    /// Arm D's §32.9 fixtures, compiled into the program and never read from a registry.
+    lineage: Vec<ArmDFixture>,
     matrix_digest: Digest32,
     targets_digest: Digest32,
 }
@@ -215,7 +219,8 @@ impl Inputs {
         if targets.iter().any(|target| !identities.insert(&target.id)) {
             return Err(invalid("distribution target identities must be unique"));
         }
-        Ok(Self { matrix, policy: DistributionPolicy::from_targets(&targets), matrix_digest, targets_digest })
+        Ok(Self { matrix, policy: DistributionPolicy::from_targets(&targets), lineage: arm_d_fixtures(),
+            matrix_digest, targets_digest })
     }
 
     fn load(env: &CliEnv) -> Result<Self, Problem> {
@@ -345,7 +350,7 @@ impl Run {
             run.summary(&report.summary.to_json_line(), report.summary.passed())?;
         }
         if selection.includes(Selection::D) {
-            let report = evaluate_arm_d();
+            let report = evaluate_arm_d_over(&inputs.lineage);
             for r in &report.records {
                 let codes = match r.expected { ArmDExpected::Refuse(code) => vec![code], _ => Vec::new() };
                 run.check("D", r.id, r.expected.describe(), r.observed.describe(), codes,
@@ -618,6 +623,8 @@ mod tests {
         let escape = Run::evaluate(&inputs, Selection::A).unwrap();
         assert_eq!(escape.problem().unwrap().code, 259);
         assert!(!escape.all_passed);
+        assert!(!escape.diagnostic.contains("synthetic_payload"));
+        assert!(!escape.diagnostic.contains("coarse_total"));
 
         let mut doc = parse_toml(MATRIX).unwrap();
         let Some(TomlValue::Array(controls)) = doc.root.get_mut("positive_control") else { panic!("controls"); };
@@ -635,6 +642,36 @@ mod tests {
         assert_eq!(false_denial.problem().unwrap().code, 236);
         assert!(!false_denial.all_passed);
         assert!(!false_denial.diagnostic.contains("coarse_total"));
+    }
+
+    /// The OSM input of a subtracted core layer declared as if it were not ODbL. The node names
+    /// digests and roles only, so the real guard computes NotDerived and passes it: arm D must
+    /// report the escape, and neither the arm nor the full matrix may pass.
+    #[test]
+    fn a_weakened_lineage_is_reported_as_an_escape() {
+        use fdcare_core::rights::lineage::{ArmDCase, InputLicence};
+        let mut inputs = Inputs::from_text(MATRIX, TARGETS).unwrap();
+        let clean = Run::evaluate(&inputs, Selection::D).unwrap();
+        assert!(clean.all_passed && clean.problem().is_none());
+        let fixture = inputs.lineage.iter_mut()
+            .find(|f| f.id == "osm-subtracted-core-layer").unwrap();
+        let ArmDCase::Lineage { inputs: lineage, .. } = &mut fixture.case else { panic!("lineage") };
+        let mut weakened = 0;
+        for input in lineage.iter_mut().filter(|i| i.licence == InputLicence::Odbl) {
+            input.licence = InputLicence::NonOdbl;
+            weakened += 1;
+        }
+        assert_eq!(weakened, 1);
+        for selection in [Selection::D, Selection::Full] {
+            let run = Run::evaluate(&inputs, selection).unwrap();
+            assert_eq!(run.problem().unwrap().code, 266, "{}", selection.name());
+            assert!(!run.all_passed);
+            assert_eq!(run.checks, clean.checks + if selection == Selection::Full { 224 + 384 + 47 } else { 0 });
+            assert_eq!(run.payload(&inputs, false).as_object().unwrap()
+                .get("full_matrix_passed").and_then(JsonValue::as_bool), Some(false));
+            assert!(run.diagnostic.contains("\"id\":\"osm-subtracted-core-layer\""));
+            assert!(!run.diagnostic.contains("synthetic_payload"));
+        }
     }
 
     #[test]
@@ -699,6 +736,26 @@ mod tests {
             outside
         );
         assert!(!outside.exists());
+    }
+
+    /// A destination whose directory is missing or is a file publishes nothing and names no file.
+    #[test]
+    fn publication_needs_a_real_directory_and_otherwise_writes_nothing() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-tmp/firewall-parent")
+            .join(format!("{}-{}", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let plain = root.join("plain-file");
+        fs::write(&plain, b"not a directory").unwrap();
+        for path in [root.join("absent/report.jsonl"), plain.join("report.jsonl")] {
+            assert_eq!(output_path(path.to_str().unwrap(), &CliEnv::default()).unwrap_err().code,
+                526, "{}", path.display());
+            assert_eq!(publish(&path, b"diagnostic").unwrap_err().code, 526, "{}", path.display());
+            assert!(!path.exists());
+        }
+        let names: Vec<_> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["plain-file"]);
+        assert_eq!(fs::read(&plain).unwrap(), b"not a directory");
     }
 
     #[test]

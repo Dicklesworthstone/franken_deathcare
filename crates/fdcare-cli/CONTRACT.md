@@ -1714,7 +1714,9 @@ The sealed `data.firewall` result distinguishes `selected_checks_passed` from
 `full_matrix_passed`, reports per-arm counts and registry digests, and always keeps
 `ratified_gate_record=false`. A selected-arm success cannot claim the full matrix.
 An observed safety escape uses the expected registered safety refusal and exit 7;
-false denials or other expectation disagreements use 236/exit 8. A successful
+false denials or other expectation disagreements use 236/exit 8. A lineage fixture
+whose ODbL input is declared non-ODbL is such an escape (266), in arm D and in the
+full matrix. A successful
 local run supplies diagnostic evidence, not an independently ratified gate record.
 Normal bound-world admission still applies.
 

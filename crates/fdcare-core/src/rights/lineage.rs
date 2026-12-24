@@ -1135,10 +1135,17 @@ pub fn arm_d_record(f: &ArmDFixture) -> ArmDRecord {
 /// GATE-DATA-01 arm D (§32.9): the nine lineage and terms fixtures through the real code.
 #[must_use]
 pub fn evaluate_arm_d() -> ArmDReport {
-    let mut records = Vec::with_capacity(ARM_D_FIXTURE_COUNT);
+    evaluate_arm_d_over(&arm_d_fixtures())
+}
+
+/// Arm D over the given fixtures through the real code, so that a caller can show a weakened
+/// fixture is reported rather than passed.
+#[must_use]
+pub fn evaluate_arm_d_over(fixtures: &[ArmDFixture]) -> ArmDReport {
+    let mut records = Vec::with_capacity(fixtures.len());
     let mut s = ArmDSummary::default();
-    for f in arm_d_fixtures() {
-        let rec = arm_d_record(&f);
+    for f in fixtures {
+        let rec = arm_d_record(f);
         s.fixtures += 1;
         if rec.expected.expects_refusal() {
             s.expected_refusals += 1;

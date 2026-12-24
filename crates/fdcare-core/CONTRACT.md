@@ -278,7 +278,8 @@
       unknown key origin -> `RulingPending`; rendering an ODbL input -> `ProducedWork`; uncertain inputs ->
       `RulingPending`), `guard_266_lineage(LineageArtifact)` (`G-LINEAGE`), `guard_267_public_use(PublicUse)`
       (`G-LINEAGE-BUNDLE`, `OdblReleaseBundle`), `route_overture(rows, theme, release, shape)` (`OvertureTheme`,
-      `OvertureTermsRow`), arm D: `arm_d_fixtures`, `arm_d_record`, `evaluate_arm_d()` -> `ArmDReport`.
+      `OvertureTermsRow`), arm D: `arm_d_fixtures`, `arm_d_record`, `evaluate_arm_d()` -> `ArmDReport`, and
+      `evaluate_arm_d_over(&[ArmDFixture])`, the same evaluation over given fixtures.
     - `FMT-LINEAGE-1` codec (fdc-97uu; frozen at version 1, which has no `N-1` version; `Exact`):
       `FMT_LINEAGE_1_DOMAIN`, `FMT_LINEAGE_1_VERSION`, `InputRole::from_tag`, `OdblClass::decode_canonical`,
       `LineageNode::to_canonical_bytes`, `LineageNode::decode_canonical` (the exact inverse of `encode_canonical`),
