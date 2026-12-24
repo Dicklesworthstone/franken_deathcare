@@ -15,15 +15,24 @@
   height: 0.85rem;
   color: var(--c);
 }
+/* How long the engine took: six characters wide, as showTook (figures/lib.ts) writes it. */
 .kind.rust b {
+  min-width: calc(0.5rem + 1px + 6ch);
   white-space: nowrap;
   padding-left: 0.5rem;
   border-left: 1px solid color-mix(in srgb, var(--c) 40%, transparent);
   color: #fff;
   font-weight: 600;
+  text-align: center;
 }
 .kind.rust b:empty {
   display: none;
+}
+/* Until the engine answers, the tag keeps the time's room (the gap before it, and the time) as space after itself, out
+   of sight: the heading's tags break where they will once the time is in, so the time coming in moves nothing. On a
+   phone it had taken them to a second line, and the figure below moved down 34 px as the reader looked at it. */
+.kind.rust:has(> b:empty) {
+  margin-right: calc(0.45rem + 0.5rem + 1px + 6ch);
 }
 .controls.line {
   gap: 0.9rem 2rem;

@@ -1940,6 +1940,14 @@ pre.term-line {
   gap: 0.9rem 1.6rem;
   padding: clamp(0.9rem, 1.8vw, 1.3rem) clamp(1.1rem, 2.2vw, 1.7rem) 0;
 }
+/* Below 340 px a bench's four views do not fit in a row: no column is narrower than its longest word, and the lift's
+   ("Refrigeration") reached 18 px past the screen, so the whole page could be dragged sideways. Two by two, they fit. */
+@media (max-width: 339.98px) {
+  .bench-bar .seg {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .bench-do {
   display: flex;
   flex-wrap: wrap;
