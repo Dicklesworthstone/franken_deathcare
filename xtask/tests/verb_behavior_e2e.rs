@@ -34,9 +34,10 @@ fn verb_behavior_passes_and_replays_byte_identically() {
     assert_eq!(
         (first.summary.failed, first.summary.passed),
         (0, steps),
-        "e2e:{NAME} (log: {}): {:?}\nmissed: {missed:?}",
+        "e2e:{NAME} (log: {}): {:?}\nmissed: {missed:?}\n{}",
         first.log_path,
-        first.summary.failed_assertions
+        first.summary.failed_assertions,
+        first.failure_message.as_deref().unwrap_or_default()
     );
     let replay = replay_named(&root, NAME, &opts)
         .unwrap_or_else(|e| panic!("e2e:{NAME} replay failed: {e}"));
