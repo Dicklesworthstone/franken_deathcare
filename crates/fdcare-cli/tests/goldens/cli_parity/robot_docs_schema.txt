@@ -25,6 +25,7 @@ FROZEN/KEY M0 FORMATS:
   FMT-CROSS-1        v=1 codec=text-jsonl-strict freeze=frozen bead=BD-009
   FMT-LINEAGE-1      v=1 codec=binary-le-handwritten freeze=frozen bead=BD-223
   FMT-TERMS-1        v=1 codec=text-toml-strict freeze=frozen bead=BD-223
+  FMT-ISSUER-MIRROR-1 v=1 codec=text-csv-strict freeze=frozen bead=BD-040
   FMT-ASSETBASE-CORE-1 v=1 codec=text-csv-strict freeze=frozen bead=BD-043
   FMT-ASSETBASE-ODBL-1 v=1 codec=text-jsonl-strict freeze=frozen bead=BD-043
   FMT-ATLAS-2        v=1 codec=binary-le-handwritten freeze=frozen bead=BD-044
