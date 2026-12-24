@@ -706,12 +706,15 @@ mod tests {
                     }
                     let refusal = typed
                         .apply_payload(&changed, &mut NoopRegisterTraceSink)
-                        .expect_err("unsubstantiated opening");
+                        .err()
+                        .ok_or("unsubstantiated opening was accepted")?;
                     assert_eq!((refusal.code(), refusal.exit_code()), (140, 3));
                     assert_eq!(typed, projection);
                 }
             }
-            typed.apply_payload(&payload, &mut NoopRegisterTraceSink).map_err(err)?;
+            typed
+                .apply_payload(&payload, &mut NoopRegisterTraceSink)
+                .map_err(err)?;
             projection
                 .apply_canonical_bytes(
                     payload.cell_kind(),
@@ -744,12 +747,31 @@ mod tests {
             projection.trusts[&TrustId::mint(900)].principal_minor,
             41_200_000
         );
-        assert_eq!(projection.trusts[&TrustId::mint(900)].balance_minor(), 43_060_000);
-        assert_eq!(projection.trusts[&TrustId::mint(501)].balance_minor(), 900_000);
-        for id in ["resell-grave", "raid-care-fund", "swap-1001", "late-1004"] {
+        assert_eq!(
+            projection.trusts[&TrustId::mint(900)].balance_minor(),
+            43_060_000
+        );
+        assert_eq!(
+            projection.trusts[&TrustId::mint(501)].balance_minor(),
+            900_000
+        );
+        for (id, code) in [
+            ("swap-1001", 121),
+            ("misdirect-1001", 753),
+            ("release-1002", 128),
+            ("release-1003", 129),
+            ("cool-1004", 123),
+            ("late-1004", 122),
+            ("release-1005", 126),
+            ("resell-grave", 134),
+            ("raid-care-fund", 142),
+        ] {
             let (_, event) = attempt(id)?;
-            typed.apply_payload(&event, &mut NoopRegisterTraceSink)
-                .expect_err("invalid practice move");
+            let refusal = typed
+                .apply_payload(&event, &mut NoopRegisterTraceSink)
+                .err()
+                .ok_or("invalid practice move accepted")?;
+            assert_eq!(refusal.code(), code, "{id}");
             assert_eq!(typed, projection, "{id}");
         }
         Ok(())

@@ -229,6 +229,13 @@
     A single corrected operation pairs both units, occupies the two slots and credits
     principal. It compares the reopened cuts with a direct canonical fold and records
     effective and registered times in `wp13/space-calendar.json`.
+    The same step opens a care account with 41,200,000 minor units. A sale
+    at tick 21 cannot fund a credit at 20 even with another active right.
+    The operation retries with that sale at 19 and posts 1,250. Another
+    750 follows under the effective right. The step compares both folds,
+    prior and final cuts, cold receipts, refusal 140, conflict 231 and all
+    persisted files with an independent clean store. The evidence binds
+    the funding source revision, both sale inputs, credit and final anchor.
     The `aggregate-contract-cohort` step rejects an unapproved cohort in a mixed
     space and contract operation (175, exit 7). It checks the original heads,
     event counts, right and stored bytes, then retries the same operation ID.

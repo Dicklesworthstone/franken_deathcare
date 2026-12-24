@@ -378,6 +378,15 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         ("/paired", 2),
         ("/balance", 1250),
         ("/journal", 1),
+        ("/funding/contract", 178),
+        ("/funding/right", 178),
+        ("/funding/issue", 19),
+        ("/funding/refusal", 140),
+        ("/funding/exit", 3),
+        ("/funding/conflict", 231),
+        ("/funding/retried_seq", 1),
+        ("/funding/last_credit", 30),
+        ("/funding/principal", 41_202_000),
     ] {
         assert!(space.assertions.iter().any(|a| a.ok
             && a.expect == a.observed

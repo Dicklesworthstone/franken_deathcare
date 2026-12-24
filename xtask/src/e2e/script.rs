@@ -5327,6 +5327,16 @@ pub fn wp13_m0_e2e_script() -> Script {
             ),
         )
         .expect("sale, restoration, paired interment and linked credit")
+        .with_json_path(
+            "/funding/revision",
+            JsonValue::str(
+                fdcare_core::ids::Digest32::blake3(include_bytes!(
+                    "../../../crates/fdcare-world/src/registers/funding.rs"
+                ))
+                .to_hex(),
+            ),
+        )
+        .expect("funding source identity")
         .with_evidence(PathPat::Exact("wp13/space-calendar.json".to_owned()));
     for (path, value) in [
         ("/issued", 20),
@@ -5334,6 +5344,15 @@ pub fn wp13_m0_e2e_script() -> Script {
         ("/paired", 2),
         ("/balance", 1250),
         ("/journal", 1),
+        ("/funding/contract", 178),
+        ("/funding/right", 178),
+        ("/funding/issue", 19),
+        ("/funding/refusal", 140),
+        ("/funding/exit", 3),
+        ("/funding/conflict", 231),
+        ("/funding/retried_seq", 1),
+        ("/funding/last_credit", 30),
+        ("/funding/principal", 41_202_000),
     ] {
         space_expect = space_expect
             .with_json_path(path, JsonValue::Int(value))

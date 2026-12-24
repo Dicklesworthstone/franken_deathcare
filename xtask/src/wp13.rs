@@ -96,6 +96,8 @@ use fdcare_world::registers::{
 
 use crate::e2e::log::{JsonValue, parse_json};
 
+mod funding;
+
 /// Default pinned Sim world id for `e2e:wp-13-m0`.
 pub const WP13_DEFAULT_WORLD_ID: &str = "sim-wp13-m0-001";
 
@@ -1410,6 +1412,7 @@ fn check_space_calendar(
             ("role".into(), JsonValue::str("sim-input")),
             ("revision".into(), JsonValue::str(revision.to_hex())),
             ("sale".into(), JsonValue::str(valid[0].digest().to_hex())),
+            ("funding".into(), funding::verify(world_dir, repo_root, seed)?),
             ("refusals".into(), JsonValue::Array(rejected)),
             (
                 "issued".into(),
@@ -1453,7 +1456,7 @@ fn check_space_calendar(
     Ok(report)
 }
 
-// Read only the two small, isolated Sim partitions created by this step. Including
+// Read only the small, isolated Sim partition created by the caller. Including
 // CAS objects detects orphaned writes that a head-only comparison would miss.
 fn cohort_store_files(
     root: &Path,
