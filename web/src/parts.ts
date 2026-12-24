@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { escape, repo } from "./layout";
 import { scopeAt } from "./scope";
@@ -84,6 +84,14 @@ export function section(o: { id: string; title: string; kicker?: string; more?: 
 /** Two smaller sections side by side. */
 export const duo = (a: string, b: string) => `<div class="wrap duo">${a}${b}</div>`;
 
+/** Whether a figure writes how long its engine took in its heading: its module takes kernel or showTook from lib.ts. Only
+ *  these headings get the slot, which keeps its room while it is empty (engine.css): one that never filled would keep
+ *  it for nothing. */
+const timed = (name: string) => {
+  const file = join(import.meta.dir, "figures", `${name}.ts`);
+  return existsSync(file) && /import \{[^}]*\b(?:kernel|showTook)\b[^}]*\} from "\.\/lib"/.test(readFileSync(file, "utf8"));
+};
+
 /** A figure: a line that says what to do with it, the thing itself, and where its numbers come from. */
 export function figure(o: { name: string; todo: string; kind: Kind; source?: string; sourceLabel?: string; note?: string; body: string; className?: string; data?: string }) {
   const name = o.source?.split("/").at(-1);
@@ -92,7 +100,7 @@ export function figure(o: { name: string; todo: string; kind: Kind; source?: str
     ? `<a class="src" href="${o.source.startsWith("http") ? o.source : `${repo}/blob/main/${o.source}`}" title="${escape(o.source)}">${escape(o.sourceLabel ?? name!)}${icon("out")}</a>`
     : "";
   return `<figure class="fig reveal ${o.className ?? ""}" id="fig-${o.name}" data-fig="${o.name}"${o.data ?? ""}>
-<div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags">${source}<span class="kind ${o.kind}">${o.kind === "rust" ? icon("bolt") : ""}<span data-scope="${o.name}">${escape(scopeAt(o.name))}</span> · ${KIND[o.kind]}${o.kind === "rust" ? "<b data-took></b>" : ""}</span></p></div>
+<div class="fig-head"><p class="todo">${escape(o.todo)}</p><p class="fig-tags">${source}<span class="kind ${o.kind}">${o.kind === "rust" ? icon("bolt") : ""}<span data-scope="${o.name}">${escape(scopeAt(o.name))}</span> · ${KIND[o.kind]}${o.kind === "rust" && timed(o.name) ? "<b data-took></b>" : ""}</span></p></div>
 <div class="fig-body">${o.body}</div>${o.note ? `
 <figcaption class="fig-foot">${copy(o.note)}</figcaption>` : ""}</figure>`;
 }

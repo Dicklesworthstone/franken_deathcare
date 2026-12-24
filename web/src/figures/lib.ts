@@ -167,13 +167,20 @@ export function onFind(figure: string, show: (id: string) => void) {
 
 /** How long the engine took, in words. Browsers round their clocks, some to a whole millisecond. */
 export const took = (ms: number) => (ms < 1 ? "under 1 ms" : ms < 10 ? `${ms.toFixed(1)} ms` : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
+/** Writes how long the engine took in a figure's heading, in the slot parts.ts gives a figure whose module takes this
+ *  or kernel from here. It is never wider than the six characters the slot keeps room for while it is empty
+ *  (engine.css): written wider, the first answer took the heading's tags to a second line on a phone and moved the
+ *  figure below by 34 px, and later answers changed the tag's width. */
+export function showTook(slot: Element | null, ms: number) {
+  if (slot) slot.textContent = ms < 1 ? "<1 ms" : took(ms);
+}
 /** Loads the project's kernels for a figure. The time each answer took goes in the figure's heading. */
 export async function kernel(root: ParentNode) {
   const ask = await engine();
   const clock = root.querySelector("[data-took]");
   return <T>(request: object): T => {
     const [answer, ms] = timed<T>(ask, request);
-    if (clock) clock.textContent = took(ms);
+    showTook(clock, ms);
     return answer;
   };
 }

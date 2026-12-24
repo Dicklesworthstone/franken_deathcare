@@ -2,7 +2,7 @@
 import type { Entry, Night } from "../client/practice";
 import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, type Move, type Person } from "../model/shift";
 import { move, moves, night, onChange, restart } from "./_practice";
-import { $, embedded, esc, fmt, reveal, took } from "./lib";
+import { $, embedded, esc, fmt, reveal, showTook, took } from "./lib";
 
 /** What the registry calls each refusal. */
 export type Codes = Record<string, string>;
@@ -95,7 +95,7 @@ export default function mount(root: HTMLElement) {
   onChange(draw);
   void night().then((n) => {
     entries = n.entries;
-    status.textContent = took(n.ms);
+    showTook(status, n.ms);
   });
   out.addEventListener("click", async (event) => {
     const target = event.target as Element;
