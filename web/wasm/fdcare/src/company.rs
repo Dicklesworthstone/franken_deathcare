@@ -674,6 +674,104 @@ mod tests {
     use fdcare_world::registers::{NoopRegisterTraceSink, WorldRegisterProjection};
 
     #[test]
+    fn historical_openings_leave_the_practice_ledger_ready_for_one_corrected_credit() -> Out<()> {
+        // Only use a directory this test created, even after a PID is reused.
+        let mut run = 0_u64;
+        let dir = loop {
+            let path =
+                std::env::temp_dir().join(format!("company-opening-{}-{run}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => run += 1,
+                Err(e) => return Err(err(e)),
+            }
+        };
+        let mut company = Company::create(&dir)?;
+        let events = night()?;
+        let mut entries = events.iter();
+        let (minute, opening) = loop {
+            let (name, minute, payload) = entries.next().ok_or("missing care opening")?;
+            if *name == "care-principal" {
+                break (minute, payload);
+            }
+            company.submit(*minute, payload)?.map_err(err)?;
+        };
+        assert_eq!(*minute, 11);
+        let step = company.step;
+        let view = |c: &mut Company| c.store.register_projection(&mut NoopTraceSink).map_err(err);
+        let before = view(&mut company)?;
+        let care = TrustId::mint(900);
+        assert_eq!(before.state.trusts[&care].principal_minor, 0);
+        assert!(before.state.rights.is_empty());
+
+        // The writer at 9dddd60 cited a later sale. At cce5f2b it supplied
+        // a label that did not bind the account's establishment. Neither
+        // historical record authorizes a new credit on this ledger.
+        let mut legacy = opening.clone();
+        for (right, marker) in [
+            (Some(RightId::mint(7001)), "company-night|care-principal"),
+            (None, "company-night|opening|900|USD|41200000|11"),
+        ] {
+            let RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                source_right,
+                computed_digest,
+                ..
+            }) = &mut legacy
+            else {
+                return Err("expected the practice deposit".into());
+            };
+            *source_right = right;
+            *computed_digest = Digest32::blake3(marker.as_bytes());
+            let refusal = company
+                .submit(*minute, &legacy)?
+                .err()
+                .ok_or("accepted a historical opening")?;
+            assert_eq!((refusal.code(), refusal.exit_code()), (140, 3));
+            assert_eq!(company.step, step);
+            drop(company);
+            company = Company::open(&dir)?;
+            assert_eq!(company.step, step);
+            assert_eq!(view(&mut company)?, before);
+        }
+
+        company.submit(*minute, opening)?.map_err(err)?;
+        drop(company);
+        let mut cold = Company::open(&dir)?;
+        let credited = view(&mut cold)?;
+        assert_eq!(cold.step, step + 1);
+        assert_eq!(credited.state.trusts[&care].principal_minor, 41_200_000);
+        let original = OperationId::from_seed_and_step(SEED, step);
+        let recorded =
+            RecordTime::new(at(*minute)?.as_micros(), "company_night_clock", 0).map_err(err)?;
+        let retry = cold
+            .engine
+            .commit_event(
+                &mut cold.store,
+                original,
+                opening,
+                recorded,
+                &mut NoopTraceSink,
+            )
+            .map_err(err)?;
+        assert_eq!(retry.journal_entry.op, original);
+        assert_eq!(retry.journal_entry.seq, step);
+        assert_eq!(
+            retry.closed_anchor.to_anchor_ref().map_err(err)?,
+            credited.anchor_ref
+        );
+        // A fresh operation is a second posting, even for identical bytes.
+        let duplicate = cold
+            .submit(*minute, opening)?
+            .err()
+            .ok_or("credited an opening twice")?;
+        assert_eq!((duplicate.code(), duplicate.exit_code()), (140, 3));
+        assert_eq!(cold.step, step + 1);
+        drop(cold);
+        assert_eq!(view(&mut Company::open(&dir)?)?, credited);
+        Ok(())
+    }
+
+    #[test]
     fn opening_principal_is_present_before_the_first_grave_sale() -> Out<()> {
         let mut projection = WorldRegisterProjection::new();
         let mut typed = WorldRegisterProjection::new();
