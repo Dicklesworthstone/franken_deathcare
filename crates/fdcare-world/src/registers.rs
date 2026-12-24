@@ -2027,14 +2027,53 @@ pub struct ProjectedTrust {
 }
 
 impl ProjectedTrust {
-    /// Net tracked balance in minor units (`principal + income - withdrawals - distributions - refunds`).
+    /// Net tracked balance in minor units (`principal + (income - withdrawals - distributions - refunds)`).
+    /// The register refuses every event after which a term of this would not be representable, so on any
+    /// state it reaches this equals [`Self::checked_balance_minor`].
     #[must_use]
     pub const fn balance_minor(&self) -> i128 {
-        self.principal_minor + self.income_minor
-            - self.withdrawals_minor
-            - self.distributions_minor
-            - self.refunds_minor
+        self.principal_minor
+            + (self.income_minor
+                - self.withdrawals_minor
+                - self.distributions_minor
+                - self.refunds_minor)
     }
+
+    /// Every withdrawal, distribution and refund charged to the account; `None` past `i128`.
+    #[must_use]
+    pub fn checked_debits_minor(&self) -> Option<i128> {
+        self.withdrawals_minor
+            .checked_add(self.distributions_minor)?
+            .checked_add(self.refunds_minor)
+    }
+
+    /// [`Self::balance_minor`] in checked arithmetic: principal plus income left after every debit.
+    #[must_use]
+    pub fn checked_balance_minor(&self) -> Option<i128> {
+        self.principal_minor
+            .checked_add(self.income_minor.checked_sub(self.checked_debits_minor()?)?)
+    }
+
+    /// What one more debit of any kind may draw. Perpetual-care principal is never spendable at M0: the
+    /// account draws only on cumulative signed income less every debit already charged to it, so a loss
+    /// authorizes nothing and an earlier draw of any kind uses up the same income. Other accounts draw on
+    /// their balance. `None` when a term is not representable.
+    #[must_use]
+    pub fn checked_spendable_minor(&self) -> Option<i128> {
+        if self.kind == TrustKindTag::PerpetualCare {
+            self.income_minor.checked_sub(self.checked_debits_minor()?)
+        } else {
+            self.checked_balance_minor()
+        }
+    }
+}
+
+/// The three ways an account is debited at M0; they share one source-of-funds rule.
+#[derive(Clone, Copy)]
+enum Debit {
+    Withdrawal,
+    Distribution,
+    Refund,
 }
 
 /// A leg ID identifies one piece of custody evidence throughout the register.
@@ -4550,7 +4589,7 @@ impl WorldRegisterProjection {
         {
             t.has_postings = true;
         }
-        match ev {
+        let event = match ev {
             TrustEvent::EstablishTrust {
                 trust,
                 kind,
@@ -4617,115 +4656,82 @@ impl WorldRegisterProjection {
                 Ok("trust_income_recorded")
             }
             TrustEvent::RecordWithdrawal { trust, amount, .. } => {
-                let t = self.trusts.get_mut(trust).ok_or_else(|| {
-                    RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: format!("withdrawal cites unknown trust {trust}"),
-                    }
-                })?;
-                if amount.unit() != &t.currency {
-                    return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: "withdrawal currency disagrees with trust currency".to_owned(),
-                    });
-                }
-                if amount.mantissa() > t.balance_minor() {
-                    return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: format!(
-                            "withdrawal {} exceeds tracked balance {}",
-                            amount.mantissa(),
-                            t.balance_minor()
-                        ),
-                    });
-                }
-                t.withdrawals_minor = t
-                    .withdrawals_minor
-                    .checked_add(amount.mantissa())
-                    .ok_or_else(|| RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: "trust withdrawal overflow".to_owned(),
-                    })?;
+                self.record_debit(*trust, amount, Debit::Withdrawal)?;
                 Ok("trust_withdrawal_recorded")
             }
             TrustEvent::RecordDistribution { trust, amount, .. } => {
-                let t = self.trusts.get_mut(trust).ok_or_else(|| {
-                    RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: format!("distribution cites unknown trust {trust}"),
-                    }
-                })?;
-                if amount.unit() != &t.currency {
-                    return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: "distribution currency disagrees with trust currency".to_owned(),
-                    });
-                }
-                // Perpetual care principal is inviolable unless income covers the draw.
-                if t.kind == TrustKindTag::PerpetualCare {
-                    let net_income_available = t.income_minor - t.distributions_minor;
-                    if amount.mantissa() > net_income_available {
-                        return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                            trust: *trust,
-                            detail: format!(
-                                "perpetual-care distribution {} exceeds available net income {}",
-                                amount.mantissa(),
-                                net_income_available
-                            ),
-                        });
-                    }
-                } else if amount.mantissa() > t.balance_minor() {
-                    return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: format!(
-                            "distribution {} exceeds tracked balance {}",
-                            amount.mantissa(),
-                            t.balance_minor()
-                        ),
-                    });
-                }
-                t.distributions_minor = t
-                    .distributions_minor
-                    .checked_add(amount.mantissa())
-                    .ok_or_else(|| RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: "trust distribution overflow".to_owned(),
-                    })?;
+                self.record_debit(*trust, amount, Debit::Distribution)?;
                 Ok("trust_distribution_recorded")
             }
             TrustEvent::RecordRefund { trust, amount, .. } => {
-                let t = self.trusts.get_mut(trust).ok_or_else(|| {
-                    RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: format!("refund cites unknown trust {trust}"),
-                    }
-                })?;
-                if amount.unit() != &t.currency {
-                    return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: "refund currency disagrees with trust currency".to_owned(),
-                    });
-                }
-                if amount.mantissa() > t.balance_minor() {
-                    return Err(RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: format!(
-                            "refund {} exceeds tracked balance {}",
-                            amount.mantissa(),
-                            t.balance_minor()
-                        ),
-                    });
-                }
-                t.refunds_minor = t
-                    .refunds_minor
-                    .checked_add(amount.mantissa())
-                    .ok_or_else(|| RegisterRefusal::PrincipalSourceNotPermitted {
-                        trust: *trust,
-                        detail: "trust refund overflow".to_owned(),
-                    })?;
+                self.record_debit(*trust, amount, Debit::Refund)?;
                 Ok("trust_refund_recorded")
             }
+        }?;
+        // Every derived amount stays representable on every state the register reaches; the
+        // transition is refused, on its transactional clone, before one is not.
+        let trust = match ev {
+            TrustEvent::EstablishTrust { trust, .. }
+            | TrustEvent::RecordDeposit { trust, .. }
+            | TrustEvent::RecordIncomeOrGain { trust, .. }
+            | TrustEvent::RecordWithdrawal { trust, .. }
+            | TrustEvent::RecordDistribution { trust, .. }
+            | TrustEvent::RecordRefund { trust, .. } => *trust,
+        };
+        if let Some(t) = self.trusts.get(&trust)
+            && (t.checked_balance_minor().is_none() || t.checked_spendable_minor().is_none())
+        {
+            return Err(RegisterRefusal::TrustDepositShort {
+                trust,
+                detail: "trust balance or spendable amount would overflow".to_owned(),
+            });
         }
+        Ok(event)
+    }
+
+    /// One source-of-funds rule for every debit: the amount must fit what
+    /// [`ProjectedTrust::checked_spendable_minor`] leaves, or the debit refuses 142.
+    fn record_debit(
+        &mut self,
+        trust: TrustId,
+        amount: &PositiveMoney,
+        debit: Debit,
+    ) -> Result<(), RegisterRefusal> {
+        let what = match debit {
+            Debit::Withdrawal => "withdrawal",
+            Debit::Distribution => "distribution",
+            Debit::Refund => "refund",
+        };
+        let refuse = |detail: String| RegisterRefusal::PrincipalSourceNotPermitted { trust, detail };
+        let t = self
+            .trusts
+            .get_mut(&trust)
+            .ok_or_else(|| refuse(format!("{what} cites unknown trust {trust}")))?;
+        if amount.unit() != &t.currency {
+            return Err(refuse(format!("{what} currency disagrees with trust currency")));
+        }
+        let spendable = t
+            .checked_spendable_minor()
+            .ok_or_else(|| refuse(format!("trust {what} overflow")))?;
+        if amount.mantissa() > spendable {
+            return Err(refuse(if t.kind == TrustKindTag::PerpetualCare {
+                format!(
+                    "perpetual-care {what} {} exceeds net income left after earlier debits {spendable}",
+                    amount.mantissa()
+                )
+            } else {
+                format!("{what} {} exceeds tracked balance {spendable}", amount.mantissa())
+            }));
+        }
+        let slot = match debit {
+            Debit::Withdrawal => &mut t.withdrawals_minor,
+            Debit::Distribution => &mut t.distributions_minor,
+            Debit::Refund => &mut t.refunds_minor,
+        };
+        *slot = slot
+            .checked_add(amount.mantissa())
+            .ok_or_else(|| refuse(format!("trust {what} overflow")))?;
+        Ok(())
     }
 
     // ------------------------------------------------------------------------

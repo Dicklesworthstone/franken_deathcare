@@ -405,6 +405,15 @@
     remain observations. Only the funding kernel computes the amount due.
     The v1 through v5 summaries retain their historical encodings. Compare
     the complete projection for the new decision fields.
+  - Withdrawals, distributions and refunds share one source-of-funds rule.
+    A debit may take at most `ProjectedTrust::checked_spendable_minor`. For
+    perpetual care that is signed income less every debit already charged,
+    of any kind; for other accounts it is the balance. Care principal backs
+    no debit at M0, a loss authorizes none, and income drawn once cannot be
+    drawn again. A larger debit refuses 142 (exit 3). The balance is
+    principal plus that net income. A credit after which the debit total,
+    net income or balance would not fit in `i128` refuses 140 (exit 3), so
+    `balance_minor` cannot overflow on a reachable state.
   - `WorldRegisterProjection::compare_state` compares all five registers in
     wire order, including private histories, indices and counts. Map insertion
     order has no effect. A mismatch reports only the first cell. Neither v1,
@@ -632,8 +641,8 @@
   choose another right or space.
 - `FDCARE-REF-140` (`TrustDepositShort`, exit 3): invalid or unknown trust deposit; fix:
   `fdcare trust deposits --due-before D`.
-- `FDCARE-REF-142` (`PrincipalSourceNotPermitted`, exit 3): trust withdrawal or perpetual-care draw invades
-  principal; fix: `fdcare trust draw plan`.
+- `FDCARE-REF-142` (`PrincipalSourceNotPermitted`, exit 3): a trust withdrawal, distribution or refund exceeds
+  its source of funds; perpetual-care principal backs none; fix: `fdcare trust draw plan`.
 - `FDCARE-REF-152` (`CapabilityMismatch`, exit 3): retort/equipment capability mismatch (e.g., bariatric case with
   no bariatric-capable retort); fix: `fdcare ops capacity show --class C`.
 - `FDCARE-REF-153` (`InfeasibleItinerary`, exit 3): demand exceeds available internal + trade capacity; returns
