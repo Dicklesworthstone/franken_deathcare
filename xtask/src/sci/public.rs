@@ -601,6 +601,8 @@ fn run(
             mirrors.make(phase, &library()?, Digest32::blake3(b"another closure"))?;
             reads.sci(phase, "19")
         }
+        // Before M2 a Shadow world is not admitted at all, so the binding refuses it (524) before the mirror is read;
+        // the read's own refusal of made-up filings outside Sim and Replay (308) is held by its unit test.
         "neg-shadow" => {
             let args = ["--issuer", "SCI", "--kat", "19"];
             reads.ask("published", SHADOW, OBSERVED, &args)
@@ -710,7 +712,7 @@ pub fn e2e_script() -> Script {
             refuses("neg-swapped-base", 261),
             refuses("neg-altered-file", 235),
             refuses("neg-other-producer", 514),
-            refuses("neg-shadow", 308),
+            refuses("neg-shadow", 524),
             refuses("neg-early", 108),
             refuses("neg-other-issuer", 250),
             holds("unchanged"),
