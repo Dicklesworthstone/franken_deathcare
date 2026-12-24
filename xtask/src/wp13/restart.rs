@@ -152,6 +152,8 @@ pub(crate) fn script() -> Script {
                 "settle" => fields.extend([
                     ("/reply_bytes", JsonValue::Int(0)),
                     ("/counterexamples", JsonValue::Int(2)),
+                    ("/omitted_event_cell", JsonValue::str("CELL-CUST")),
+                    ("/stale_summary_cell", JsonValue::str("CELL-TRUST")),
                 ]),
                 "torn" => fields.push(("/tail_repaired", JsonValue::Bool(true))),
                 "interrupt" => fields.extend([
@@ -355,7 +357,7 @@ impl Run<'_> {
         let mut proposal = input_id(&trial.events.settle);
         let doc = match phase {
             "prefix" => {
-                let anchor = self.control.commit(1)?;
+                let anchor = self.control.commit(1)?.anchor;
                 for arm in ["clean", "fault"] {
                     self.compare(arm, "seed", 1, &anchor)?;
                     self.compare(arm, "prefix", 1, &anchor)?;
@@ -366,13 +368,20 @@ impl Run<'_> {
                 self.compare("fault", "prefix", 1, &anchor)?
             }
             "settle" => {
-                let anchor = self.control.commit(2)?;
+                let cut = self.control.commit(2)?;
+                let anchor = cut.anchor;
                 let reply_bytes = self.call("clean", "lose-reply")?;
                 let settled = self.compare("clean", "settled", 2, &anchor)?;
                 self.retry("clean", 2, &anchor, &mut report)?;
                 report.extend(self.audit_reads("clean", 2, &anchor, None)?);
                 report.insert("reply_bytes".into(), reply_bytes);
-                report.insert("counterexamples".into(), JsonValue::Int(2));
+                report.insert(
+                    "counterexamples".into(),
+                    JsonValue::Int(cut.mismatches.len().try_into()?),
+                );
+                for (name, cell) in cut.mismatches {
+                    report.insert(name.into(), JsonValue::str(cell.canonical_id()));
+                }
                 settled
             }
             "torn" => {
@@ -400,7 +409,7 @@ impl Run<'_> {
                 repaired
             }
             "interrupt" => {
-                let anchor = self.control.check(2)?;
+                let anchor = self.control.check(2)?.anchor;
                 let last = self.call("fault", "prefix")?;
                 let cut = self.call("fault", "interrupt")?;
                 let published = observed(&cut, "interrupted", 8)?;
@@ -417,7 +426,7 @@ impl Run<'_> {
                 last
             }
             "republish" => {
-                let anchor = self.control.check(2)?;
+                let anchor = self.control.check(2)?.anchor;
                 let recovered = self.compare("fault", "republish", 2, &anchor)?;
                 let again = self.compare("fault", "again", 2, &anchor)?;
                 for (doc, key, expected, field) in [
@@ -437,7 +446,7 @@ impl Run<'_> {
                 recovered
             }
             "final" => {
-                let anchor = self.control.commit(3)?;
+                let anchor = self.control.commit(3)?.anchor;
                 for arm in ["clean", "fault"] {
                     self.compare(arm, "recover-unit", 3, &anchor)?;
                     self.retry(arm, 3, &anchor, &mut report)?;
@@ -453,7 +462,7 @@ impl Run<'_> {
                 self.compare("fault", "final", 3, &anchor)?
             }
             name => {
-                let anchor = self.control.check(1)?;
+                let anchor = self.control.check(1)?.anchor;
                 let ledger = fault.join(DIR).join("ledger");
                 let files = cohort_store_files(&ledger, MARKER)?;
                 let (code, exit) = self.control.refuse(name)?;

@@ -15,6 +15,14 @@ pub(super) struct Trial {
     pub recovered: Expected,
 }
 
+type Mismatches = BTreeMap<&'static str, RegisterCellKind>;
+
+#[derive(PartialEq, Eq)]
+pub(super) struct VerifiedCut {
+    pub anchor: Anchor,
+    pub mismatches: Mismatches,
+}
+
 impl Trial {
     pub fn new() -> ResultOf<Self> {
         let events = History::new()?;
@@ -59,15 +67,22 @@ impl Trial {
     // Challenge the same comparison used on the real replay below. One
     // omitted physical event changes the cut. A different trustee can
     // preserve the summary and the counts, but never the complete state.
-    pub fn challenge(&self, anchor: &Anchor, actual: &WorldRegisterProjection) -> ResultOf<()> {
+    pub fn challenge(
+        &self,
+        anchor: &Anchor,
+        actual: &WorldRegisterProjection,
+    ) -> ResultOf<Mismatches> {
         let mut omitted = History::new()?;
         if !matches!(
             omitted.settle.pop(),
             Some(P::Custody(CustodyEvent::InterUnit { .. }))
         ) || self.prefix.next(&omitted.settle).is_ok()
-            || self.settled.matches(anchor, &omitted.projected(2)?)
         {
             return Err("accepted an interment with no custody event".into());
+        }
+        let incomplete = omitted.projected(2)?;
+        if self.settled.matches(anchor, &incomplete) {
+            return Err("omitted interment escaped independent comparison".into());
         }
         let mut stale = History::new()?;
         for event in &mut stale.prefix {
@@ -78,11 +93,24 @@ impl Trial {
         let old = stale.projected(2)?;
         if actual.state_digest() != old.state_digest()
             || actual.applied_per_cell != old.applied_per_cell
-            || actual.compare_state(&old) != Err(RegisterCellKind::Trust)
         {
-            return Err("could not distinguish stale summary from complete state".into());
+            return Err("trustee change did not preserve the frozen summary and counts".into());
         }
-        Ok(())
+        let mut mismatches = Mismatches::new();
+        for (key, altered, expected) in [
+            ("omitted_event_cell", &incomplete, RegisterCellKind::Custody),
+            ("stale_summary_cell", &old, RegisterCellKind::Trust),
+        ] {
+            let found = actual
+                .compare_state(altered)
+                .err()
+                .ok_or_else(|| format!("full comparison missed {key}"))?;
+            if found != expected {
+                return Err(format!("wrong register identified for {key}").into());
+            }
+            mismatches.insert(key, found);
+        }
+        Ok(mismatches)
     }
 }
 
@@ -115,7 +143,7 @@ impl Control<'_> {
         Ok(store)
     }
 
-    pub fn check(&self, n: usize) -> ResultOf<Anchor> {
+    pub fn check(&self, n: usize) -> ResultOf<VerifiedCut> {
         let mut store = self.open()?;
         let reader = engine()?;
         let mut sink = NoopTraceSink;
@@ -132,13 +160,15 @@ impl Control<'_> {
         view.state
             .compare_state(&self.trial.events.projected(n)?)
             .map_err(|cell| format!("WP-13 state differs in {}", cell.canonical_id()))?;
-        if n == 2 {
-            self.trial.challenge(&anchor, &view.state)?;
-        }
-        Ok(anchor)
+        let mismatches = if n == 2 {
+            self.trial.challenge(&anchor, &view.state)?
+        } else {
+            Mismatches::new()
+        };
+        Ok(VerifiedCut { anchor, mismatches })
     }
 
-    pub fn commit(&self, n: usize) -> ResultOf<Anchor> {
+    pub fn commit(&self, n: usize) -> ResultOf<VerifiedCut> {
         let h = &self.trial.events;
         let (events, hour) = match n {
             1 if !self.path.exists() => (&h.prefix, 4),
@@ -153,15 +183,15 @@ impl Control<'_> {
             recorded(hour),
             &mut NoopTraceSink,
         )?;
-        let anchor = self.check(n)?;
+        let cut = self.check(n)?;
         if receipt.published_records.len() != events.len()
             || receipt.journal_entry.seq + 1 != u64::try_from(n)?
-            || anchor.hwm(CellId::OperationJournal)
+            || cut.anchor.hwm(CellId::OperationJournal)
                 != Some((receipt.journal_entry.seq, receipt.opj_record.digest))
         {
             return Err("wrong WP-13 receipt after cold reopen".into());
         }
-        Ok(anchor)
+        Ok(cut)
     }
 
     pub fn refuse(&self, name: &str) -> ResultOf<(u16, u8)> {
@@ -211,9 +241,11 @@ impl Control<'_> {
                 &mut NoopTraceSink,
             )?;
             if independent.journal_entry.op != op(3)
-                || before.hwm(CellId::OperationJournal) != Some((2, independent.opj_record.digest))
+                || before.anchor.hwm(CellId::OperationJournal)
+                    != Some((2, independent.opj_record.digest))
                 || independent.published_records.len() != events.recovery.len()
-                || independent.closed_anchor.hwm(CellId::Custody) != before.hwm(CellId::Custody)
+                || independent.closed_anchor.hwm(CellId::Custody)
+                    != before.anchor.hwm(CellId::Custody)
             {
                 return Err("independent WP-13 retry did not resolve the physical recovery".into());
             }

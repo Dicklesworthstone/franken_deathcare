@@ -124,6 +124,15 @@ fn verify(raw: &str) -> String {
             Some(i128::from(index == 0))
         );
     }
+    assert_eq!(value(&steps[7], "/counterexamples").as_i128(), Some(2));
+    assert_eq!(
+        value(&steps[7], "/omitted_event_cell").as_str(),
+        Some("CELL-CUST")
+    );
+    assert_eq!(
+        value(&steps[7], "/stale_summary_cell").as_str(),
+        Some("CELL-TRUST")
+    );
     assert_eq!(value(&steps[9], "/reads_refused").as_i128(), Some(121));
     assert_eq!(value(&steps[10], "/republished").as_i128(), Some(4));
     assert_eq!(value(&steps[10], "/again").as_i128(), Some(0));

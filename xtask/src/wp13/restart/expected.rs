@@ -674,11 +674,14 @@ mod tests {
             trial: &trial,
         };
         let prefix = store.commit(1).unwrap();
+        assert!(prefix.mismatches.is_empty());
+        let prefix = prefix.anchor;
         assert!(trial.prefix.heads_match(&prefix));
         for (name, code, exit) in DEFECTS {
             assert_eq!(store.refuse(name).unwrap(), (code, exit));
         }
-        let committed = store.commit(2).unwrap();
+        let cut = store.commit(2).unwrap();
+        let committed = cut.anchor;
         let state = trial.events.projected(2).unwrap();
         assert!(trial.settled.matches(&committed, &state));
         assert!(!trial.settled.matches(&prefix, &state));
@@ -696,9 +699,34 @@ mod tests {
         let mut incorrect = committed.clone();
         incorrect.0[0].1 = u64::MAX;
         assert!(!trial.settled.heads_match(&incorrect));
-        trial.challenge(&committed, &state).unwrap();
+        assert_eq!(
+            cut.mismatches,
+            BTreeMap::from([
+                ("omitted_event_cell", RegisterCellKind::Custody),
+                ("stale_summary_cell", RegisterCellKind::Trust),
+            ])
+        );
+        assert_eq!(trial.challenge(&committed, &state).unwrap(), cut.mismatches);
+        let mut incomplete = History::new().unwrap();
+        incomplete.settle.pop().unwrap();
+        assert!(
+            trial
+                .challenge(&committed, &incomplete.projected(2).unwrap())
+                .is_err()
+        );
+        let mut stale = state.clone();
+        stale
+            .trusts
+            .get_mut(&TrustId::mint(ACCOUNT))
+            .unwrap()
+            .trustee_role = RoleId::mint("other_trustee").unwrap();
+        assert_eq!(state.state_digest(), stale.state_digest());
+        assert_eq!(state.compare_state(&stale), Err(RegisterCellKind::Trust));
+        assert!(trial.challenge(&committed, &stale).is_err());
         let receipt = store.retry(2).unwrap();
         let final_cut = store.commit(3).unwrap();
+        assert!(final_cut.mismatches.is_empty());
+        let final_cut = final_cut.anchor;
         assert!(trial.recovered.heads_match(&final_cut));
         assert_eq!(receipt, store.retry(3).unwrap());
         assert_ne!(
