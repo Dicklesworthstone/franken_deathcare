@@ -145,9 +145,27 @@ if (skim) {
     const r = p.getBoundingClientRect();
     return r.bottom < 0 ? -r.bottom : Math.max(0, r.top - innerHeight);
   };
+  // An observer sees nothing in a part not laid out yet until the browser draws the part, a screen and a half away, and
+  // the figures are looked for from 1800 px (above): a figure there was seen 240 px later, and while the reader paused
+  // it started that much later. A part holding one is laid out first once it comes within that reach.
+  const wanted = new Set<Element>();
+  const ahead = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        wanted.add(e.target);
+        ahead.unobserve(e.target);
+      }
+    },
+    { rootMargin: "1800px 0px" },
+  );
+  for (const p of pieces) if (skipped(p) && p.querySelector("[data-fig]")) ahead.observe(p);
   const lay = () => {
     const left = pieces.filter(skipped);
-    if (!left.length) return;
+    if (!left.length) {
+      ahead.disconnect();
+      return;
+    }
     if (performance.now() - scrolled < 150) {
       setTimeout(lay, 150);
       return;
@@ -159,7 +177,7 @@ if (skim) {
         return;
       }
       setTimeout(() => {
-        settle([left.reduce((a, b) => (gap(b) < gap(a) ? b : a))]);
+        settle([left.find((p) => wanted.has(p)) ?? left.reduce((a, b) => (gap(b) < gap(a) ? b : a))]);
         requestIdleCallback(lay, { timeout: 500 });
       }, 0);
     });
