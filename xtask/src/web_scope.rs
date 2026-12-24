@@ -94,16 +94,22 @@ const REPLAY: Replay = Replay {
     ],
 };
 
-// Only these two historical writers produced the original 72-record cut.
-// The current writer separates opening principal from the later sale (5f825f7)
-// and binds all 36 journal entries to the store partition (153b4bb).
+// Two historical cuts predate the canonical opening evidence. Retain the
+// exact original writers and then those with partition-bound decisions
+// and a separate opening (including cce5f2b). New builds must reproduce the
+// account-bound credit. A reader digest alone cannot identify a writer.
 fn practice_output(company_sha256: &str) -> &'static str {
     match company_sha256 {
         "5ffe582b4f783f3920d121aa8f5048ecb5fb1b0612855e8728712ace6f27c771"
         | "adf1988a6ac4d83adf57aa5ca00fc3f64e17d4f50124bf0f8b112acf4940c6dc" => {
             "85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19"
         }
-        _ => "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e",
+        "90b8e6e7ac2983d3ec68b23341847d1b9b04f0c7ee76bf8552af9d4ed9a54360"
+        | "a1847202b15660609bee4f36ec99a752d967c8f97ba3819df70292a28505c4f7"
+        | "79be15bea9e070d94dae59fa328374cbeca15fb1edc4bc2c754dbb241b370f89" => {
+            "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e"
+        }
+        _ => "e128c8cedf1e65419d1b28fac9b8035462b18b25b4dbdaa9444f14f377185750",
     }
 }
 
@@ -192,7 +198,8 @@ mod tests {
     #[test]
     fn practice_replay_is_bound_to_the_writer_before_the_probe_runs() {
         let historical = "85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19";
-        let current = "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e";
+        let separated = "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e";
+        let current = "e128c8cedf1e65419d1b28fac9b8035462b18b25b4dbdaa9444f14f377185750";
         for sha in [
             "5ffe582b4f783f3920d121aa8f5048ecb5fb1b0612855e8728712ace6f27c771",
             "adf1988a6ac4d83adf57aa5ca00fc3f64e17d4f50124bf0f8b112acf4940c6dc",
@@ -202,11 +209,21 @@ mod tests {
             assert_ne!(practice_output(&changed), historical);
         }
         for sha in [
+            "90b8e6e7ac2983d3ec68b23341847d1b9b04f0c7ee76bf8552af9d4ed9a54360",
             "a1847202b15660609bee4f36ec99a752d967c8f97ba3819df70292a28505c4f7",
             "79be15bea9e070d94dae59fa328374cbeca15fb1edc4bc2c754dbb241b370f89",
         ] {
+            assert_eq!(practice_output(sha), separated);
+            assert_eq!(practice_output(&format!("0{}", &sha[1..])), current);
+        }
+        for sha in [
+            "3d9aafa27f17dd87a36aea9f4a93100a5f744bcf2e16fbe7cd4a36a17f62890f",
+            "4c4026a548ed785af91f64d00b1e8f9c8625a76ed68cddb047fb36386e86eeef",
+        ] {
             assert_eq!(practice_output(sha), current);
         }
+        assert_ne!(historical, separated);
+        assert_ne!(separated, current);
         assert_ne!(historical, current);
     }
 

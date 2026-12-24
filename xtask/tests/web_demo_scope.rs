@@ -17,7 +17,12 @@ fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
         | "adf1988a6ac4d83adf57aa5ca00fc3f64e17d4f50124bf0f8b112acf4940c6dc" => {
             "85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19"
         }
-        _ => "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e",
+        "90b8e6e7ac2983d3ec68b23341847d1b9b04f0c7ee76bf8552af9d4ed9a54360"
+        | "a1847202b15660609bee4f36ec99a752d967c8f97ba3819df70292a28505c4f7"
+        | "79be15bea9e070d94dae59fa328374cbeca15fb1edc4bc2c754dbb241b370f89" => {
+            "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e"
+        }
+        _ => "e128c8cedf1e65419d1b28fac9b8035462b18b25b4dbdaa9444f14f377185750",
     };
     let logs = root.join("target/test-logs").join(format!(
         "web-scope-{}-{}",
