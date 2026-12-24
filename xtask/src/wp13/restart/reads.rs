@@ -123,33 +123,62 @@ impl Reader<'_> {
         Ok(envelope)
     }
 
-    fn ledger(&self) -> ResultOf<()> {
+    fn ledger(&self, cut: usize) -> ResultOf<usize> {
         let head = self.read(&["ledger", "head"], 0)?;
         let verified = self.read(&["ledger", "verify"], 0)?;
+        let names = array(head.data(), "cells")?;
         let cells = array(verified.data(), "cells")?;
+        let empty = array(verified.data(), "empty_cells")?;
+        // Both reads enumerate every provisioned cell, including Contract
+        // before the sale. An empty cell contributes no head to the anchor.
+        let expected_empty = if cut == 1 {
+            vec![Field::Str(CellId::Contract.canonical_id().to_owned())]
+        } else {
+            Vec::new()
+        };
         if string(head.data(), "anchor_ref")? != self.anchor.to_anchor_ref()?.to_string()
             || verified.data().get("verified") != Some(&Field::Bool(true))
-            || cells.len() != self.anchor.0.len()
+            || names.len() != FIVE_REGISTER_CELLS.len() + 1
+            || cells.len() != names.len()
+            || cells.len() != self.anchor.0.len() + empty.len()
+            || empty != expected_empty
+            || array(head.data(), "empty_cells")? != empty
         {
-            return Err("head or verification omitted a populated cell".into());
+            return Err("provisioned cells, empty cells or verified heads disagree".into());
         }
-        for (cell, seq, digest) in &self.anchor.0 {
+        for cell in std::iter::once(CellId::OperationJournal).chain(FIVE_REGISTER_CELLS) {
+            if !names
+                .iter()
+                .any(|name| name.as_str() == Some(cell.canonical_id()))
+            {
+                return Err(format!("ledger head omitted {cell}").into());
+            }
             let row = cells
                 .iter()
                 .filter_map(Field::as_object)
                 .find(|r| r.get("cell").and_then(Field::as_str) == Some(cell.canonical_id()))
                 .ok_or("verified cell missing")?;
-            if string(row, "head_seq")? != seq.to_string()
-                || string(row, "head_digest")? != digest.to_hex()
-                || string(row, "record_count")? != (seq + 1).to_string()
-                || string(row, "uncommitted_tail_bytes")? != "0"
-            {
+            let matches_head = match self.anchor.hwm(cell) {
+                Some((seq, digest)) => {
+                    string(row, "head_seq")? == seq.to_string()
+                        && string(row, "head_digest")? == digest.to_hex()
+                        && string(row, "record_count")? == (seq + 1).to_string()
+                }
+                None => {
+                    cut == 1
+                        && cell == CellId::Contract
+                        && row.get("head_seq") == Some(&Field::Null)
+                        && row.get("head_digest") == Some(&Field::Null)
+                        && string(row, "record_count")? == "0"
+                }
+            };
+            if !matches_head || string(row, "uncommitted_tail_bytes")? != "0" {
                 return Err(
                     format!("ledger verification count or digest disagrees for {cell}").into(),
                 );
             }
         }
-        Ok(())
+        Ok(empty.len())
     }
 
     fn snapshot(&self, cut: usize) -> ResultOf<usize> {
@@ -443,7 +472,8 @@ pub(super) fn check(
         hour: if cut == 3 { 26 } else { 9 },
     };
     let mut evidence = Evidence::new();
-    reader.ledger()?;
+    let empty = reader.ledger(cut)?;
+    evidence.insert("empty_cells".into(), JsonValue::Int(empty.try_into()?));
     let count = reader.snapshot(cut)?;
     evidence.insert("deadlines".into(), JsonValue::Int(count.try_into()?));
     reader.cases(cut, &mut evidence)?;

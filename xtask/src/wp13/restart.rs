@@ -145,7 +145,10 @@ pub(crate) fn script() -> Script {
                 ("/available", JsonValue::Int(available)),
             ];
             match phase {
-                "prefix" => fields.push(("/deadlines", JsonValue::Int(2))),
+                "prefix" => fields.extend([
+                    ("/deadlines", JsonValue::Int(2)),
+                    ("/empty_cells", JsonValue::Int(1)),
+                ]),
                 "settle" => fields.extend([
                     ("/reply_bytes", JsonValue::Int(0)),
                     ("/counterexamples", JsonValue::Int(2)),
@@ -172,6 +175,7 @@ pub(crate) fn script() -> Script {
             }
             if matches!(phase, "settle" | "republish" | "final") {
                 fields.push(("/deadlines", JsonValue::Int(i128::from(phase != "final"))));
+                fields.push(("/empty_cells", JsonValue::Int(0)));
                 fields.push(("/conflict", JsonValue::Int(231)));
                 fields.push(("/conflict_exit", JsonValue::Int(6)));
             }

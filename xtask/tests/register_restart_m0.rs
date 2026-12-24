@@ -119,6 +119,10 @@ fn verify(raw: &str) -> String {
     );
     for (index, count) in [(0, 2), (7, 1), (10, 1), (11, 0)] {
         assert_eq!(value(&steps[index], "/deadlines").as_i128(), Some(count));
+        assert_eq!(
+            value(&steps[index], "/empty_cells").as_i128(),
+            Some(i128::from(index == 0))
+        );
     }
     assert_eq!(value(&steps[9], "/reads_refused").as_i128(), Some(121));
     assert_eq!(value(&steps[10], "/republished").as_i128(), Some(4));
