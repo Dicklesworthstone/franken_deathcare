@@ -450,7 +450,8 @@
   - `verb_behavior` (`xtask/src/verb_behavior.rs`, BD-055, `m0-verb-behavior`, `e2e:m0-verb-behavior`): runs the
     command scenarios with one `fdcare` and counts, from the `cli_dispatch` and `cli_result` lines it traces, the
     active verbs that answered. Help, refusals, failed or unchecked steps and an answer that ignores its input give
-    no credit, and two different inputs have to meet in one scenario, since another scenario reads other files. How much of an answer a scenario compares is not measured. `forecast resolve` reads files that only
+    no credit. A step is checked only when one of its comparisons reaches past the envelope fields every answer
+    carries (`ok`, `status`, `provenance`, `next_actions`, `refusal`, `page` and the rest of FMT-ENV-1's frame), and two different inputs have to meet in one scenario, since another scenario reads other files. How much of an answer a scenario compares is not measured. `forecast resolve` reads files that only
     root can provision, so here it has to refuse `318` and is reported as `operator_open` until the operator runs
     `fdcare-cli`'s ignored test `forecast_resolve_operator`. `--timing` adds a line with the slowest
     first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's

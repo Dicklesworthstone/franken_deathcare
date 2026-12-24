@@ -55,6 +55,43 @@ const SCENARIOS: [&str; 18] = [
     "world-binding",
 ];
 
+/// Fields every envelope or step report carries whatever a verb answered. A step whose comparisons
+/// touch only these has not checked an answer, so its dispatches earn no credit.
+const ENVELOPE_ROOTS: [&str; 24] = [
+    "advisories",
+    "anchor",
+    "certificate",
+    "deadlines",
+    "effect_state",
+    "epistemic",
+    "exit",
+    "flags",
+    "holds",
+    "mandate",
+    "next_actions",
+    "ok",
+    "page",
+    "provenance",
+    "receipts",
+    "refusal",
+    "refusal_code",
+    "refusal_fix",
+    "status",
+    "v",
+    "verb",
+    "warnings",
+    "world",
+    "x-fdcare-untrusted",
+];
+
+/// Whether one of a step's comparisons reaches what was answered, not only the envelope around it.
+fn checks_an_answer(expect: &Expect) -> bool {
+    expect.json_paths.iter().any(|(pointer, _)| {
+        let root = pointer.as_str().split('/').nth(1).unwrap_or_default();
+        !root.is_empty() && !ENVELOPE_ROOTS.contains(&root)
+    })
+}
+
 /// Verbs whose permitted path starts from files that root has provisioned, which no agent may do.
 /// Here they can only be seen to refuse. The permitted path is taken by `fdcare-cli`'s ignored test
 /// `forecast_resolve_operator` on the operator's own host, so these stay open and are listed apart.
@@ -519,7 +556,7 @@ fn run_scenario(repo_root: &Path, name: &str, opts: &RunOptions) -> Scenario {
     let outcome = run_script(repo_root, &script, opts).map_err(err)?;
     let mut seen = Vec::new();
     for ((step, record), trace) in script.steps.iter().zip(&outcome.steps).zip(&outcome.traces) {
-        let checked = record.result == StepResult::Pass && !step.expect.json_paths.is_empty();
+        let checked = record.result == StepResult::Pass && checks_an_answer(&step.expect);
         let at = format!("{name}/{}", step.name);
         seen.extend(dispatches(trace, checked, &at)?);
     }
@@ -753,6 +790,32 @@ mod tests {
             .unwrap()
             .verbs[0]
             .verdict
+    }
+
+    #[test]
+    fn only_a_comparison_beyond_the_envelope_checks_an_answer() {
+        let expect = |pointers: &[&str]| {
+            pointers
+                .iter()
+                .try_fold(Expect::ok(), |expect, pointer| {
+                    expect.with_json_path(pointer, JsonValue::Bool(true))
+                })
+                .unwrap()
+        };
+        assert!(!checks_an_answer(&expect(&[])));
+        assert!(!checks_an_answer(&expect(&[
+            "/ok",
+            "/provenance",
+            "/status",
+            "/exit",
+            "/verb",
+            "/next_actions/0/verb",
+            "/refusal/code",
+            "/epistemic/decision_grade",
+            "/page/list/next_cursor",
+        ])));
+        assert!(checks_an_answer(&expect(&["/ok", "/data/firewall/checks"])));
+        assert!(checks_an_answer(&expect(&["/ok", "/same_ids_in_order"])));
     }
 
     #[test]
