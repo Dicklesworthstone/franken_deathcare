@@ -236,7 +236,7 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
         }
     }
     let (end, state, _, receipt, conflict) = control.ok_or("missing clean funding ledger")?;
-    let rejected = state
+    let rejected_cell = state
         .compare_state(&alternate)
         .err()
         .ok_or("alternate trustee accepted")?;
@@ -255,7 +255,7 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
         .get(&contract)
         .ok_or("missing last credit")?;
     let [issued, _, deposit] = &accepted;
-    let [rejected, _, _] = &future;
+    let [rejected_sale, _, _] = &future;
     Ok(JsonValue::Object(
         [
             ("revision".into(), JsonValue::str(source.to_hex())),
@@ -265,7 +265,7 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
             ),
             (
                 "rejected_cell".into(),
-                JsonValue::str(rejected.canonical_id()),
+                JsonValue::str(rejected_cell.canonical_id()),
             ),
             (
                 "contract".into(),
@@ -282,7 +282,7 @@ pub(super) fn verify(world_dir: &Path, repo_root: &Path, seed: u64) -> ResultOf<
             ("sale".into(), JsonValue::str(issued.digest().to_hex())),
             (
                 "rejected_sale".into(),
-                JsonValue::str(rejected.digest().to_hex()),
+                JsonValue::str(rejected_sale.digest().to_hex()),
             ),
             ("deposit".into(), JsonValue::str(deposit.digest().to_hex())),
             ("refusal".into(), JsonValue::Int(refusal.into())),

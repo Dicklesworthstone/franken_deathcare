@@ -366,6 +366,12 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     }
     let space = &steps[40];
     assert_eq!(space.exit_code, 0);
+    assert!(space.assertions.iter().any(|a| a.ok
+        && a.expect == a.observed
+        && a.observed.as_object().is_some_and(|fields| {
+            fields.get("json_path").and_then(JsonValue::as_str) == Some("/funding/rejected_cell")
+                && fields.get("value").and_then(JsonValue::as_str) == Some("CELL-TRUST")
+        })));
     assert!(
         space
             .evidence_paths
@@ -465,7 +471,8 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     for (idx, exp_exit, exp_code) in expected_refusals {
         let s = &steps[idx];
         assert_eq!(
-            s.exit_code, exp_exit,
+            s.exit_code,
+            exp_exit,
             "step '{}' exit code mismatch (log={})",
             s.step,
             log_path.display()
