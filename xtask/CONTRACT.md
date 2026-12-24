@@ -372,6 +372,9 @@
     1,000-site synthetic core artifact through `fdcare-lab`, checks 10,000 factual renders and 40 planted scenario
     values against a truth table written before import, and runs the INV-ATLAS-4 negatives through the `fdcare`
     binary; `e2e:atlas-gaps` compares the CLI census, page by page, with a census counted here from that truth table.
+    The renders step prints a verdict for each of the 10,000 (render, site, attribute, state, form; `pass` or the faults
+    found), which the log keeps by digest; coverage also requires renders of the planted attributes, and the two
+    negative controls must name the one render they altered.
   - `demand` (`xtask/src/demand.rs`, BD-045, `GATE-DEMAND-00`, `demand-fixture`, `e2e:demand-importer`): vintage
     import and replay, chain-ladder and revision known answers, reliability class boundaries, 10,000 rendered rows,
     withheld ones among them, audited for exact counts of 1 to 9 (direct and by complement), and `Stale` CLI reads.

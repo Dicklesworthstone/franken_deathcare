@@ -114,7 +114,8 @@ pub(crate) fn read_sites(dir: &Path) -> Result<BTreeMap<String, (String, String)
         .collect())
 }
 
-/// Exact findings over a set of recorded renders. Every counter except the first four must be zero.
+/// Exact findings over a set of recorded renders. Every counter except the first four and
+/// `scenario_renders` must be zero.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct RenderAudit {
     renders: u64,
@@ -130,6 +131,12 @@ struct RenderAudit {
     /// A scalar read that answered where it must refuse 700, or refused where a value exists.
     wrong_scalar: u64,
     undeclared: u64,
+    /// Renders of an attribute that carries a planted scenario value: the leak check's exposure.
+    scenario_renders: u64,
+    /// A planted scenario value shown where neither a known nor an estimated value stands.
+    scenario_leaks: u64,
+    /// One `{render, site, attribute, state, form, verdict}` per render, in render order.
+    verdicts: Vec<JsonValue>,
 }
 
 impl RenderAudit {
@@ -143,7 +150,19 @@ impl RenderAudit {
     }
 }
 
-fn audit_renders(truth: &TruthTable, text: &str) -> Result<RenderAudit, String> {
+fn fault(failed: bool, counter: &mut u64, faults: &mut Vec<&'static str>, name: &'static str) {
+    if failed {
+        *counter += 1;
+        faults.push(name);
+    }
+}
+
+/// `planted` names the sites whose capacity carries a scenario overlay.
+fn audit_renders(
+    truth: &TruthTable,
+    text: &str,
+    planted: &BTreeSet<String>,
+) -> Result<RenderAudit, String> {
     let digits = |text: &str| text.bytes().any(|byte| byte.is_ascii_digit());
     let mut audit = RenderAudit::default();
     for (
@@ -170,87 +189,143 @@ fn audit_renders(truth: &TruthTable, text: &str) -> Result<RenderAudit, String> 
         }
         audit.renders += 1;
         audit.states.insert(state.clone());
-        let Some(row) = truth.get(&(site, attribute)) else {
-            audit.undeclared += 1;
-            continue;
-        };
-        audit.wrong_state += u64::from(state != row.state);
-        audit.wrong_access += u64::from(access != row.access);
-        let category = row.planted.contains(':');
-        if row.state == "Known" {
-            audit.known += 1;
-            let expected_form = if category { "category" } else { "point" };
-            audit.wrong_value += u64::from(form != expected_form || rendered != row.planted);
-            let expected = if category {
-                "refused:700"
-            } else {
-                row.planted.as_str()
-            };
-            audit.wrong_scalar += u64::from(scalar != expected);
-        } else {
-            audit.non_known += 1;
-            audit.wrong_scalar += u64::from(scalar != "refused:700");
-            let naked = if row.state == "Estimated" {
-                // An estimate may show its interval, never a point inside it.
-                form != "interval" || rendered != row.planted
-            } else {
-                form != "state" || digits(&rendered)
-            };
-            audit.naked += u64::from(naked || digits(&scalar.replace("refused:700", "")));
+        let mut faults = Vec::new();
+        if attribute == "capacity" && planted.contains(&site) {
+            audit.scenario_renders += 1;
         }
+        // Planted scenario values start at 777,000; only a known or estimated value may show them.
+        fault(
+            state != "Known"
+                && state != "Estimated"
+                && [&form, &rendered, &scalar]
+                    .iter()
+                    .any(|field| field.contains("777")),
+            &mut audit.scenario_leaks,
+            &mut faults,
+            "scenario_leak",
+        );
+        if let Some(row) = truth.get(&(site.clone(), attribute.clone())) {
+            fault(state != row.state, &mut audit.wrong_state, &mut faults, "wrong_state");
+            fault(access != row.access, &mut audit.wrong_access, &mut faults, "wrong_access");
+            let category = row.planted.contains(':');
+            if row.state == "Known" {
+                audit.known += 1;
+                let expected_form = if category { "category" } else { "point" };
+                fault(
+                    form != expected_form || rendered != row.planted,
+                    &mut audit.wrong_value,
+                    &mut faults,
+                    "wrong_value",
+                );
+                let expected = if category {
+                    "refused:700"
+                } else {
+                    row.planted.as_str()
+                };
+                fault(scalar != expected, &mut audit.wrong_scalar, &mut faults, "wrong_scalar");
+            } else {
+                audit.non_known += 1;
+                fault(
+                    scalar != "refused:700",
+                    &mut audit.wrong_scalar,
+                    &mut faults,
+                    "wrong_scalar",
+                );
+                let naked = if row.state == "Estimated" {
+                    // An estimate may show its interval, never a point inside it.
+                    form != "interval" || rendered != row.planted
+                } else {
+                    form != "state" || digits(&rendered)
+                };
+                fault(
+                    naked || digits(&scalar.replace("refused:700", "")),
+                    &mut audit.naked,
+                    &mut faults,
+                    "naked",
+                );
+            }
+        } else {
+            fault(true, &mut audit.undeclared, &mut faults, "undeclared");
+        }
+        let verdict = if faults.is_empty() {
+            "pass".to_owned()
+        } else {
+            faults.join("+")
+        };
+        audit.verdicts.push(JsonValue::Object(BTreeMap::from([
+            ("render".to_owned(), JsonValue::Int(index as i128)),
+            ("site".to_owned(), JsonValue::Str(site)),
+            ("attribute".to_owned(), JsonValue::Str(attribute)),
+            ("state".to_owned(), JsonValue::Str(state)),
+            ("form".to_owned(), JsonValue::Str(form)),
+            ("verdict".to_owned(), JsonValue::Str(verdict)),
+        ])));
     }
     Ok(audit)
 }
 
-/// `(overlays, leaks)`: a planted scenario value belongs only to the scenario half of a paired view.
+/// The sites whose capacity carries a planted overlay, and the paired views whose factual half
+/// showed anything but the factual state.
 fn audit_scenarios(
     truth: &TruthTable,
     scenarios: &str,
-    renders: &str,
-) -> Result<(u64, u64), String> {
+) -> Result<(BTreeSet<String>, u64), String> {
     let mut leaks = 0;
+    let mut sites = BTreeSet::new();
     let rows = table::<5>(
         scenarios,
         "site\tfactual_form\tfactual\tscenario_form\tscenario",
     )?;
-    for (position, [site, factual_form, factual, form, scenario]) in rows.iter().enumerate() {
+    for (position, [site, factual_form, factual, form, scenario]) in rows.into_iter().enumerate() {
         let planted = 777_000 + position;
         let row = truth
             .get(&(site.clone(), "capacity".to_owned()))
             .ok_or("a scenario names an undeclared attribute")?;
         if row.state != "Unknown"
             || form != "interval"
-            || *scenario != format!("{planted}..{planted}.5")
+            || scenario != format!("{planted}..{planted}.5")
         {
             return Err(format!(
                 "scenario {position} is not the value that was planted"
             ));
         }
         leaks += u64::from(factual_form != "state" || factual != "Unknown");
+        sites.insert(site);
     }
-    leaks += renders
-        .lines()
-        .skip(1)
-        .filter(|line| line.split('\t').skip(5).any(|field| field.contains("777")))
-        .filter(|line| !line.contains("\tEstimated\t") && !line.contains("\tKnown\t"))
-        .count() as u64;
-    Ok((rows.len() as u64, leaks))
+    Ok((sites, leaks))
 }
 
+/// `all` prints every render's verdict, not only the failed ones: the gate's own step does, so its
+/// log names each of the 10,000.
 fn render_report(
     truth: &TruthTable,
     scenarios: &str,
     renders: &str,
+    all: bool,
 ) -> Result<(bool, String), String> {
-    let audit = audit_renders(truth, renders)?;
-    let (overlays, leaks) = audit_scenarios(truth, scenarios, renders)?;
-    // An empty or one-sided sample proves nothing, so coverage is part of the verdict.
-    let covered = audit.renders == RENDERS && audit.states.len() == 5 && overlays > 0;
+    let (planted, paired_leaks) = audit_scenarios(truth, scenarios)?;
+    let audit = audit_renders(truth, renders, &planted)?;
+    let leaks = paired_leaks + audit.scenario_leaks;
+    // An empty or one-sided sample proves nothing, so coverage is part of the verdict: every
+    // state, the full count, and renders of the attributes that carry a planted value.
+    let covered = audit.renders == RENDERS
+        && audit.states.len() == 5
+        && !planted.is_empty()
+        && audit.scenario_renders > 0;
     let ok = covered && audit.defects() == 0 && leaks == 0;
+    let failed: Vec<JsonValue> = audit
+        .verdicts
+        .iter()
+        .filter(|verdict| {
+            !matches!(verdict, JsonValue::Object(fields)
+                if fields.get("verdict") == Some(&JsonValue::str("pass")))
+        })
+        .cloned()
+        .collect();
     Ok((
         ok,
         format!(
-            "{{\"ok\":{ok},\"gate\":\"GATE-ATLAS-00\",\"renders\":{},\"known\":{},\"non_known\":{},\"states_seen\":{},\"naked_numbers\":{},\"wrong_values\":{},\"wrong_states\":{},\"wrong_access\":{},\"wrong_scalars\":{},\"undeclared\":{},\"scenarios\":{overlays},\"scenario_leaks\":{leaks}}}\n",
+            "{{\"ok\":{ok},\"gate\":\"GATE-ATLAS-00\",\"renders\":{},\"known\":{},\"non_known\":{},\"states_seen\":{},\"naked_numbers\":{},\"wrong_values\":{},\"wrong_states\":{},\"wrong_access\":{},\"wrong_scalars\":{},\"undeclared\":{},\"scenarios\":{},\"scenario_renders\":{},\"scenario_leaks\":{leaks},\"failed\":{},\"verdicts\":{}}}\n",
             audit.renders,
             audit.known,
             audit.non_known,
@@ -261,6 +336,10 @@ fn render_report(
             audit.wrong_access,
             audit.wrong_scalar,
             audit.undeclared,
+            planted.len(),
+            audit.scenario_renders,
+            JsonValue::Array(failed).to_canonical_json(),
+            JsonValue::Array(if all { audit.verdicts } else { Vec::new() }).to_canonical_json(),
         ),
     ))
 }
@@ -832,6 +911,7 @@ fn run(
                 &read_truth(&dir)?,
                 &file("scenarios.tsv")?,
                 &file("renders.tsv")?,
+                true,
             )
             .map(verdict);
         }
@@ -839,12 +919,12 @@ fn run(
         "neg-naked-number" => {
             // The auditor must notice one leaked number among 10,000 renders.
             let altered = changed_render(&file("renders.tsv")?, "NotObservable", "7000003")?;
-            return render_report(&read_truth(&dir)?, &file("scenarios.tsv")?, &altered)
+            return render_report(&read_truth(&dir)?, &file("scenarios.tsv")?, &altered, false)
                 .map(verdict);
         }
         "neg-planted-scenario" => {
             let altered = changed_render(&file("renders.tsv")?, "Unknown", "777000")?;
-            return render_report(&read_truth(&dir)?, &file("scenarios.tsv")?, &altered)
+            return render_report(&read_truth(&dir)?, &file("scenarios.tsv")?, &altered, false)
                 .map(verdict);
         }
         "unchanged" => {
@@ -1119,17 +1199,31 @@ pub fn skeleton_script() -> Script {
                     ("/undeclared", zero()),
                     ("/scenarios", JsonValue::Int(40)),
                     ("/scenario_leaks", zero()),
+                    ("/failed", JsonValue::Array(Vec::new())),
+                    ("/verdicts/9999/verdict", JsonValue::str("pass")),
                 ],
             ),
             step(
                 "neg-naked-number",
                 Expect::ok().with_exit(8),
-                &[("/ok", no()), ("/naked_numbers", JsonValue::Int(1)), ("/scenario_leaks", zero())],
+                &[
+                    ("/ok", no()),
+                    ("/naked_numbers", JsonValue::Int(1)),
+                    ("/scenario_leaks", zero()),
+                    ("/failed/0/state", JsonValue::str("NotObservable")),
+                    ("/failed/0/verdict", JsonValue::str("naked")),
+                ],
             ),
             step(
                 "neg-planted-scenario",
                 Expect::ok().with_exit(8),
-                &[("/ok", no()), ("/naked_numbers", JsonValue::Int(1)), ("/scenario_leaks", JsonValue::Int(1))],
+                &[
+                    ("/ok", no()),
+                    ("/naked_numbers", JsonValue::Int(1)),
+                    ("/scenario_leaks", JsonValue::Int(1)),
+                    ("/failed/0/state", JsonValue::str("Unknown")),
+                    ("/failed/0/verdict", JsonValue::str("scenario_leak+naked")),
+                ],
             ),
             step(
                 "lint",
@@ -1263,10 +1357,16 @@ mod tests {
 
     #[test]
     fn the_auditor_accepts_true_renders_and_catches_each_kind_of_false_one() {
-        let clean = audit_renders(&truth(), &renders(&GOOD)).unwrap();
+        let none = BTreeSet::new();
+        let clean = audit_renders(&truth(), &renders(&GOOD), &none).unwrap();
         assert_eq!((clean.renders, clean.known, clean.non_known), (3, 1, 2));
         assert_eq!(clean.defects(), 0);
-        let one = |row: &str| audit_renders(&truth(), &renders(&[row])).unwrap();
+        let verdict = |audit: &RenderAudit, index: usize| match &audit.verdicts[index] {
+            JsonValue::Object(fields) => fields["verdict"].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!((0..3).all(|index| verdict(&clean, index) == JsonValue::str("pass")));
+        let one = |row: &str| audit_renders(&truth(), &renders(&[row]), &none).unwrap();
         // A hidden bound, a point estimate and an answered scalar are all naked numbers.
         assert_eq!(
             one("S-2 capacity Unknown PublicOnRequest interval 3000001..9000001 refused:700").naked,
@@ -1297,21 +1397,56 @@ mod tests {
             one("S-9 capacity Unknown BulkDownload state Unknown refused:700").undeclared,
             1
         );
-        assert!(audit_renders(&truth(), &renders(&GOOD).replace("\n1\t", "\n7\t")).is_err());
+        assert!(
+            audit_renders(&truth(), &renders(&GOOD).replace("\n1\t", "\n7\t"), &none).is_err()
+        );
+        let both = one("S-2 capacity Unknown BulkDownload interval 3000001..9000001 refused:700");
+        assert_eq!(verdict(&both, 0), JsonValue::str("wrong_access+naked"));
+    }
+
+    #[test]
+    fn a_planted_value_is_exposed_and_a_leak_of_it_is_named() {
+        let planted = BTreeSet::from(["S-2".to_owned()]);
+        let clean = audit_renders(&truth(), &renders(&GOOD), &planted).unwrap();
+        assert_eq!((clean.scenario_renders, clean.scenario_leaks), (1, 0));
+        let leaked = renders(&[
+            GOOD[0],
+            "S-2 capacity Unknown PublicOnRequest point 777000 refused:700",
+            GOOD[2],
+        ]);
+        let audit = audit_renders(&truth(), &leaked, &planted).unwrap();
+        assert_eq!((audit.scenario_leaks, audit.naked), (1, 1));
+        assert_eq!(
+            audit.verdicts[1],
+            JsonValue::Object(BTreeMap::from([
+                ("render".to_owned(), JsonValue::Int(1)),
+                ("site".to_owned(), JsonValue::str("S-2")),
+                ("attribute".to_owned(), JsonValue::str("capacity")),
+                ("state".to_owned(), JsonValue::str("Unknown")),
+                ("form".to_owned(), JsonValue::str("point")),
+                ("verdict".to_owned(), JsonValue::str("scenario_leak+naked")),
+            ]))
+        );
+        // A known value may carry the same digits.
+        let known = renders(&["S-1 capacity Known BulkDownload point 40 40"])
+            .replace("\t40\t40", "\t1777\t1777");
+        assert_eq!(audit_renders(&truth(), &known, &planted).unwrap().scenario_leaks, 0);
     }
 
     #[test]
     fn a_short_or_one_sided_sample_never_passes_the_gate() {
         let scenarios = "site\tfactual_form\tfactual\tscenario_form\tscenario\nS-2\tstate\tUnknown\tinterval\t777000..777000.5\n";
-        let (ok, report) = render_report(&truth(), scenarios, &renders(&GOOD)).unwrap();
+        let (ok, report) = render_report(&truth(), scenarios, &renders(&GOOD), true).unwrap();
         assert!(!ok, "three renders are not ten thousand: {report}");
         assert!(report.contains("\"naked_numbers\":0,"));
         let leaked = scenarios.replace("state\tUnknown", "point\t777000");
         assert_eq!(
-            audit_scenarios(&truth(), &leaked, &renders(&GOOD)).unwrap(),
-            (1, 1)
+            audit_scenarios(&truth(), &leaked).unwrap(),
+            (BTreeSet::from(["S-2".to_owned()]), 1)
         );
-        assert!(audit_scenarios(&truth(), &scenarios.replace("777000..", "1.."), "x\n").is_err());
+        assert!(audit_scenarios(&truth(), &scenarios.replace("777000..", "1..")).is_err());
+        assert!(report.contains("\"scenario_renders\":1,"));
+        assert!(report.contains("\"failed\":[],"));
     }
 
     #[test]
