@@ -213,7 +213,10 @@
       253/254 (ODbL taint/non-opaque joins), 250/252 (source/vintage), and 257/260/265 (rights). Version 1 of
       `FMT-ASSETBASE-CORE-1` and `FMT-ASSETBASE-ODBL-1` is frozen (`CORE_SCHEMA_SIGNATURE`, `ODBL_SCHEMA_SIGNATURE`,
       `goldens/formats/`). It is their first version, so there is no `N-1` reader and version 0 refuses 251. Freezing
-      the bytes does not activate additional CLI capabilities.
+      the bytes does not activate additional CLI capabilities. `fuzz:assetbase-csv` (unit tests in
+      `rights/assetbase/tests.rs`) runs seeded structural mutants of a real core CSV, part list and ODbL JSONL: none
+      panics a decoder, every refusal is an assetbase code, and a manifest written for mutated bytes seals them only
+      when they are the canonical encoding. Each size bound (content, record, sites, attributes, manifest) refuses 251.
     - `rights::issuer_mirror` (BD-040) is the codec of `FMT-ISSUER-MIRROR-1`: SCI and Carriage figures, each with
       its filing, byte range and digests. `IssuerMirror::build` checks `Parts`, orders them and derives the lineage
       and `CrossingContract`; `open` takes the file and its pinned digest and accepts only bytes that `encode` would

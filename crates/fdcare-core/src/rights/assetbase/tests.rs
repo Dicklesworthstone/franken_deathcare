@@ -764,3 +764,335 @@ fn one_site_past_the_bound_makes_a_second_part() {
     assert_eq!(opened.sites().len(), MAX_SITES + 1);
     assert_eq!(opened.sites()[MAX_SITES], site(last));
 }
+
+// `fuzz:assetbase-csv` (BD-043): seeded structural mutants of a real core CSV, a real part list
+// and a real ODbL JSONL. No mutant panics a decoder, every refusal is an assetbase code, and a
+// manifest written honestly for the mutated bytes seals them only when they are the canonical
+// encoding of what they decode to.
+
+const FUZZ_ROUNDS: usize = 3_000;
+const FUZZ_CODES: [u16; 8] = [235, 250, 251, 252, 253, 254, 265, 701];
+
+/// Six sites with every field in use: operators, a combination kind and two attributes each.
+fn fuzz_site(id: u64) -> CoreSiteRecord {
+    let mut record = site(id);
+    record.kind = match id % 3 {
+        0 => SiteKindTag::Combination(BTreeSet::from([
+            SiteKindTag::Cemetery,
+            SiteKindTag::Crematory,
+        ])),
+        1 => SiteKindTag::FuneralEstablishment,
+        _ => SiteKindTag::Cemetery,
+    };
+    if id.is_multiple_of(2) {
+        record.operator = Some(ClaimId::from_digest(Digest32::blake3(
+            format!("operator-{id}").as_bytes(),
+        )));
+    }
+    let mut acreage = record.attrs["capacity"].clone();
+    acreage.claim = ClaimId::from_digest(Digest32::blake3(format!("acreage-{id}").as_bytes()));
+    record.attrs.insert("acreage".to_owned(), acreage);
+    record
+}
+
+/// The pinned manifest with only its content digest replaced: what a writer would seal for `content`.
+fn forged(manifest: &[u8], original: &[u8], content: &[u8]) -> Vec<u8> {
+    let text = std::str::from_utf8(manifest).unwrap();
+    let old = Digest32::blake3(original).to_hex();
+    assert_eq!(text.matches(&old).count(), 1, "the manifest names its content once");
+    text.replace(&old, &Digest32::blake3(content).to_hex())
+        .into_bytes()
+}
+
+struct Mutator(u64);
+
+impl Mutator {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n.max(1) as u64) as usize
+    }
+
+    /// One to four edits: bytes changed, inserted, cut or upper-cased, digits stepped, a record
+    /// grown past its bound, or whole lines and fields swapped, copied, dropped or moved.
+    fn mutate(&mut self, base: &[u8]) -> Vec<u8> {
+        const ALPHABET: &[u8] = b",\n\r\0:+-_. 0123456789abcdefABCDEF\"{}SiteIdsiteattribute\xff";
+        let mut bytes = base.to_vec();
+        for _ in 0..=self.below(4) {
+            let at = self.below(bytes.len() + 1);
+            match self.below(12) {
+                0 if at < bytes.len() => bytes[at] = ALPHABET[self.below(ALPHABET.len())],
+                1 => bytes.insert(at, ALPHABET[self.below(ALPHABET.len())]),
+                2 => {
+                    let end = (at + 1 + self.below(16)).min(bytes.len());
+                    bytes.drain(at..end);
+                }
+                3 => bytes.truncate(at),
+                4 if at < bytes.len() => bytes[at] = bytes[at].to_ascii_uppercase(),
+                5 if at < bytes.len() && bytes[at].is_ascii_digit() => {
+                    bytes[at] = b'0' + (bytes[at] - b'0' + 1) % 10;
+                }
+                6 => {
+                    bytes.splice(at..at, std::iter::repeat_n(b'7', 4_096));
+                }
+                _ => self.lines(&mut bytes),
+            }
+        }
+        bytes
+    }
+
+    fn lines(&mut self, bytes: &mut Vec<u8>) {
+        let mut lines: Vec<Vec<u8>> = bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .map(<[u8]>::to_vec)
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        let (a, b) = (self.below(lines.len()), self.below(lines.len()));
+        match self.below(4) {
+            0 => lines.swap(a, b),
+            1 => {
+                let copy = lines[a].clone();
+                lines.insert(b, copy);
+            }
+            2 => {
+                lines.remove(a);
+            }
+            _ => {
+                let mut fields: Vec<Vec<u8>> =
+                    lines[a].split(|byte| *byte == b',').map(<[u8]>::to_vec).collect();
+                let other: Vec<&[u8]> = lines[b].split(|byte| *byte == b',').collect();
+                let field = self.below(fields.len());
+                fields[field] = other[self.below(other.len())].to_vec();
+                lines[a] = fields.join(&b',');
+            }
+        }
+        *bytes = lines.concat();
+    }
+}
+
+#[derive(Default)]
+struct Tally {
+    cases: usize,
+    decoded: usize,
+    noncanonical: usize,
+    sealed: usize,
+    codes: BTreeSet<u16>,
+}
+
+impl Tally {
+    fn refused(&mut self, form: &str, round: usize, code: u16) {
+        assert!(
+            FUZZ_CODES.contains(&code),
+            "{form} mutant {round}: refusal {code} is not an assetbase code"
+        );
+        self.codes.insert(code);
+    }
+
+    /// `decoded` is the decoder's verdict, `canonical` whether a decoded mutant re-encodes to
+    /// itself (unknown when the rows cannot be built), `opened` the crossing's verdict.
+    fn record(
+        &mut self,
+        form: &str,
+        round: usize,
+        decoded: Result<(), u16>,
+        canonical: Option<bool>,
+        opened: Result<&[u8], u16>,
+        bytes: &[u8],
+    ) {
+        self.cases += 1;
+        match decoded {
+            Ok(()) => self.decoded += 1,
+            Err(code) => {
+                self.refused(form, round, code);
+                assert!(opened.is_err(), "{form} mutant {round} sealed undecodable bytes");
+            }
+        }
+        if canonical == Some(false) {
+            self.noncanonical += 1;
+            assert!(opened.is_err(), "{form} mutant {round} sealed noncanonical bytes");
+        }
+        match opened {
+            Ok(content) => {
+                self.sealed += 1;
+                assert_eq!(content, bytes, "{form} mutant {round} opened other bytes");
+            }
+            Err(code) => self.refused(form, round, code),
+        }
+    }
+}
+
+/// Runs one mutant's checks; a panic inside them fails with the mutant that caused it.
+fn unwound(form: &str, round: usize, bytes: &[u8], case: impl FnOnce()) {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(case));
+    assert!(
+        outcome.is_ok(),
+        "{form} mutant {round} panicked: {:?}",
+        String::from_utf8_lossy(bytes)
+    );
+}
+
+#[test]
+fn fuzz_assetbase_csv_mutants_never_panic_and_seal_only_canonical_bytes() {
+    let catalog = catalog();
+    let core = AssetbaseCore::build((1..=6).map(fuzz_site).collect(), &catalog, producer()).unwrap();
+    let rows = (1..=6)
+        .map(|id| {
+            let mut geometry = geometry();
+            geometry.osm_id = 100 + id;
+            geometry.latitude_e7 += id as i32;
+            (SiteId::mint(id), geometry)
+        })
+        .collect();
+    let odbl = AssetbaseOdbl::build(&core, rows, &catalog, producer()).unwrap();
+    let list = AssetbaseCore::join(vec![part(&[1, 2]), part(&[3, 4])], &catalog).unwrap();
+    let files = stored(&list);
+    let mut mutator = Mutator(0xa55e_7ba5_e0c5_0001);
+    let (mut cores, mut odbls, mut lists) = (Tally::default(), Tally::default(), Tally::default());
+    for round in 0..FUZZ_ROUNDS {
+        let bytes = mutator.mutate(core.content());
+        unwound("core", round, &bytes, || {
+            let decoded = codec::decode_core(&bytes, &catalog);
+            let canonical = decoded.as_ref().ok().and_then(|sites| {
+                AssetbaseCore::build(sites.clone(), &catalog, producer())
+                    .ok()
+                    .map(|built| built.content() == bytes.as_slice())
+            });
+            let manifest = forged(&core.manifest_bytes(), core.content(), &bytes);
+            let opened =
+                AssetbaseCore::open(&manifest, Digest32::blake3(&manifest), &bytes, &catalog);
+            cores.record(
+                "core",
+                round,
+                decoded.map(drop).map_err(AssetbaseError::code),
+                canonical,
+                opened.as_ref().map(AssetbaseCore::content).map_err(|e| e.code()),
+                &bytes,
+            );
+        });
+
+        let bytes = mutator.mutate(odbl.content());
+        unwound("odbl", round, &bytes, || {
+            let decoded = codec::decode_odbl(&bytes);
+            let canonical = decoded.as_ref().ok().and_then(|rows| {
+                AssetbaseOdbl::build(&core, rows.clone(), &catalog, producer())
+                    .ok()
+                    .map(|built| built.content() == bytes.as_slice())
+            });
+            let manifest = forged(&odbl.manifest_bytes(), odbl.content(), &bytes);
+            let opened = AssetbaseOdbl::open(
+                &manifest,
+                Digest32::blake3(&manifest),
+                &bytes,
+                &catalog,
+                &core,
+            );
+            odbls.record(
+                "odbl",
+                round,
+                decoded.map(drop).map_err(AssetbaseError::code),
+                canonical,
+                opened.as_ref().map(AssetbaseOdbl::content).map_err(|e| e.code()),
+                &bytes,
+            );
+        });
+
+        let bytes = mutator.mutate(list.content());
+        unwound("list", round, &bytes, || {
+            let manifest = forged(&list.manifest_bytes(), list.content(), &bytes);
+            let digest = Digest32::blake3(&manifest);
+            let opened = AssetbaseCore::open_with(digest, &catalog, |wanted| {
+                if wanted == digest {
+                    Ok((manifest.clone(), bytes.clone()))
+                } else {
+                    files
+                        .get(&wanted)
+                        .cloned()
+                        .ok_or(AssetbaseError::new(250, "not stored"))
+                }
+            });
+            // A list has no decoder of its own; the crossing is the only verdict.
+            lists.record(
+                "list",
+                round,
+                Ok(()),
+                None,
+                opened.as_ref().map(AssetbaseCore::content).map_err(|e| e.code()),
+                &bytes,
+            );
+        });
+    }
+    for (form, tally) in [("core", &cores), ("odbl", &odbls), ("list", &lists)] {
+        assert_eq!(tally.cases, FUZZ_ROUNDS, "{form}");
+        // Coverage: mutants reached every verdict, so the checks above were not vacuous.
+        assert!(tally.sealed > 0, "{form}: no mutant was the canonical bytes");
+        assert!(tally.codes.len() >= 3, "{form}: refusals {:?}", tally.codes);
+    }
+    for (form, tally) in [("core", &cores), ("odbl", &odbls)] {
+        assert!(tally.decoded > tally.sealed, "{form}: no mutant decoded beyond the original");
+        assert!(tally.noncanonical > 0, "{form}: no decodable noncanonical mutant");
+    }
+}
+
+/// Memory stays linear in the input: every bound refuses 251 before the rows past it are kept.
+#[test]
+fn fuzz_assetbase_csv_bounds_refuse_oversized_input() {
+    let catalog = catalog();
+    let core = AssetbaseCore::build(vec![site(1)], &catalog, producer()).unwrap();
+    let code = |result: Result<Vec<CoreSiteRecord>, AssetbaseError>| result.unwrap_err().code();
+    let mut huge = vec![b'a'; MAX_CONTENT_BYTES];
+    huge.push(b'\n');
+    assert_eq!(code(codec::decode_core(&huge, &catalog)), 251);
+    assert_eq!(codec::decode_odbl(&huge).unwrap_err().code(), 251);
+    let manifest = forged(&core.manifest_bytes(), core.content(), &huge);
+    assert_eq!(
+        AssetbaseCore::open(&manifest, Digest32::blake3(&manifest), &huge, &catalog)
+            .unwrap_err()
+            .code(),
+        251
+    );
+    drop(huge);
+
+    let text = std::str::from_utf8(core.content()).unwrap();
+    let long = text.replace(",capacity,", &format!(",{},", "c".repeat(4_096)));
+    assert_eq!(code(codec::decode_core(long.as_bytes(), &catalog)), 251);
+
+    let (header, rows) = text.split_once('\n').unwrap();
+    let attribute = rows.lines().find(|row| row.starts_with("attribute,")).unwrap();
+    let mut wide = format!("{header}\n{}\n", rows.lines().next().unwrap());
+    for n in 0..=MAX_ATTRIBUTES {
+        wide.push_str(&attribute.replace(",capacity,", &format!(",attr-{n:03},")));
+        wide.push('\n');
+    }
+    assert_eq!(code(codec::decode_core(wide.as_bytes(), &catalog)), 251);
+
+    let row = rows.lines().next().unwrap();
+    let mut many = format!("{header}\n");
+    for id in 1..=MAX_SITES as u64 + 1 {
+        many.push_str(&row.replacen("SiteId:1,", &format!("SiteId:{id},"), 1));
+        many.push('\n');
+    }
+    assert_eq!(code(codec::decode_core(many.as_bytes(), &catalog)), 251);
+    drop(many);
+
+    let odbl =
+        AssetbaseOdbl::build(&core, vec![(SiteId::mint(1), geometry())], &catalog, producer())
+            .unwrap();
+    let line = std::str::from_utf8(odbl.content()).unwrap();
+    let mut rows = String::new();
+    for id in 1..=MAX_SITES as u64 + 1 {
+        rows.push_str(&line.replacen("SiteId:1\"", &format!("SiteId:{id}\""), 1));
+    }
+    assert_eq!(codec::decode_odbl(rows.as_bytes()).unwrap_err().code(), 251);
+
+    let mut padded = core.manifest_bytes();
+    padded.splice(0..0, std::iter::repeat_n(b' ', 64 * 1024));
+    assert_eq!(
+        AssetbaseCore::open(&padded, Digest32::blake3(&padded), core.content(), &catalog)
+            .unwrap_err()
+            .code(),
+        251
+    );
+}
