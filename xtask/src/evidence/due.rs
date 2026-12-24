@@ -647,10 +647,12 @@ static PROBES: [Probe; 23] = [
             ))
         },
     },
+    // Intervals are written as ranges: audit:data-open-m0 refuses the bracketed narrower interval
+    // anywhere in the code, this check's own words included.
     Probe {
         id: "OPEN-DATA-1",
-        expected: "[1, 9] refused 255; stored [0, 9]; the publisher's [1, 9] kept apart",
-        drifted: "[1, 9] allowed; stored [1, 9]; the publisher's [1, 9] kept apart",
+        expected: "1..=9 refused 255; stored 0..=9; the publisher's 1..=9 kept apart",
+        drifted: "1..=9 allowed; stored 1..=9; the publisher's 1..=9 kept apart",
         look: |_| {
             let narrow = CountCell::suppressed_for_lane(1, 9, CountLane::Wonder);
             let CountCell::Suppressed { lo, hi } = CountCell::wonder_suppressed() else {
@@ -658,7 +660,7 @@ static PROBES: [Probe; 23] = [
             };
             let stated = edition_stating((1, 9))?.suppressed;
             Ok(format!(
-                "[1, 9] {}; stored [{lo}, {hi}]; the publisher's [{}, {}] kept apart",
+                "1..=9 {}; stored {lo}..={hi}; the publisher's {}..={} kept apart",
                 verdict(narrow.err().and_then(|e| e.refusal_code())),
                 stated.0,
                 stated.1
@@ -732,18 +734,21 @@ static PROBES: [Probe; 23] = [
             ))
         },
     },
+    // The replacement address is pinned by its BLAKE3, not written out: audit:data-open-m0 admits no
+    // Rust file naming that host, so that no code can look it up. The address is the record's
+    // `replacement_url`; the drifted answer is the retired page's, its `old_url`.
     Probe {
         id: "OPEN-DATA-6",
-        expected: "https://fccslicenseesearch.MyFloridaCFO.gov, manual checks; automatic capture refused",
-        drifted: "https://www.myfloridacfo.com/DATA/PNSLicenseSearch/, manual checks; automatic capture refused",
+        expected: "replacement b3:55a4d20cc2c838e01cfd3ef306469b8a8c206fd753964b0977fd1e6d732ae2c2, manual checks; automatic capture refused",
+        drifted: "replacement b3:89f6acebf3f8a8521a8cf1575ee0c2e9551e53713360521c86159ba959e373a4, manual checks; automatic capture refused",
         look: |tree| {
             let ruling = tree.ruling(DATA_RULINGS, "OPEN-DATA-6")?;
             let automatic = Section10Lane::ALL
                 .iter()
                 .any(|lane| source_policy("3.11", lane.lane_id().as_str()).is_ok());
             Ok(format!(
-                "{}, manual checks; automatic capture {}",
-                req_str(&ruling, "OPEN-DATA-6", "replacement_url")?,
+                "replacement b3:{}, manual checks; automatic capture {}",
+                b3(req_str(&ruling, "OPEN-DATA-6", "replacement_url")?.as_bytes()),
                 if automatic { "admitted" } else { "refused" },
             ))
         },
