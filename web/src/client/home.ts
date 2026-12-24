@@ -147,14 +147,15 @@ if (skim) {
   };
   // An observer sees nothing in a part not laid out yet until the browser draws the part, a screen and a half away, and
   // the figures are looked for from 1800 px (above): a figure there was seen 240 px later, and while the reader paused
-  // it started that much later. A part holding one is laid out first once it comes within that reach.
+  // it started that much later. A part holding one is laid out first while it is within that reach, the nearest first:
+  // after a jump, those near where the reader was can wait.
   const wanted = new Set<Element>();
   const ahead = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
-        if (!e.isIntersecting) continue;
-        wanted.add(e.target);
-        ahead.unobserve(e.target);
+        if (e.isIntersecting && skipped(e.target)) wanted.add(e.target);
+        else wanted.delete(e.target);
+        if (!skipped(e.target)) ahead.unobserve(e.target);
       }
     },
     { rootMargin: "1800px 0px" },
@@ -177,7 +178,8 @@ if (skim) {
         return;
       }
       setTimeout(() => {
-        settle([left.find((p) => wanted.has(p)) ?? left.reduce((a, b) => (gap(b) < gap(a) ? b : a))]);
+        const within = left.filter((p) => wanted.has(p));
+        settle([(within.length ? within : left).reduce((a, b) => (gap(b) < gap(a) ? b : a))]);
         requestIdleCallback(lay, { timeout: 500 });
       }, 0);
     });
