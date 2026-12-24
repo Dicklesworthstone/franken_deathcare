@@ -349,10 +349,11 @@ fn execute(phase: &str, dir: &Path, other: Option<&Path>) -> Result<Option<Strin
                 return Err("lost the original five-cell receipt".into());
             }
             extra = format!(
-                r#","receipt":"{}","decision":"{}","conflict":{}"#,
+                r#","receipt":"{}","decision":"{}","conflict":{},"conflict_exit":{}"#,
                 receipt.closed_anchor.to_anchor_ref()?,
                 receipt.opj_record.digest.to_hex(),
-                conflict.code()
+                conflict.code(),
+                conflict.exit_code()
             );
             n
         }
@@ -496,6 +497,7 @@ mod tests {
         assert!(execute("lose-reply", &dir, None).is_err());
         let retry = execute("retry", &dir, None).unwrap().unwrap();
         assert!(retry.contains("\"conflict\":231"));
+        assert!(retry.contains("\"conflict_exit\":6"));
         assert_eq!(execute("retry", &dir, None).unwrap(), Some(retry));
     }
 }

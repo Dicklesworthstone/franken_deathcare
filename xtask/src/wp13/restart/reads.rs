@@ -152,7 +152,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn snapshot(&self, cut: usize) -> ResultOf<()> {
+    fn snapshot(&self, cut: usize) -> ResultOf<usize> {
         let ops = self.read(&["ops", "snapshot"], 0)?;
         let snap = object(ops.data(), "snapshot")?;
         let counts = object(snap, "counts")?;
@@ -211,10 +211,10 @@ impl Reader<'_> {
         } else if !ops.holds().is_empty() || clocks.get("unresolved_holding_breaches").is_some() {
             return Err("a refusal created a physical breach".into());
         }
-        Ok(())
+        Ok(subjects.len())
     }
 
-    fn cases(&self, cut: usize) -> ResultOf<()> {
+    fn cases(&self, cut: usize, evidence: &mut Evidence) -> ResultOf<()> {
         for (n, id) in [(1, "C-1-1"), (2, "C-1-2"), (3, "C-1-3")] {
             let case = self.read(&["case", "show", id], 0)?;
             let row = object(case.data(), "case")?;
@@ -269,12 +269,17 @@ impl Reader<'_> {
                 {
                     return Err("wrong evidence for the missed deadline".into());
                 }
+                let code = string(b, "refusal")?
+                    .strip_prefix("FDCARE-REF-")
+                    .ok_or("missing holding refusal")?
+                    .parse::<u16>()?;
+                evidence.insert("holding_refusal".into(), JsonValue::Int(code.into()));
             }
         }
         Ok(())
     }
 
-    fn orientation(&self) -> ResultOf<()> {
+    fn orientation(&self, evidence: &mut Evidence) -> ResultOf<()> {
         let board = self.read(&["case", "board", "--focus", "custody"], 0)?;
         let row = only(object(board.data(), "board")?, "cases")?;
         let triage = self.read(&["triage", "--focus", "custody"], 4)?;
@@ -312,21 +317,78 @@ impl Reader<'_> {
         {
             return Err("operator cannot distinguish the unresolved breach".into());
         }
-        for env in [&triage, &next] {
-            let links = env
-                .next_actions()
-                .iter()
-                .filter(|a| a.command.verb == "case show")
-                .map(|a| a.command.argv.first().map(String::as_str))
-                .collect::<Vec<_>>();
-            if links != [Some("C-1-3")] {
-                return Err("orientation did not resolve one affected case".into());
-            }
+        let mut followed = 0;
+        for view in [&triage, &next] {
+            let code = self.follow_case(view)?;
+            evidence.insert("changed_cursor".into(), JsonValue::Int(code.into()));
+            followed += 1;
         }
+        evidence.insert("case_links".into(), JsonValue::Int(followed));
+        evidence.insert("unresolved".into(), JsonValue::str(string(row, "case")?));
         Ok(())
     }
 
-    fn replay(&self, report: &JsonValue) -> ResultOf<()> {
+    fn follow_case(&self, view: &Envelope) -> ResultOf<u16> {
+        let mut links = view
+            .next_actions()
+            .iter()
+            .filter(|a| a.command.verb == "case show");
+        let link = &links.next().ok_or("no case action")?.command;
+        if link.program != "fdcare" || links.next().is_some() {
+            return Err("orientation did not resolve one affected case".into());
+        }
+        let args = link.argv.iter().map(String::as_str).collect::<Vec<_>>();
+        let [
+            "C-1-3",
+            "--world",
+            WORLD,
+            "--json",
+            "--limit",
+            limit,
+            "--cursor",
+            cursor,
+        ] = args.as_slice()
+        else {
+            return Err("the offered action lost its world or page selection".into());
+        };
+        let limit = limit.parse::<u32>()?;
+        let prefix = cursor
+            .strip_suffix(":0")
+            .filter(|s| s.starts_with("cu1:"))
+            .ok_or("the affected unit must be on the first case page")?;
+        let mut command = vec!["case", "show"];
+        command.extend_from_slice(&args);
+        let shown = self.read(&command, 0)?;
+        check_hold(&shown)?;
+        let page = shown
+            .page()
+            .and_then(|p| p.list.as_ref())
+            .ok_or("case action returned no page")?;
+        let unit = only(object(shown.data(), "custody")?, "units")?;
+        if page.cursor.as_deref() != Some(*cursor)
+            || page.limit != limit
+            || page.truncated
+            || string(object(shown.data(), "case")?, "case")? != "C-1-3"
+            || string(unit, "unit")? != "U-103"
+            || string(object(unit, "holding_breach")?, "due")? != instant(at(24))
+        {
+            return Err("the offered page hid the unresolved obligation".into());
+        }
+        let stale = format!("{prefix}:1");
+        *command.last_mut().ok_or("missing cursor")? = &stale;
+        let rejected = self.read(&command, 2)?;
+        let code = rejected
+            .refusal()
+            .ok_or("missing cursor refusal")?
+            .code
+            .as_u16();
+        if code != 346 || rejected.data().get("custody").is_some() {
+            return Err("a changed case cursor still read a unit".into());
+        }
+        Ok(code)
+    }
+
+    fn replay(&self, report: &JsonValue) -> ResultOf<u64> {
         let digest = json_str(report, "certificate").ok_or("no certificate")?;
         let output = json_str(report, "output").ok_or("no replay output")?;
         let cert = self.read(&["cert", "show", digest], 0)?;
@@ -339,17 +401,19 @@ impl Reader<'_> {
                 return Err("certificate or exact replay binding changed".into());
             }
         }
+        let records = string(replay.data(), "replayed_records")?;
+        let replayed = records.parse::<u64>()?;
         if string(cert.data(), "code_rev")? != format!("sim-source-{}", inputs::revision())
             || string(cert.data(), "seed_plan")? != "register-restart-185"
             || string(replay.data(), "result")? != "match"
-            || string(replay.data(), "replayed_records")? != "32"
-            || json_u64(report, "records") != Some(32)
+            || records != "32"
+            || json_u64(report, "records") != Some(replayed)
             || string(replay.data(), "anchor_ref")? != self.anchor.to_anchor_ref()?.to_string()
             || replay.data().get("anchor_is_current") != Some(&Field::Bool(true))
         {
             return Err("replay did not cover the entire current Sim cut".into());
         }
-        Ok(())
+        Ok(replayed)
     }
 }
 
@@ -369,7 +433,7 @@ pub(super) fn check(
     state: &WorldRegisterProjection,
     cut: usize,
     cert: Option<&JsonValue>,
-) -> ResultOf<()> {
+) -> ResultOf<Evidence> {
     let before = partition_digest(dir)?;
     let reader = Reader {
         dir,
@@ -378,17 +442,20 @@ pub(super) fn check(
         state,
         hour: if cut == 3 { 26 } else { 9 },
     };
+    let mut evidence = Evidence::new();
     reader.ledger()?;
-    reader.snapshot(cut)?;
-    reader.cases(cut)?;
+    let count = reader.snapshot(cut)?;
+    evidence.insert("deadlines".into(), JsonValue::Int(count.try_into()?));
+    reader.cases(cut, &mut evidence)?;
     if cut == 3 {
-        reader.orientation()?;
-        reader.replay(cert.ok_or("missing replay binding")?)?;
+        reader.orientation(&mut evidence)?;
+        let replayed = reader.replay(cert.ok_or("missing replay binding")?)?;
+        evidence.insert("replayed".into(), JsonValue::Int(replayed.into()));
     }
     if before != partition_digest(dir)? {
         return Err("an operator read wrote to the partition".into());
     }
-    Ok(())
+    Ok(evidence)
 }
 
 pub(super) fn interrupted(
@@ -396,7 +463,7 @@ pub(super) fn interrupted(
     binary: &Path,
     anchor: &Anchor,
     state: &WorldRegisterProjection,
-) -> ResultOf<()> {
+) -> ResultOf<u16> {
     let before = partition_digest(dir)?;
     let reader = Reader {
         dir,
@@ -405,17 +472,24 @@ pub(super) fn interrupted(
         state,
         hour: 9,
     };
+    let mut observed = None;
     for argv in [&["ops", "snapshot"][..], &["case", "show", "C-1-1"][..]] {
         let refused = reader.read(argv, 3)?;
-        if refused.refusal().is_none_or(|r| r.code.as_u16() != 121)
+        let code = refused
+            .refusal()
+            .ok_or("missing interrupted read refusal")?
+            .code
+            .as_u16();
+        if code != 121
             || refused.data().get("snapshot").is_some()
             || refused.data().get("custody").is_some()
         {
             return Err("served a partially published register operation".into());
         }
+        observed = Some(code);
     }
     if before != partition_digest(dir)? {
         return Err("interrupted read repaired the store".into());
     }
-    Ok(())
+    observed.ok_or_else(|| "no interrupted read".into())
 }

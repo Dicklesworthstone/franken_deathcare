@@ -15,6 +15,7 @@ mod inputs;
 mod reads;
 
 type ResultOf<T> = Result<T, Box<dyn std::error::Error>>;
+type Evidence = BTreeMap<String, JsonValue>;
 const SCRIPT: &str = "register-restart-m0";
 const SANDBOX: &str = "sim-register-restart-001";
 const ROOT: &str = "wp13/restart";
@@ -93,6 +94,12 @@ fn evidence(phase: &str) -> String {
     format!("{ROOT}/{phase}.json")
 }
 
+fn observed(doc: &JsonValue, name: &str, expected: u64) -> ResultOf<u64> {
+    json_u64(doc, name)
+        .filter(|value| *value == expected)
+        .ok_or_else(|| format!("missing or unexpected native {name}").into())
+}
+
 pub(crate) fn script() -> Script {
     let h = History::new().expect("fixed register observations");
     let steps = phases()
@@ -152,15 +159,19 @@ pub(crate) fn script() -> Script {
                     ("/republished", JsonValue::Int(4)),
                     ("/already_present", JsonValue::Int(23)),
                     ("/again", JsonValue::Int(0)),
+                    ("/present_again", JsonValue::Int(27)),
                 ]),
                 "final" => fields.extend([
                     ("/replayed", JsonValue::Int(32)),
                     ("/unresolved", JsonValue::str("C-1-3")),
+                    ("/case_links", JsonValue::Int(2)),
+                    ("/changed_cursor", JsonValue::Int(346)),
                     ("/holding_refusal", JsonValue::Int(122)),
                 ]),
                 _ => fields.push(("/unchanged", JsonValue::Bool(true))),
             }
             if matches!(phase, "settle" | "republish" | "final") {
+                fields.push(("/deadlines", JsonValue::Int(i128::from(phase != "final"))));
                 fields.push(("/conflict", JsonValue::Int(231)));
                 fields.push(("/conflict_exit", JsonValue::Int(6)));
             }
@@ -221,7 +232,7 @@ impl Run<'_> {
             if !out.stdout.is_empty() {
                 return Err("receipt reached the caller".into());
             }
-            return Ok(JsonValue::Null);
+            return Ok(JsonValue::Int(out.stdout.len().try_into()?));
         }
         let doc = parse_json(std::str::from_utf8(&out.stdout)?.trim())?;
         if phase != "interrupt"
@@ -260,7 +271,7 @@ impl Run<'_> {
         n: usize,
         anchor: &Anchor,
         certificate: Option<&JsonValue>,
-    ) -> ResultOf<()> {
+    ) -> ResultOf<Evidence> {
         reads::check(
             &self.root.join(arm),
             &self.binary,
@@ -294,13 +305,7 @@ impl Run<'_> {
         Ok(doc)
     }
 
-    fn retry(
-        &self,
-        arm: &str,
-        n: usize,
-        anchor: &Anchor,
-        report: &mut BTreeMap<String, JsonValue>,
-    ) -> ResultOf<()> {
+    fn retry(&self, arm: &str, n: usize, anchor: &Anchor, report: &mut Evidence) -> ResultOf<()> {
         let dir = self.root.join(arm);
         let before = partition_digest(&dir)?;
         let receipt = self.control.retry(n)?;
@@ -310,7 +315,6 @@ impl Run<'_> {
         let native = self.compare(arm, phase, n, anchor)?;
         if json_str(&native, "receipt") != Some(original.as_str())
             || json_str(&native, "decision") != Some(digest.as_str())
-            || json_u64(&native, "conflict") != Some(231)
             || before != partition_digest(&dir)?
         {
             return Err(
@@ -330,8 +334,12 @@ impl Run<'_> {
         }
         report.insert("decision".into(), JsonValue::str(digest));
         report.insert("receipt".into(), JsonValue::str(original));
-        report.insert("conflict".into(), JsonValue::Int(231));
-        report.insert("conflict_exit".into(), JsonValue::Int(6));
+        for (key, expected) in [("conflict", 231), ("conflict_exit", 6)] {
+            report.insert(
+                key.into(),
+                JsonValue::Int(observed(&native, key, expected)?.into()),
+            );
+        }
         Ok(())
     }
 
@@ -349,18 +357,17 @@ impl Run<'_> {
                     self.compare(arm, "prefix", 1, &anchor)?;
                 }
                 self.same_partitions()?;
-                self.audit_reads("fault", 1, &anchor, None)?;
-                report.insert("deadlines".into(), JsonValue::Int(2));
+                report.extend(self.audit_reads("fault", 1, &anchor, None)?);
                 proposal = input_id(&trial.events.prefix);
                 self.compare("fault", "prefix", 1, &anchor)?
             }
             "settle" => {
                 let anchor = self.control.commit(2)?;
-                self.call("clean", "lose-reply")?;
+                let reply_bytes = self.call("clean", "lose-reply")?;
                 let settled = self.compare("clean", "settled", 2, &anchor)?;
                 self.retry("clean", 2, &anchor, &mut report)?;
-                self.audit_reads("clean", 2, &anchor, None)?;
-                report.insert("reply_bytes".into(), JsonValue::Int(0));
+                report.extend(self.audit_reads("clean", 2, &anchor, None)?);
+                report.insert("reply_bytes".into(), reply_bytes);
                 report.insert("counterexamples".into(), JsonValue::Int(2));
                 settled
             }
@@ -392,36 +399,37 @@ impl Run<'_> {
                 let anchor = self.control.check(2)?;
                 let last = self.call("fault", "prefix")?;
                 let cut = self.call("fault", "interrupt")?;
-                if json_u64(&cut, "interrupted") != Some(8)
-                    || json_u64(&cut, "refusal") != Some(235)
-                    || json_u64(&cut, "exit") != Some(8)
-                    || json_str(&last, "anchor") != json_str(&self.prior("prefix")?, "anchor")
-                {
+                let published = observed(&cut, "interrupted", 8)?;
+                let code = u16::try_from(observed(&cut, "refusal", 235)?)?;
+                let exit = u8::try_from(observed(&cut, "exit", 8)?)?;
+                if json_str(&last, "anchor") != json_str(&self.prior("prefix")?, "anchor") {
                     return Err("fault did not interrupt the expected publication".into());
                 }
-                reads::interrupted(&fault, &self.binary, &anchor, &trial.events.projected(2)?)?;
-                report.insert("published".into(), JsonValue::Int(8));
-                report.insert("reads_refused".into(), JsonValue::Int(121));
-                failure = Some((235, 8));
+                let refused =
+                    reads::interrupted(&fault, &self.binary, &anchor, &trial.events.projected(2)?)?;
+                report.insert("published".into(), JsonValue::Int(published.into()));
+                report.insert("reads_refused".into(), JsonValue::Int(refused.into()));
+                failure = Some((code, exit));
                 last
             }
             "republish" => {
                 let anchor = self.control.check(2)?;
                 let recovered = self.compare("fault", "republish", 2, &anchor)?;
                 let again = self.compare("fault", "again", 2, &anchor)?;
-                if json_u64(&recovered, "republished") != Some(4)
-                    || json_u64(&recovered, "present") != Some(23)
-                    || json_u64(&again, "republished") != Some(0)
-                    || json_u64(&again, "present") != Some(27)
-                {
-                    return Err("recovery duplicated or omitted a publication".into());
+                for (doc, key, expected, field) in [
+                    (&recovered, "republished", 4, "republished"),
+                    (&recovered, "present", 23, "already_present"),
+                    (&again, "republished", 0, "again"),
+                    (&again, "present", 27, "present_again"),
+                ] {
+                    report.insert(
+                        field.into(),
+                        JsonValue::Int(observed(doc, key, expected)?.into()),
+                    );
                 }
                 self.retry("fault", 2, &anchor, &mut report)?;
-                self.audit_reads("fault", 2, &anchor, None)?;
+                report.extend(self.audit_reads("fault", 2, &anchor, None)?);
                 self.same_partitions()?;
-                report.insert("republished".into(), JsonValue::Int(4));
-                report.insert("already_present".into(), JsonValue::Int(23));
-                report.insert("again".into(), JsonValue::Int(0));
                 recovered
             }
             "final" => {
@@ -430,7 +438,7 @@ impl Run<'_> {
                     self.compare(arm, "recover-unit", 3, &anchor)?;
                     self.retry(arm, 3, &anchor, &mut report)?;
                     let certificate = self.compare(arm, "certify", 3, &anchor)?;
-                    self.audit_reads(arm, 3, &anchor, Some(&certificate))?;
+                    report.extend(self.audit_reads(arm, 3, &anchor, Some(&certificate))?);
                     self.compare(arm, "final", 3, &anchor)?;
                     let digest = json_str(&certificate, "certificate")
                         .ok_or("missing replay certificate")?;
@@ -438,9 +446,6 @@ impl Run<'_> {
                 }
                 self.same_partitions()?;
                 proposal = input_id(&trial.events.recovery);
-                report.insert("replayed".into(), JsonValue::Int(32));
-                report.insert("unresolved".into(), JsonValue::str("C-1-3"));
-                report.insert("holding_refusal".into(), JsonValue::Int(122));
                 self.compare("fault", "final", 3, &anchor)?
             }
             name => {
@@ -596,6 +601,16 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_evidence_requires_the_observed_native_count_even_for_zero() {
+        let stats = parse_json(r#"{"republished":0,"text":"0","negative":-1,"total":27}"#).unwrap();
+        assert_eq!(observed(&stats, "republished", 0).unwrap(), 0);
+        assert_eq!(observed(&stats, "total", 27).unwrap(), 27);
+        for key in ["missing", "text", "negative", "total"] {
+            assert!(observed(&stats, key, 0).is_err(), "accepted {key}");
+        }
+    }
 
     #[test]
     fn restart_rejects_other_worlds_seeds_and_free_form_arguments_before_io() {

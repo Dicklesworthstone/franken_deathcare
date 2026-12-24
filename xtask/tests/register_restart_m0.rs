@@ -87,6 +87,11 @@ fn verify(raw: &str) -> String {
         );
         assert_eq!(value(step, "/revision"), value(&steps[0], "/revision"));
         assert_eq!(value(step, "/revision").as_str().unwrap().len(), 64);
+        assert_eq!(
+            value(step, "/reader_revision"),
+            value(&steps[0], "/reader_revision")
+        );
+        assert_eq!(value(step, "/reader_revision").as_str().unwrap().len(), 64);
         let input = value(step, "/input").as_str().unwrap();
         assert_eq!(input.len(), 64);
         inputs.insert(input);
@@ -112,15 +117,23 @@ fn verify(raw: &str) -> String {
         value(&steps[11], "/operation"),
         value(&steps[7], "/operation")
     );
+    for (index, count) in [(0, 2), (7, 1), (10, 1), (11, 0)] {
+        assert_eq!(value(&steps[index], "/deadlines").as_i128(), Some(count));
+    }
     assert_eq!(value(&steps[9], "/reads_refused").as_i128(), Some(121));
     assert_eq!(value(&steps[10], "/republished").as_i128(), Some(4));
     assert_eq!(value(&steps[10], "/again").as_i128(), Some(0));
+    assert_eq!(value(&steps[10], "/present_again").as_i128(), Some(27));
     assert_eq!(value(&steps[11], "/replayed").as_i128(), Some(32));
     assert_eq!(value(&steps[11], "/conflict").as_i128(), Some(231));
+    assert_eq!(value(&steps[11], "/conflict_exit").as_i128(), Some(6));
     assert_eq!(value(&steps[11], "/balance").as_i128(), Some(126_500));
     assert_eq!(value(&steps[11], "/available").as_i128(), Some(1_500));
     assert_eq!(value(&steps[11], "/refrigerated").as_i128(), Some(2));
     assert_eq!(value(&steps[11], "/unresolved").as_str(), Some("C-1-3"));
+    assert_eq!(value(&steps[11], "/holding_refusal").as_i128(), Some(122));
+    assert_eq!(value(&steps[11], "/case_links").as_i128(), Some(2));
+    assert_eq!(value(&steps[11], "/changed_cursor").as_i128(), Some(346));
     summary.log_digest
 }
 
