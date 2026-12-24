@@ -186,6 +186,8 @@ pub struct Dispatch {
     /// Bytes on standard output, and microseconds from the start of the process to its answer.
     pub bytes: u64,
     pub micros: u64,
+    /// The verbs its answer offered as next commands, then its refusal's fix.
+    pub named: Vec<String>,
 }
 
 /// Pair each `cli_result` line with the `cli_dispatch` line of the same process. Lines of other
@@ -230,6 +232,15 @@ pub fn dispatches(lines: &[String], checked: bool, step: &str) -> Result<Vec<Dis
                     step: step.to_owned(),
                     bytes: number("bytes")?,
                     micros: number("micros")?,
+                    named: field("named")
+                        .and_then(JsonValue::as_array)
+                        .and_then(|named| {
+                            named
+                                .iter()
+                                .map(|verb| verb.as_str().map(str::to_owned))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .ok_or_else(|| format!("{step}: a result has no list of named verbs"))?,
                 });
             }
             _ => {}
@@ -289,6 +300,8 @@ pub struct Coverage {
     pub verbs: Vec<VerbResult>,
     /// Names that dispatches recorded and no active row has: refused spellings, for example.
     pub unmatched: BTreeSet<String>,
+    /// `verb -> named` for each next command or fix an answer named that no active row has.
+    pub dangling: BTreeSet<String>,
 }
 
 impl Coverage {
@@ -409,9 +422,17 @@ pub fn reduce(active: &[ActiveVerb], seen: &[Dispatch], program: &str) -> Result
             step: checked.first().map(|(run, _)| run.step.clone()),
         });
     }
+    // A command that is not active yet would only be refused again (a2664e5 found 119 of them).
+    let dangling = seen
+        .iter()
+        .flat_map(|run| run.named.iter().map(move |named| (run, named)))
+        .filter(|(_, named)| !names.contains(row_name(active, named)))
+        .map(|(run, named)| format!("{} -> {named}", run.verb))
+        .collect();
     Ok(Coverage {
         verbs,
         unmatched: by_verb.into_keys().map(str::to_owned).collect(),
+        dangling,
     })
 }
 
@@ -650,7 +671,7 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     }
     let coverage = reduce(&active, &seen, &program(fdcare)?)?;
     let (unproven, operator_open) = coverage.open();
-    let ok = failed.is_empty() && unproven.is_empty();
+    let ok = failed.is_empty() && unproven.is_empty() && coverage.dangling.is_empty();
     let rows = coverage.verbs.iter().map(|verb| {
         object([
             ("verb", JsonValue::str(&verb.verb)),
@@ -691,6 +712,10 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
         (
             "unmatched",
             texts(coverage.unmatched.iter().map(String::as_str)),
+        ),
+        (
+            "dangling",
+            texts(coverage.dangling.iter().map(String::as_str)),
         ),
         ("verbs", JsonValue::Array(rows.collect())),
     ]);
@@ -745,11 +770,12 @@ pub fn e2e_script() -> Script {
             expect.with_json_path("/operator_open", texts(OPERATOR_ONLY.into_iter()))
         })
         .and_then(|expect| expect.with_json_path("/failed_scenarios", JsonValue::Array(Vec::new())))
+        .and_then(|expect| expect.with_json_path("/dangling", JsonValue::Array(Vec::new())))
         .and_then(|expect| expect.with_json_path("/ok", JsonValue::Bool(true)))
         .expect("verb behavior expectation");
     Script {
         name: "m0-verb-behavior".to_owned(),
-        description: "Every active M0 verb answers through the compiled fdcare: the command scenarios run with one binary, and each verb needs a checked, unrefused answer that changes with its input; a verb whose permitted path is the operator's must refuse and is listed as open".to_owned(),
+        description: "Every active M0 verb answers through the compiled fdcare: the command scenarios run with one binary, and each verb needs a checked, unrefused answer that changes with its input; a verb whose permitted path is the operator's must refuse and is listed as open; and every next command or fix an answer names is an active verb".to_owned(),
         world_id: "sim-m0-verb-behavior-001".to_owned(),
         seed: 1105,
         steps: vec![Step::new(
@@ -790,6 +816,7 @@ mod tests {
             step: "s/one".to_owned(),
             bytes: 10,
             micros: 20,
+            named: Vec::new(),
         }
     }
 
@@ -1009,13 +1036,13 @@ mod tests {
             line(r#"{"event":"cli_dispatch","verb":"units show","exit":0,"code":null}"#),
             line(r#"{"event":"something_else","verb":"time show","code":"FDCARE-REF-346"}"#),
             line(
-                r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":0,"data_digest":"1","bytes":10,"micros":20}"#,
+                r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":0,"data_digest":"1","bytes":10,"micros":20,"named":[]}"#,
             ),
             line(
                 r#"{"event":"cli_dispatch","verb":"units show","exit":2,"code":"FDCARE-REF-346"}"#,
             ),
             line(
-                r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"b","exit":2,"data_digest":null,"bytes":7,"micros":8}"#,
+                r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"b","exit":2,"data_digest":null,"bytes":7,"micros":8,"named":[]}"#,
             ),
         ];
         let seen = dispatches(&trace, true, "s/one").unwrap();
@@ -1032,6 +1059,36 @@ mod tests {
         assert_eq!(seen[0].refusal, None);
         assert!(dispatches(&trace[2..3], true, "s/one").is_err());
         assert!(dispatches(&["{".to_owned()], true, "s/one").is_err());
+    }
+
+    /// A next command or fix is held to the active rows, a topic after a verb that takes one included.
+    #[test]
+    fn a_named_command_that_is_not_active_is_reported() {
+        let active = [verb("units show", true), verb("robot-docs", true), verb("world list", false)];
+        let naming = |input: &str, named: &[&str]| Dispatch {
+            named: named.iter().map(|verb| (*verb).to_owned()).collect(),
+            ..answer("units show", input, input)
+        };
+        let dangling = |seen: &[Dispatch]| reduce(&active, seen, PROGRAM).unwrap().dangling;
+        let live = [naming("a", &["world list", "robot-docs verbs"]), naming("b", &[])];
+        assert!(dangling(&live).is_empty());
+        let stale = [naming("a", &["world list", "demand vintages"]), naming("b", &["ledger anchor"])];
+        assert_eq!(
+            dangling(&stale),
+            BTreeSet::from(["units show -> demand vintages".to_owned(), "units show -> ledger anchor".to_owned()])
+        );
+        // Naming a stale command takes nothing from the verb's own verdict, and the run still fails.
+        assert_eq!(reduce(&active, &stale, PROGRAM).unwrap().proven(), 1);
+        let trace = [
+            r#"{"event":"cli_dispatch","verb":"units show","exit":0,"code":null}"#.to_owned(),
+            r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":0,"data_digest":"1","bytes":1,"micros":1,"named":["world list"]}"#.to_owned(),
+        ];
+        assert_eq!(dispatches(&trace, true, "s/one").unwrap()[0].named, ["world list"]);
+        // An fdcare that stopped saying what it names would let every stale command through.
+        let silent = [trace[0].clone(), trace[1].replace(r#","named":["world list"]"#, "")];
+        assert!(dispatches(&silent, true, "s/one").is_err());
+        let odd = [trace[0].clone(), trace[1].replace(r#"["world list"]"#, "[1]")];
+        assert!(dispatches(&odd, true, "s/one").is_err());
     }
 
     /// The denominator is the registry's own; `check-scope` compares it with the scope tables.

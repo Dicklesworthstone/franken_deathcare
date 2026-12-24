@@ -147,7 +147,8 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   CLI dispatch tracing (`FDCARE_TRACE_LOG`). The last line of each process is `cli_result`: its exit, whether
   help was asked for, the size of the output and the microseconds it took. Only with a non-empty `FDCARE_TRACE_KEY`,
   which test harnesses set, it also has BLAKE3 digests under that key: of the program's own path, of the arguments
-  without `--json` and `--world`, and of the envelope's `data`.
+  without `--json` and `--world`, and of the envelope's `data`; and `named`, the verbs of the next commands the
+  answer offers and then of its refusal's fix, so a harness can check that each is an active command.
   A plain digest of a case id could be searched for.
 - **Does not own:** Domain kernels (`fdcare-law`, `fdcare-world`, `fdcare-gym`), runtime internals (`fdcare-runtime`),
   sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP server crate

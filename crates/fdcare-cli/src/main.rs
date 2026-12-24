@@ -353,20 +353,39 @@ fn result_event(args: &[String], result: &CliResult, took: std::time::Duration, 
     if !key.is_empty() {
         let key = Digest32::blake3(key.as_bytes());
         let digest = |text: &str| Digest32::blake3_keyed(key.as_bytes(), text.as_bytes()).to_hex();
-        let data = fdcare_claim::envelope::parse_json_bounded(&result.stdout, result.stdout.len())
-            .ok()
-            .and_then(|envelope| Some(envelope.as_object()?.get("data")?.to_canonical_json()))
+        let envelope =
+            fdcare_claim::envelope::parse_json_bounded(&result.stdout, result.stdout.len()).ok();
+        let frame = envelope.as_ref().and_then(JsonValue::as_object);
+        let data = frame
+            .and_then(|frame| Some(frame.get("data")?.to_canonical_json()))
             .map_or_else(|| "null".to_owned(), |data| format!("\"{}\"", digest(&data)));
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_or_else(|_| "null".to_owned(), |p| format!("\"{}\"", digest(&p.to_string_lossy())));
         line.push_str(&format!(
-            ",\"program\":{program},\"args_digest\":\"{}\",\"data_digest\":{data}",
+            ",\"program\":{program},\"args_digest\":\"{}\",\"data_digest\":{data},\"named\":{}",
             digest(&asked.join("\u{1f}")),
+            named_verbs(frame),
         ));
     }
     line.push('}');
     line
+}
+
+/// The verbs an answer offers as next commands, then its refusal's fix, as a JSON list. They are
+/// registry names, not what was asked, so a harness can check that each one is active: 119
+/// refusals once named a command that did not exist (`a2664e5`).
+fn named_verbs(frame: Option<&JsonObject>) -> String {
+    let verb = |command: &JsonValue| Some(command.as_object()?.get("verb")?.as_str()?.to_owned());
+    let next = frame
+        .and_then(|frame| frame.get("next_actions")?.as_array())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|action| verb(action.as_object()?.get("command")?));
+    let fix = frame
+        .and_then(|frame| frame.get("refusal")?.as_object()?.get("fix_cmd"))
+        .and_then(verb);
+    JsonValue::Array(next.chain(fix).map(JsonValue::Str).collect()).to_canonical_json()
 }
 
 fn append_trace_line(path: &Path, line: &str) -> std::io::Result<()> {
@@ -2913,6 +2932,22 @@ mod tests {
         );
         let keyed = line("one", &args);
         assert!(keyed.contains("\"args_digest\":\"") && keyed.contains("\"data_digest\":\""));
+        assert!(keyed.ends_with(",\"named\":[]}"), "{keyed}");
+        // The next commands an answer offers, then its fix, by verb and in that order.
+        let offered = CliResult {
+            exit_code: 2,
+            stdout: concat!(
+                "{\"data\":{},\"next_actions\":[{\"command\":{\"verb\":\"case board\",\"argv\":[]},",
+                "\"why\":\"w\",\"requires\":\"\"}],\"refusal\":{\"code\":\"FDCARE-REF-346\",",
+                "\"fix_cmd\":{\"verb\":\"world list\",\"argv\":[\"--json\"]}}}"
+            )
+            .to_owned(),
+            stderr: String::new(),
+            trace_event: String::new(),
+        };
+        let named = result_event(&args, &offered, std::time::Duration::from_micros(5), "one");
+        assert!(named.ends_with(",\"named\":[\"case board\",\"world list\"]}"), "{named}");
+        assert!(!line("", &args).contains("named"));
         let plain = Digest32::blake3("case\u{1f}show\u{1f}C-1-3".as_bytes()).to_hex();
         assert!(!keyed.contains(&plain) && !keyed.contains("C-1-3"));
         assert_ne!(keyed, line("two", &args));
