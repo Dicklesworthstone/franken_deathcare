@@ -33,7 +33,8 @@ use crate::ledger::{
     Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, DecisionOrder,
     InvariantScopeId, LedgerReader, LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport,
     PlannedCellWrite, PlannedOpEnvelope, RecordKind, RecordTime, SequencedCommitReceipt,
-    SequencedOperationRequest, Store, TraceSink, guard_action_authority, inconsistent_decision,
+    SEQ_EMPTY_CELL, SequencedOperationRequest, Store, TraceSink, guard_action_authority,
+    inconsistent_decision,
     verify_cell,
 };
 use crate::replay::{
@@ -524,13 +525,28 @@ fn maturity_boundary(payload: &RegisterPayload) -> Option<(ContractId, i64)> {
 
 // The domain layer checks the effective chronology. Only the ledger knows
 // the world and the recording clock. Apply the same limit to sealed history.
-fn check_case_and_maturity_record(
+fn check_registration_time(
     world: Option<WorldKind>,
     payload: &RegisterPayload,
     recorded: &RecordTime,
 ) -> Result<(), RegisterRefusal> {
     // Evidence must be available even at the earliest possible recording time.
     let lower = i128::from(recorded.instant_us) - i128::from(recorded.evidence.offset_bound_us);
+    if let RegisterPayload::Trust(TrustEvent::RecordDeposit {
+        trust,
+        source_contract,
+        source_right,
+        at,
+        ..
+    }) = payload
+        && (lower < i128::from(at.as_micros())
+            || (source_contract.is_none() && source_right.is_none() && world != Some(WorldKind::Sim)))
+    {
+        return Err(RegisterRefusal::TrustDepositShort {
+            trust: *trust,
+            detail: "deposit unavailable at registration or opening outside Sim".to_owned(),
+        });
+    }
     if let RegisterPayload::Case(CaseEvent::UpdateStatus { recorded_at, .. }) = payload
         && lower < i128::from(recorded_at.as_micros())
     {
@@ -752,6 +768,13 @@ impl FiveRegisterReplayKernel {
             }
             if let Some(owner) = owner {
                 entry.opj_seq = owner;
+            } else if let RegisterPayload::Trust(TrustEvent::RecordDeposit { trust, .. }) =
+                &entry.payload
+            {
+                return Err(RegisterRefusal::TrustDepositShort {
+                    trust: *trust,
+                    detail: "deposit lacks its own committed operation".to_owned(),
+                });
             } else if let Some((contract, _)) = maturity_boundary(&entry.payload) {
                 return Err(RegisterRefusal::MaturityMatchUnattested {
                     contract,
@@ -850,16 +873,62 @@ impl FiveRegisterReplayKernel {
         Ok(())
     }
 
+    // A lower-level publisher must declare the actual source cells at the
+    // preceding cut, including empty heads when creating the sources in
+    // this operation. Siblings are folded in cell order.
+    fn check_deposit_reads(
+        &self,
+        entry: &StagedReplayEntry,
+        prior: &BTreeMap<CellId, (u64, Digest32)>,
+        projection: &WorldRegisterProjection,
+    ) -> Result<(), RegisterRefusal> {
+        let RegisterPayload::Trust(TrustEvent::RecordDeposit {
+            trust,
+            source_contract,
+            source_right,
+            ..
+        }) = &entry.payload
+        else {
+            return Ok(());
+        };
+        let reads = &self.journals[&entry.opj_seq].entry.reads;
+        let declared = |cell| {
+            reads.iter().any(|&(id, seq, digest)| {
+                id == cell
+                    && match prior.get(&cell) {
+                        Some(head) => *head == (seq, digest),
+                        None => seq == SEQ_EMPTY_CELL,
+                    }
+            })
+        };
+        let uses_contract = source_contract.is_some()
+            || source_right
+                .and_then(|id| projection.rights.get(&id))
+                .is_some_and(|right| right.contract.is_some());
+        if !declared(CellId::Trust)
+            || (source_right.is_some() && !declared(CellId::Space))
+            || (uses_contract && !declared(CellId::Contract))
+        {
+            return Err(RegisterRefusal::TrustDepositShort {
+                trust: *trust,
+                detail: format!("deposit lacks a source read at CELL-OPJ#{}", entry.opj_seq),
+            });
+        }
+        Ok(())
+    }
+
     /// Sort staged records strictly by `CELL-OPJ` linearization order and fold every record into
     /// a fresh [`WorldRegisterProjection`].
     pub fn rebuild_projection(&self) -> Result<WorldRegisterProjection, RegisterLedgerError> {
         let ordered = self.ordered_entries()?;
         self.validate_publications(&ordered)?;
         let mut proj = WorldRegisterProjection::new();
+        let mut prior = BTreeMap::new();
         let mut sink = NoopRegisterTraceSink;
         for operation in ordered.chunk_by(|a, b| a.opj_seq == b.opj_seq) {
             for entry in operation {
-                check_case_and_maturity_record(self.world, &entry.payload, &entry.record.recorded)?;
+                check_registration_time(self.world, &entry.payload, &entry.record.recorded)?;
+                self.check_deposit_reads(entry, &prior, &proj)?;
                 proj.apply_payload(&entry.payload, &mut sink)
                     .map_err(|mut err| {
                         // Reporting the authenticated location allows a historical violation
@@ -881,6 +950,9 @@ impl FiveRegisterReplayKernel {
                     })?;
             }
             validate_interment_bindings(&proj, operation.iter().map(|entry| &entry.payload))?;
+            for entry in operation {
+                prior.insert(entry.record.cell, (entry.cell_seq, entry.record_digest));
+            }
         }
         Ok(proj)
     }
@@ -1239,7 +1311,7 @@ impl RegisterLedgerEngine {
                 let mut candidate = view.state;
                 for (&idx, write) in sorted_indices.iter().zip(&req.writes) {
                     let payload = &payloads[idx];
-                    check_case_and_maturity_record(Some(self.world), payload, &write.recorded)?;
+                    check_registration_time(Some(self.world), payload, &write.recorded)?;
                     candidate.apply_canonical_bytes(
                         payload.cell_kind(),
                         &write.body_bytes,

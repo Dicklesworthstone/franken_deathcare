@@ -578,6 +578,7 @@ fn proptest_registers_append_only() {
     let tenant = TenantId::mint("tenant-sim-bd049").expect("valid tenant");
     let mut total_committed_ops = 0u64;
     let mut total_refused_ops = 0u64;
+    let mut unrelated_right_probes = 0;
     let mut combined_trial_hasher = Blake3::new();
     combined_trial_hasher.update(b"PROPTEST-REGISTERS-APPEND-ONLY-V1\0");
     combined_trial_hasher.update(schema_receipt.schema_digest.as_bytes());
@@ -594,10 +595,33 @@ fn proptest_registers_append_only() {
 
         for step in 0..OPS_PER_SEED {
             let words = philox4x32_10([seed as u32, (seed >> 32) as u32, step as u32, 0], PROPTEST_KEY);
-            let (payload, expect_ok) = trial_gen.next_payload(step, words[0]);
+            let (mut payload, expect_ok) = trial_gen.next_payload(step, words[0]);
             let op = OperationId::from_seed_and_step(seed, step);
             let rec_time = sim_time(t_us(step));
 
+            // Exercise the generator's original crossed references first.
+            // A funeral deposit can then retry the same operation with only
+            // the actual contract, leaving all positive prefix checks intact.
+            if matches!(
+                &payload,
+                RegisterPayload::Trust(TrustEvent::RecordDeposit {
+                    source_right: Some(_),
+                    ..
+                })
+            ) {
+                assert!(expect_ok);
+                let err = engine_a
+                    .commit_event(&mut store_a, op, &payload, rec_time.clone(), &mut sink)
+                    .expect_err("unrelated grave sale cannot fund a funeral");
+                assert_eq!((err.code(), err.exit_code()), (140, 3));
+                assert_eq!(snapshot_all_prefixes(&engine_a, &mut store_a), prev_prefixes);
+                unrelated_right_probes += 1;
+                if let RegisterPayload::Trust(TrustEvent::RecordDeposit { source_right, .. }) =
+                    &mut payload
+                {
+                    *source_right = None;
+                }
+            }
             let res = engine_a.commit_event(&mut store_a, op, &payload, rec_time.clone(), &mut sink);
             let next_prefixes = snapshot_all_prefixes(&engine_a, &mut store_a);
 
@@ -745,6 +769,7 @@ fn proptest_registers_append_only() {
         .expect("write jsonl step");
     }
 
+    assert!(unrelated_right_probes > 0);
     let suite_digest = Digest32::from_bytes(combined_trial_hasher.finalize().0);
     writeln!(
         log_writer,
