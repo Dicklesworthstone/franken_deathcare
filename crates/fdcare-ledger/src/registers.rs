@@ -31,7 +31,7 @@ use crate::cas::{
 };
 use crate::ledger::{
     Anchor, CellId, CommitDecision, CommitSequencer, CommittedHead, DecisionOrder,
-    InvariantScopeId, LedgerReader, LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport,
+    GENESIS_PREV, InvariantScopeId, LedgerReader, LedgerRecord, LedgerRefusal, OperationId, OpjRecoveryReport,
     PlannedCellWrite, PlannedOpEnvelope, RecordKind, RecordTime, SequencedCommitReceipt,
     SEQ_EMPTY_CELL, SequencedOperationRequest, Store, TraceSink, guard_action_authority,
     inconsistent_decision,
@@ -891,15 +891,15 @@ impl FiveRegisterReplayKernel {
         else {
             return Ok(());
         };
-        let reads = &self.journals[&entry.opj_seq].entry.reads;
+        let Some(owner) = self.journals.get(&entry.opj_seq) else {
+            return Err(RegisterRefusal::TrustDepositShort {
+                trust: *trust,
+                detail: "missing deposit decision".to_owned(),
+            });
+        };
         let declared = |cell| {
-            reads.iter().any(|&(id, seq, digest)| {
-                id == cell
-                    && match prior.get(&cell) {
-                        Some(head) => *head == (seq, digest),
-                        None => seq == SEQ_EMPTY_CELL,
-                    }
-            })
+            let (seq, digest) = prior.get(&cell).copied().unwrap_or((SEQ_EMPTY_CELL, GENESIS_PREV));
+            owner.entry.reads.contains(&(cell, seq, digest))
         };
         let uses_contract = source_contract.is_some()
             || source_right

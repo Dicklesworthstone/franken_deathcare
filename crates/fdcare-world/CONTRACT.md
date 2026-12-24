@@ -383,6 +383,24 @@
     cancellation. The v5 cell and combined summaries bind the calendar and
     latest linked credits while earlier summary functions and wire tags remain
     available. M0 supplies no availability certificate or agent authority.
+  - Deposits (140, exit 3) require an established account, exact account
+    currency and edition, and a nonzero evidence reference. Funeral preneed
+    takes a contract. Cemetery merchandise and services take a contract and
+    may also cite its right. Care and construction take an effective same-site
+    right. Construction binds the first project's ID for subsequent credits.
+    When a right names a contract, its purchaser must hold that right and
+    execution must precede or coincide with issue. Two explicit references
+    must describe the same sale. A contract must cover the credit in that
+    currency and edition, after execution and before a recorded termination.
+    Later termination cannot invalidate an accepted credit. Equal times
+    retain committed order. M0 has no cross-edition equivalence table.
+    `TrustEvent::opening_care_principal` encodes an observed Sim opening
+    endowment on an unused care account. With both references absent the
+    projection recomputes the exact opening from establishment, amount and
+    time. A zero net balance does not reopen this path. Linked references
+    remain observations. Only the funding kernel computes the amount due.
+    The v1 through v5 summaries retain their historical encodings. Compare
+    the complete projection for the new decision fields.
   - M0 contract cohorts accept two exact ASCII series. The quarterly trust series
     (`2026Q1-65_74-F-TRUST`) uses Q1 through Q4, a ten-year band starting in 5
     and `F` or `M`. The annual preneed series (`age-70-79-v2026-preneed`) uses

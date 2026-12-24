@@ -153,6 +153,14 @@
       cannot supply missing legal time. Cold replay reports the source cell,
       sequence and body digest for a space or linked-credit violation. The
       authenticated stream remains unchanged.
+    - A principal posting requires its own committed operation, an effective
+      time no later than the earliest possible registration and authenticated
+      reads of its account and all source cells at the preceding cut. This
+      includes the contract named by a right and empty heads for new sources.
+      Same-operation space and contract writes fold before the trust posting.
+      A source-free care opening is Sim only. Cold replay rejects an unowned
+      posting or missing source read with 140 (exit 3). Exact retries retain
+      the original receipt. A conflicting reuse refuses 231.
     - Contract admission checks the actual register frame before staging any member of a
       mixed operation, storing a chunked body or using a pre-stored CAS reference. The
       contract purpose, retention and protected label must match the typed event.
