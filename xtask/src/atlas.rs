@@ -601,7 +601,7 @@ impl Reader<'_> {
         Ok((
             same,
             format!(
-                "{{\"ok\":{same},\"expected\":{},\"listed\":{count},\"pages\":{pages}}}\n",
+                "{{\"ok\":{same},\"expected\":{},\"listed\":{count},\"pages\":{pages},\"same_sites\":{same}}}\n",
                 expected.len()
             ),
         ))
@@ -1300,8 +1300,8 @@ pub fn gaps_script() -> Script {
                 &[("/ok", JsonValue::Bool(false)), ("/differing_cells", JsonValue::Int(1))],
             ),
             refuse("neg-gaps-cursor", 2, 346),
-            step("search-state", Expect::ok(), &[("/ok", JsonValue::Bool(true))]),
-            step("search-kind", Expect::ok(), &[("/ok", JsonValue::Bool(true))]),
+            step("search-state", Expect::ok(), &[("/ok", JsonValue::Bool(true)), ("/same_sites", JsonValue::Bool(true))]),
+            step("search-kind", Expect::ok(), &[("/ok", JsonValue::Bool(true)), ("/same_sites", JsonValue::Bool(true))]),
             step(
                 "rules",
                 Expect::ok(),

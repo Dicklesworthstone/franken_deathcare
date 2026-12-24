@@ -534,7 +534,9 @@ fn timing_report(timings: &[Timing]) -> JsonValue {
 }
 
 /// What went wrong in a scenario, nothing when it passed, and what its steps dispatched.
-type Scenario = Result<(Vec<String>, Vec<Dispatch>), String>;
+/// What a scenario missed, what it dispatched, and the harness's reason with each failed step's
+/// last words, for standard error.
+type Scenario = Result<(Vec<String>, Vec<Dispatch>, Option<String>), String>;
 
 /// The first comparison a failed step missed, short enough for one line.
 fn miss(step: &StepRecord) -> String {
@@ -566,6 +568,8 @@ fn run_scenario(repo_root: &Path, name: &str, opts: &RunOptions) -> Scenario {
         .filter(|step| step.result == StepResult::Fail)
         .map(|step| format!("{name}/{}: {}", step.step, miss(step)))
         .collect();
+    let said = (outcome.effective_exit_code != 0)
+        .then(|| outcome.failure_message.clone().unwrap_or_default());
     if outcome.effective_exit_code == 0 {
         missed.clear();
     } else if missed.is_empty() {
@@ -574,7 +578,7 @@ fn run_scenario(repo_root: &Path, name: &str, opts: &RunOptions) -> Scenario {
             outcome.failure_message.unwrap_or_default()
         ));
     }
-    Ok((missed, seen))
+    Ok((missed, seen, said))
 }
 
 /// Every scenario, four at a time, in the order of [`SCENARIOS`]. Each has its own sandbox.
@@ -629,10 +633,14 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     let mut seen = Vec::new();
     let mut failed = Vec::new();
     let mut failures = Vec::new();
+    let mut said = String::new();
     for (name, outcome) in SCENARIOS.iter().zip(run_scenarios(repo_root, &opts)) {
-        let (missed, dispatches) = outcome?;
+        let (missed, dispatches, why) = outcome?;
         if !missed.is_empty() {
             failed.push(*name);
+        }
+        if let Some(why) = why {
+            said.push_str(&format!("{why}\n"));
         }
         failures.extend(missed);
         seen.extend(dispatches);
@@ -697,7 +705,7 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     Ok((
         i32::from(!ok || slow) * 8,
         stdout,
-        format!("fdcare blake3 {build}\n"),
+        format!("fdcare blake3 {build}\n{said}"),
     ))
 }
 

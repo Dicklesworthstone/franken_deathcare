@@ -2393,6 +2393,11 @@ pub fn m0_reads_core_e2e_script() -> Script {
                     ("/verb", s("ledger head")),
                     ("/anchor/heads/0/cell", s("CELL-CLAIM")),
                     ("/anchor/heads/1/cell", s("CELL-TAPE")),
+                    // Every provisioned cell, the empty one too, as `ledger verify` lists them.
+                    ("/data/cells/0", s("CELL-CASE")),
+                    ("/data/cells/1", s("CELL-CLAIM")),
+                    ("/data/cells/2", s("CELL-TAPE")),
+                    ("/data/empty_cells/0", s("CELL-CASE")),
                 ]),
             ),
             step(

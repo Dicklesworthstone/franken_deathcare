@@ -314,7 +314,12 @@ pub fn e2e_script() -> Script {
                 "open-sim-b",
                 expect_paths(
                     Expect::ok(),
-                    &[("/verb", s("world open")), ("/world/kind", s("sim")), ("/world/instance", s("W-b"))],
+                    &[
+                        ("/verb", s("world open")),
+                        ("/world/kind", s("sim")),
+                        ("/world/instance", s("W-b")),
+                        ("/data/world_context/id", s("sim:W-b")),
+                    ],
                 ),
             ),
             step(
@@ -322,7 +327,12 @@ pub fn e2e_script() -> Script {
                 "open-sim-a",
                 expect_paths(
                     Expect::ok(),
-                    &[("/verb", s("world open")), ("/world/kind", s("sim")), ("/world/instance", s("W-a"))],
+                    &[
+                        ("/verb", s("world open")),
+                        ("/world/kind", s("sim")),
+                        ("/world/instance", s("W-a")),
+                        ("/data/world_context/id", s("sim:W-a")),
+                    ],
                 ),
             ),
             step(

@@ -675,6 +675,14 @@ pub fn e2e_script() -> Script {
         Step::new(phase, argv.to_vec(), expect)
     };
     let holds = |phase: &str| step(phase, Expect::ok(), &[("/ok", JsonValue::Bool(true))]);
+    // Each read names the comparison of the command's answer that it rests on.
+    let answers = |phase: &str, facts: &[&str]| {
+        let facts: Vec<_> = std::iter::once("/ok")
+            .chain(facts.iter().copied())
+            .map(|fact| (fact, JsonValue::Bool(true)))
+            .collect();
+        step(phase, Expect::ok(), &facts)
+    };
     let refuses = |phase: &str, code: u16| {
         let exit = RefusalCatalog::embedded_m0()
             .exit_for_code(code)
@@ -702,11 +710,11 @@ pub fn e2e_script() -> Script {
                 Expect::ok(),
                 &[("/ok", JsonValue::Bool(true)), ("/provenance", s("Sim")), ("/figures", JsonValue::Int(79))],
             ),
-            holds("kat-19"),
-            holds("kat-33"),
-            holds("every-identity"),
-            holds("replay"),
-            holds("off-by-one"),
+            answers("kat-19", &["/every_row_as_published", "/eight_of_eight", "/two_gaps_stay_open"]),
+            answers("kat-33", &["/every_row_as_published", "/none_without_a_base"]),
+            answers("every-identity", &["/every_row_as_published", "/a_rounded_total_is_recorded"]),
+            answers("replay", &["/byte_identical"]),
+            answers("off-by-one", &["/recorded_as_a_residual", "/seven_of_eight"]),
             refuses("neg-wrong-total", 144),
             refuses("neg-gap-resized", 144),
             refuses("neg-swapped-base", 261),
