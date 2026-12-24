@@ -56,6 +56,10 @@
   - Rendering exposes known scalars or estimated intervals, and otherwise state-only
     views. Expired claims become stale at the explicit query time. Numeric requests
     without a known scalar refuse 700; all consumer-facing renders refuse 469.
+    `proptest:atlas-render` holds this over seeded random skeletons and requests, with
+    scenario overlays present; the 10,000-render gate is the same property at one seed.
+  - Main never links `fdcare-ingest`: a test walks the workspace lockfile's edges from every
+    main crate and refuses a planted ingest dependency.
   - `Atlas::site_claim(vintage, site, claim)` returns the immutable original claim only
     when that site references it through location, operator or a declared attribute.
     Missing snapshots refuse 235 and unrelated claims refuse 248. The accessor preserves

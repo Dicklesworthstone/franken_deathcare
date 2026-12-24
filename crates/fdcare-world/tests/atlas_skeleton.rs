@@ -1204,3 +1204,375 @@ fn a_vintage_in_parts_is_one_atlas() {
     let bytes = census.canonical_bytes();
     assert_eq!(fdcare_world::atlas::GapsCensus::decode(&bytes).unwrap(), census);
 }
+
+/// One generated attribute claim: a known point, a category, an unknown or an estimate carrying
+/// numbers, a not-observable reading with numbers, a point that expires a minute after capture,
+/// or a known interval wider than a point.
+fn generated_claim(site: SiteId, vintage: &VintageRef, attribute: &str, kind: u64, n: f64) -> Claim {
+    let mut input = claim_input(site, vintage, attribute);
+    let interval = |lo, hi, kind| Representation::Interval {
+        lo: Bound::Finite(lo),
+        hi: Bound::Finite(hi),
+        kind,
+    };
+    match kind {
+        0 => input.repr = interval(n, n, IntervalKind::Enclosure),
+        1 => {
+            input.repr = Representation::Category(CodeClass::new(
+                "synthetic-grade",
+                format!("grade-{}", n as u64 % 9),
+            ));
+        }
+        2 => {
+            input.epistemic = EpistemicStatus::KnownUnknown(KuKind::Parametric);
+            input.source_kind = LeafEvidenceSource::DeclaredAssumption;
+            input.repr = interval(n, n + 6_000.0, IntervalKind::Manski);
+        }
+        3 => {
+            input.source_kind = LeafEvidenceSource::UncalibratedModel;
+            input.repr = interval(n, n + 10.0, IntervalKind::Credible { level_bps: 9_000 });
+        }
+        4 => {
+            input.absence = Some(AbsenceClass::A0NotLooked);
+            input.repr = interval(n, n + 6_000.0, IntervalKind::Manski);
+        }
+        5 => {
+            input.repr = interval(n, n, IntervalKind::Enclosure);
+            input.validity = Validity::new(
+                instant(1_700_000_000),
+                instant(1_700_000_060),
+                AoaStatus::Inside,
+                "synthetic-atlas",
+            );
+        }
+        _ => input.repr = interval(n, n + 1.0, IntervalKind::Enclosure),
+    }
+    Claim::derive_leaf(input).unwrap()
+}
+
+/// `proptest:atlas-render` (BD-043). For seeded random skeletons and random render requests, a
+/// rendered number is always backed by a known claim, an estimate shows only its interval, every
+/// other state shows no number at all, a scalar read answers only a known point, the access state
+/// is the catalog's, and scenario overlays change no factual render. The 10,000-render gate is
+/// this property at one fixed seed.
+#[test]
+fn proptest_atlas_render_numbers_only_ever_come_from_known_claims() {
+    const SKELETONS: u64 = 48;
+    const REQUESTS: usize = 300;
+    const ATTRIBUTES: [&str; 4] = ["capacity", "acreage", "chapel-seats", "undeclared"];
+    let sinks = [
+        RenderSink::StaffConsole,
+        RenderSink::OwnerReport,
+        RenderSink::AgentEnvelope,
+        RenderSink::ConsumerFacing,
+    ];
+    // Inside every validity; past the one-minute ones; past all of them.
+    let instants = [1_700_000_030, 1_700_003_600, 1_700_200_000].map(instant);
+    let mut rng = 0x0043_a71a_5eed_0001_u64;
+    let mut next = |n: u64| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng % n
+    };
+    let mut states = BTreeMap::new();
+    let (mut numeric, mut points, mut scalars, mut overlays) = (0, 0, 0, 0);
+    let mut refusals = BTreeSet::new();
+    for skeleton in 0..SKELETONS {
+        let vintage = VintageRef::mint(&format!("synthetic-prop-{skeleton}")).unwrap();
+        let source = source(&vintage);
+        let count = 1 + next(24);
+        let mut claims = BTreeMap::new();
+        let mut sites = Vec::new();
+        for index in 0..count {
+            let id = SiteId::mint(index + 1);
+            let mut location = claim_input(id, &vintage, "location");
+            location.repr = Representation::Category(CodeClass::new(
+                "synthetic-location",
+                format!("site-{index}"),
+            ));
+            let location = Claim::derive_leaf(location).unwrap();
+            let loc = location.id();
+            claims.insert(loc, location);
+            let mut attrs = BTreeMap::new();
+            for attribute in &ATTRIBUTES[..3] {
+                if next(3) == 0 {
+                    continue;
+                }
+                let claim = generated_claim(id, &vintage, attribute, next(7), (1 + next(5_000)) as f64);
+                attrs.insert(
+                    (*attribute).to_owned(),
+                    AttributeRef {
+                        claim: claim.id(),
+                        source: source.source.clone(),
+                    },
+                );
+                claims.insert(claim.id(), claim);
+            }
+            sites.push(CoreSiteRecord {
+                id,
+                kind: SiteKind::FuneralEstablishment,
+                source_vintage: vintage.clone(),
+                source: source.source.clone(),
+                loc,
+                operator: None,
+                attrs,
+            });
+        }
+        let catalog = AssetbaseCatalog::new(vec![source.clone()]).unwrap();
+        let core = AssetbaseCore::build_vintage(sites, &catalog, producer()).unwrap();
+        let mut atlas = Atlas::new(world()).unwrap();
+        atlas
+            .import_core(
+                vintage.clone(),
+                &core.manifest_bytes(),
+                core.digest(),
+                core.content(),
+                &catalog,
+                &claims,
+            )
+            .unwrap();
+        let requests: Vec<_> = (0..REQUESTS)
+            .map(|_| {
+                (
+                    SiteId::mint(1 + next(count + 2)),
+                    ATTRIBUTES[next(4) as usize],
+                    sinks[next(4) as usize],
+                    instants[next(3) as usize],
+                )
+            })
+            .collect();
+        let render_all = |atlas: &Atlas| -> Vec<_> {
+            requests
+                .iter()
+                .map(|(site, attribute, sink, at)| {
+                    (
+                        atlas
+                            .render_attribute(&vintage, *site, attribute, *at, *sink)
+                            .map_err(|e| e.code()),
+                        atlas
+                            .known_number(&vintage, *site, attribute, *at, *sink)
+                            .map_err(|e| e.code()),
+                    )
+                })
+                .collect()
+        };
+        let factual = render_all(&atlas);
+        for ((site, attribute, sink, at), (view, scalar)) in requests.iter().zip(&factual) {
+            let record = core.sites().iter().find(|record| record.id == *site);
+            let declared = record.and_then(|record| record.attrs.get(*attribute));
+            let refused = if *sink == RenderSink::ConsumerFacing {
+                Some(469)
+            } else if record.is_none() {
+                Some(248)
+            } else if declared.is_none() {
+                Some(700)
+            } else {
+                None
+            };
+            if let Some(code) = refused {
+                assert_eq!(view.as_ref().unwrap_err(), &code);
+                assert_eq!(scalar.as_ref().unwrap_err(), &code);
+                refusals.insert(code);
+                continue;
+            }
+            let claim = &claims[&declared.unwrap().claim];
+            let state = match claim.state() {
+                KnowledgeState::Known | KnowledgeState::Estimated if !claim.validity().contains(*at) => {
+                    KnowledgeState::Stale
+                }
+                state => state,
+            };
+            let view = view.as_ref().unwrap();
+            *states.entry(format!("{state:?}")).or_insert(0_u64) += 1;
+            assert_eq!(view.state, state);
+            assert_eq!(view.claim, claim.id());
+            assert_eq!(view.access, source.access);
+            let bounds = match claim.repr() {
+                Representation::Interval {
+                    lo: Bound::Finite(lo),
+                    hi: Bound::Finite(hi),
+                    ..
+                } => Some((*lo, *hi)),
+                _ => None,
+            };
+            match &view.value {
+                AttributeValue::Point(value) => {
+                    assert_eq!(state, KnowledgeState::Known, "a point from a {state:?} claim");
+                    assert_eq!(bounds, Some((*value, *value)));
+                    numeric += 1;
+                    points += 1;
+                }
+                AttributeValue::Interval { lo, hi, .. } => {
+                    assert!(
+                        matches!(state, KnowledgeState::Known | KnowledgeState::Estimated),
+                        "an interval from a {state:?} claim"
+                    );
+                    let (Bound::Finite(lo), Bound::Finite(hi)) = (lo, hi) else {
+                        panic!("generated bounds are finite");
+                    };
+                    assert_eq!(bounds, Some((*lo, *hi)));
+                    assert!(lo < hi, "a known point renders as a point");
+                    numeric += 1;
+                }
+                AttributeValue::Category(code) => {
+                    assert_eq!(state, KnowledgeState::Known);
+                    assert!(matches!(claim.repr(), Representation::Category(own) if own == code));
+                }
+                AttributeValue::Exact(_) => panic!("no projected claim was generated"),
+                AttributeValue::State(shown) => assert_eq!(*shown, state),
+            }
+            if !matches!(state, KnowledgeState::Known | KnowledgeState::Estimated) {
+                assert_eq!(view.value, AttributeValue::State(state));
+            }
+            match (state, bounds) {
+                (KnowledgeState::Known, Some((lo, hi))) if lo == hi => {
+                    assert_eq!(scalar, &Ok(lo));
+                    scalars += 1;
+                }
+                _ => assert_eq!(scalar, &Err(700)),
+            }
+        }
+
+        // INV-ATLAS-11: planted scenario values are live in their overlay and absent from every
+        // factual render, which stays exactly what it was before the overlays existed.
+        let overlay = ScenarioId::mint(&format!("synthetic-prop-overlay-{skeleton}")).unwrap();
+        let mut planted = 0;
+        for site in core.sites() {
+            for (attribute, reference) in &site.attrs {
+                if next(4) != 0 {
+                    continue;
+                }
+                let value = 777_000.0 + planted as f64;
+                let mut input = claim_input(site.id, &vintage, attribute);
+                input.family = MeasurandFamily::Scenario {
+                    overlay: overlay.clone(),
+                    of: Some(reference.claim),
+                };
+                input.source_kind = LeafEvidenceSource::DeclaredAssumption;
+                input.repr = Representation::Interval {
+                    lo: Bound::Finite(value),
+                    hi: Bound::Finite(value),
+                    kind: IntervalKind::Enclosure,
+                };
+                atlas
+                    .add_scenario(
+                        overlay.clone(),
+                        vintage.clone(),
+                        site.id,
+                        attribute.clone(),
+                        Claim::derive_leaf(input).unwrap(),
+                    )
+                    .unwrap();
+                let pair = atlas
+                    .render_scenario(
+                        &overlay,
+                        &vintage,
+                        site.id,
+                        attribute,
+                        instants[0],
+                        RenderSink::AgentEnvelope,
+                    )
+                    .unwrap();
+                assert!(
+                    matches!(pair.scenario.value, AttributeValue::Interval { lo: Bound::Finite(lo), .. } if lo == value),
+                    "the overlay shows its planted value: {:?}",
+                    pair.scenario.value
+                );
+                assert_eq!(
+                    atlas
+                        .render_attribute(&vintage, site.id, attribute, instants[0], RenderSink::AgentEnvelope)
+                        .ok(),
+                    Some(pair.factual.clone())
+                );
+                planted += 1;
+            }
+        }
+        let after = render_all(&atlas);
+        // Generated factual values stay below 11,011, so equality also rules out every planted one.
+        assert_eq!(after, factual, "skeleton {skeleton}: an overlay changed a factual render");
+        overlays += planted;
+    }
+    // Coverage, so that none of the checks above held vacuously.
+    for state in ["Known", "Estimated", "Unknown", "NotObservable", "Stale"] {
+        assert!(states.get(state).copied().unwrap_or(0) > 0, "no {state} render in {states:?}");
+    }
+    assert!(numeric > 0 && points > 0 && scalars > 0 && overlays > 0);
+    assert_eq!(refusals, BTreeSet::from([248, 469, 700]));
+}
+
+/// Every main crate that reaches an `fdcare-ingest*` package through the lockfile's edges.
+fn ingest_reach(lock: &str) -> Vec<String> {
+    let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for block in lock.split("[[package]]").skip(1) {
+        let Some(name) = block
+            .lines()
+            .find_map(|line| line.strip_prefix("name = \""))
+            .and_then(|rest| rest.strip_suffix('"'))
+        else {
+            continue;
+        };
+        let dependencies = block
+            .split_once("dependencies = [")
+            .map(|(_, rest)| rest.split_once(']').map_or(rest, |(list, _)| list))
+            .unwrap_or("");
+        edges.insert(
+            name.to_owned(),
+            dependencies
+                .split(',')
+                .filter_map(|entry| entry.trim().trim_matches('"').split(' ').next())
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
+    let main = [
+        "fdcare-core",
+        "fdcare-claim",
+        "fdcare-ledger",
+        "fdcare-runtime",
+        "fdcare-law",
+        "fdcare-world",
+        "fdcare-gym",
+        "fdcare-sealer",
+        "fdcare-cli",
+    ];
+    assert!(main.iter().all(|name| edges.contains_key(*name)), "the lockfile lists every main crate");
+    main.iter()
+        .filter(|start| {
+            let mut seen = BTreeSet::new();
+            let mut stack = vec![(**start).to_owned()];
+            while let Some(name) = stack.pop() {
+                if name.starts_with("fdcare-ingest") {
+                    return true;
+                }
+                if seen.insert(name.clone()) {
+                    stack.extend(edges.get(&name).into_iter().flatten().cloned());
+                }
+            }
+            false
+        })
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
+/// `unit:fdcare-world::atlas`: main does not link fdcare-ingest. The workspace lockfile names every
+/// package a main crate can link; no main crate reaches an ingest crate through it. The planted
+/// control gives fdcare-world that edge, and every main crate built on it must then be caught.
+#[test]
+fn main_does_not_link_the_ingest_closure() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    assert!(!lock.contains("name = \"fdcare-ingest"));
+    assert_eq!(ingest_reach(&lock), Vec::<String>::new());
+    let world = "name = \"fdcare-world\"\n";
+    let at = lock.find(world).unwrap();
+    let list = at + lock[at..].find("dependencies = [\n").unwrap() + "dependencies = [\n".len();
+    let mut planted = lock.clone();
+    planted.insert_str(list, " \"fdcare-ingest\",\n");
+    planted.push_str("\n[[package]]\nname = \"fdcare-ingest\"\nversion = \"0.1.0\"\n");
+    let reach = ingest_reach(&planted);
+    assert!(reach.contains(&"fdcare-world".to_owned()), "{reach:?}");
+    assert!(reach.contains(&"fdcare-cli".to_owned()), "{reach:?}");
+    assert!(!reach.contains(&"fdcare-core".to_owned()), "{reach:?}");
+}
