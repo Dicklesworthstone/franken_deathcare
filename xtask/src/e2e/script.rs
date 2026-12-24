@@ -7426,6 +7426,7 @@ pub fn registered_scripts() -> Vec<Script> {
         crate::wp11::e2e_script(),
         wp13_m0_e2e_script(),
         register_operation_retry(),
+        crate::wp13::restart::script(),
         wp14_m0_e2e_script(),
         wp37_m0_e2e_script(),
         m0_evidence_claims_script(),

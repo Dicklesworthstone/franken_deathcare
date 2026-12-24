@@ -90,7 +90,8 @@ pub fn seed(dir: &Path) -> Result<String, String> {
     provision(dir, None)
 }
 
-fn provision(dir: &Path, late_recovery: Option<bool>) -> Result<String, String> {
+/// Provision just the private Sim partition, before any observations.
+pub(crate) fn create_empty(dir: &Path) -> Result<FilesystemStore, String> {
     if dir.join("ledger").exists() {
         return Err("partition already provisioned in this directory".into());
     }
@@ -107,9 +108,13 @@ fn provision(dir: &Path, late_recovery: Option<bool>) -> Result<String, String> 
         .collect();
     fs::write(dir.join("keys.toml"), key_file).map_err(err)?;
     let tenant = TenantId::mint(TENANT).map_err(err)?;
-    let identity = StoreIdentity::new(selector.world().clone(), tenant.clone());
-    let mut store =
-        FilesystemStore::create(&dir.join("ledger"), identity, cell_keys()).map_err(err)?;
+    let identity = StoreIdentity::new(selector.world().clone(), tenant);
+    FilesystemStore::create(&dir.join("ledger"), identity, cell_keys()).map_err(err)
+}
+
+fn provision(dir: &Path, late_recovery: Option<bool>) -> Result<String, String> {
+    let mut store = create_empty(dir)?;
+    let tenant = TenantId::mint(TENANT).map_err(err)?;
     let mut engine = RegisterLedgerEngine::new(WorldKind::Sim, tenant, EPOCH);
     let mut events = s0_events_through_cooler_full()?;
     let move_event = late_recovery.and_then(|_| events.pop());

@@ -97,6 +97,7 @@ use fdcare_world::registers::{
 use crate::e2e::log::{JsonValue, parse_json};
 
 mod funding;
+pub(crate) mod restart;
 
 /// Default pinned Sim world id for `e2e:wp-13-m0`.
 pub const WP13_DEFAULT_WORLD_ID: &str = "sim-wp13-m0-001";
@@ -150,6 +151,7 @@ pub fn wp13_usage() -> &'static str {
        contract-cohort\n\
        space-calendar\n\
        register-operation-retry\n\
+       register-restart-m0 <phase>\n\
        bd050-custody --registers <rel> [--out <rel>] [--give-leg-out <rel>] [--omit-output]\n\
        fdcare-why --code <u16>\n\
        neg-tampered-give-342 --registers <rel> --custody <rel> --give-leg <rel>\n\
@@ -214,6 +216,9 @@ pub fn execute_wp13_subcommand_in_sandbox(
     }
 
     match step {
+        "register-restart-m0" => {
+            restart::execute(rest, repo_root, world_dir, &effective_world, seed, fdcare_bin)
+        }
         "register-operation-retry" => match check_register_retry(world_dir, repo_root, seed) {
             Ok(report) => (0, format!("{report}\n"), String::new()),
             Err(err) => catalog_refusal_json(526, &err.to_string(), &[]),
@@ -284,6 +289,9 @@ pub fn execute_wp13_subcommand_in_sandbox(
 struct Wp13FsStore {
     root: PathBuf,
     key_seed: Vec<u8>,
+    // Only the cross-store restart trial binds the same concrete Sim
+    // partition as the native store. Preserve historical WP-13 journals.
+    partition: Option<(WorldRef, TenantId)>,
     leases: BTreeMap<(WorldKind, CellId, u64), u64>,
     next_lease_token: u64,
 }
@@ -295,6 +303,7 @@ impl Wp13FsStore {
         Ok(Self {
             root,
             key_seed: key_seed.to_vec(),
+            partition: None,
             leases: BTreeMap::new(),
             next_lease_token: 1,
         })
@@ -373,6 +382,10 @@ impl Wp13FsStore {
 }
 
 impl Store for Wp13FsStore {
+    fn journal_partition(&self) -> Option<(&WorldRef, &TenantId)> {
+        self.partition.as_ref().map(|(world, tenant)| (world, tenant))
+    }
+
     fn put_cas_object(
         &mut self,
         world: WorldKind,

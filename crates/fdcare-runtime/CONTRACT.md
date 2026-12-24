@@ -232,6 +232,16 @@
     A changed credit under the first identity must refuse 231 even with a fresh basis. The filesystem
     store supplies its full authenticated world and tenant to the sequencer. Separate OS handles exercise
     contention before journal acquisition, after durable commitment and during recovery at every cut.
+  - `fdcare-lab --register-restart-m0 <phase> <dir> [reference]` runs one fixed Sim phase
+    per process on the `sim:W-custody` partition. Only `seed` creates a directory. The
+    clean arm commits the five-register operation without delivering its reply. The fault
+    arm first persists half of that operation's real journal frame and recovers the last
+    committed prefix. A second interruption stops after eight of twelve cell writes.
+    Reopening must refuse a partial projection and an incomplete retry. Recovery publishes
+    the four missing writes exactly once. A historical retry must recover the same decision
+    even after a third operation. The lab accepts no event bytes or authority from callers.
+    Its synthetic act references demonstrate M0 behavior only. The resulting replay
+    certificate covers all 32 records, including the three journal decisions.
   - `fdcare-lab --m0-reads-seed <dir> <registries>` (BD-058, binary-private module `lab/m0_reads.rs`): provisions
     the Sim partition `e2e:m0-reads-core` reads, since `xtask` never links this crate (`INV-CX-1`). It writes
     `catalog.toml` (`sim:W-reads`), `keys.toml`, a `FilesystemStore` partition holding the real §10.4 week-1 tape

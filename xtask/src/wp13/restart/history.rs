@@ -1,192 +1,258 @@
-//! Synthetic observations only. Neither store invents a missing performed act.
-
+//! Independent predictions and the WP-13 filesystem arm. No laboratory or
+//! CLI result can supply a missing prediction or an expected refusal.
+use super::expected::Expected;
+use super::inputs::{DEFECTS, History, SEED, at, input_id};
 use super::*;
-use fdcare_world::registers::SimMaturityEvidence;
+use fdcare_ledger::ledger::SequencedCommitReceipt;
 
-pub(super) const SEED: u64 = 185;
-pub(super) const BASE: i64 = 1_796_083_200;
-pub(super) const SITE: u64 = 10;
-pub(super) const ACCOUNT: u64 = 900;
-pub(super) const CONTRACT: u64 = 501;
-pub(super) const RIGHT: u64 = 7001;
-pub(super) const COHORT: &str = "2026Q1-65_74-F-TRUST";
-pub(super) const DEFECTS: [(&str, u16, u8); 6] = [
-    ("holder", 120, 3),
-    ("overdue", 122, 3),
-    ("cohort", 175, 7),
-    ("match", 179, 3),
-    ("right", 140, 3),
-    ("draw", 142, 3),
-];
+pub(super) const MARKER: &str = "2026Q1-65_74-F-TRUST-private";
+const TENANT: &str = "operator-custody";
 
-pub(super) fn at(hour: i64) -> DcInstant {
-    DcInstant::from_micros((BASE + hour * 3600) * 1_000_000)
+pub(super) struct Trial {
+    pub events: History,
+    pub prefix: Expected,
+    pub settled: Expected,
+    pub recovered: Expected,
 }
 
-pub(super) fn case(n: u64) -> ProviderCaseId {
-    ProviderCaseId::new(OperatorId::mint(1), CaseId::mint(n))
-}
-
-pub(super) fn grave() -> SpaceId {
-    SpaceId::new(SiteId::mint(SITE), SectionId::mint(2), 14)
-}
-
-fn location(n: u64, refrigerated: bool) -> CustodyLocation {
-    CustodyLocation { site: SiteId::mint(SITE), bay: ResourceId::mint(n), refrigerated }
-}
-
-pub(super) struct History {
-    pub prefix: Vec<P>,
-    pub settle: Vec<P>,
-    pub recovery: Vec<P>,
-}
-
-impl History {
+impl Trial {
     pub fn new() -> ResultOf<Self> {
-        let site = SiteId::mint(SITE);
-        let contract = ContractId::mint(CONTRACT);
-        let trust = TrustId::mint(ACCOUNT);
-        let right = RightId::mint(RIGHT);
-        let edition = EditionId::mint("ED-US-TX-2026-V1")?;
-        let act = |tag: &[u8], n| sim_digest(tag, SEED, n);
-        let unit = RemainsUnitId::mint(101);
-        let tag = sim_tag_digest(SEED, 101);
-        let space = grave();
-        let mut prefix = Vec::new();
-        for n in 1..=3 {
-            prefix.push(P::Case(CaseEvent::OpenEpisode {
-                provider_case: case(n), site, decedent: sim_decedent_key(SEED,n),
-                channel: CaseChannel::AtNeed, authorizing_role: sim_role("authorizing_agent"), opened_at: at(0),
-            }));
-        }
-        prefix.extend([
-            P::Space(SpaceEvent::DevelopSpace { space, capacity: 1, project_id: 185, at: at(0) }),
-            P::Space(SpaceEvent::DesignateSaleable { space, act_ref: act(b"saleable",1), at: at(1) }),
-            P::Trust(TrustEvent::EstablishTrust {
-                trust, kind: TrustKindTag::PerpetualCare, site, edition: edition.clone(),
-                trustee_role: sim_role("trustee"), currency: FaUnitRef::usd(), at: at(0),
-            }),
-            P::Trust(TrustEvent::RecordIncomeOrGain {
-                trust, signed_amount: Money::from_minor(FaUnitRef::usd(),4_000),
-                flow_source_digest: act(b"care-income",1), at: at(2),
-            }),
-            P::Custody(CustodyEvent::RegisterCoolerCapacity { site, rated_bays: 4, at: at(0) }),
-        ]);
-        for n in 1..=3 {
-            prefix.push(P::Custody(CustodyEvent::IntakeUnit {
-                event_id: LineageEventId::mint(n), unit: RemainsUnitId::mint(100+n),
-                provider_case: case(n), decedent: sim_decedent_key(SEED,n), form: RemainsForm::Body,
-                tag: sim_tag_digest(SEED,100+n), location: location(n,n==2), holder: sim_role("intake"),
-                destination_digest: None, stage1_act_ref: act(b"intake",n), at: at(0),
-            }));
-        }
-        for (id, start, from, to) in [
-            (1,1,"intake","transport"),
-            (3,3,"transport","director"),
-        ] {
-            let occurrence = OccurrenceId::mint(id);
-            prefix.extend([
-                P::Custody(CustodyEvent::RecordGiveLeg {
-                    leg_id: CustodyLegId::mint(id), occurrence, unit, tag,
-                    from_holder: sim_role(from), to_holder: sim_role(to), from_location: location(1,false),
-                    at: at(start), countersign_by: at(start+1),
-                }),
-                P::Custody(CustodyEvent::RecordReceiveLeg {
-                    leg_id: CustodyLegId::mint(id+1), occurrence, unit, tag,
-                    receiver_holder: sim_role(to), to_location: location(1,false), at: at(start+1),
-                }),
-            ]);
-        }
-        let decedent = sim_decedent_key(SEED,1);
-        let beneficiary = sim_party_key(SEED,2);
-        let purchaser = sim_party_key(SEED,1);
-        let provider_case = case(1);
-        let occurrence = OccurrenceId::mint(10);
-        let act_ref = act(b"performed-match",1);
-        let release_act_ref = act(b"interment",1);
-        // Canonical cross-cell order: case, space, contract, trust, custody.
-        let settle = vec![
-            P::Case(CaseEvent::UpdateStatus {
-                provider_case, status: CaseEpisodeStatus::DispositionScheduled, recorded_at: at(5),
-            }),
-            P::Space(SpaceEvent::IssueRight {
-                right, space, holder: purchaser, contract: Some(contract), slots: 1,
-                act_ref: act(b"sale",1), at: at(3),
-            }),
-            P::Space(SpaceEvent::RecordInterment {
-                right, space, unit, provider_case, slot_index: 0, stage2_tag: tag, release_act_ref, at: at(7),
-            }),
-            P::Contract(ContractEvent::ExecuteContract {
-                contract, operator: OperatorId::mint(1), purchaser, beneficiary, edition: edition.clone(),
-                price_list: PriceListDigest::from_digest(act(b"gpl",1)), contract_total: usd_positive(500_000),
-                cohort: CohortKey::mint(COHORT)?, act_ref: act(b"contract",1), at: at(1),
-            }),
-            P::Contract(ContractEvent::RecordPayment {
-                contract, payment_id: 1, amount: usd_positive(500_000), at: at(2), deposit_due_at: at(24*30+2),
-            }),
-            P::Contract(ContractEvent::ObserveSimMaturity(SimMaturityEvidence {
-                contract, beneficiary, provider_case, decedent, occurrence, evidence_ref: act(b"match",1),
-                act_ref, performed_at: at(4),
-            })),
-            P::Contract(ContractEvent::RecordMaturityMatch {
-                contract, provider_case, decedent, occurrence, attested_act_ref: Some(act_ref), at: at(5),
-            }),
-            P::Trust(TrustEvent::RecordDeposit {
-                trust, source_contract: Some(contract), source_right: Some(right), amount: usd_positive(125_000),
-                edition, computed_digest: act(b"observed-care-deposit",1), at: at(6),
-            }),
-            P::Trust(TrustEvent::RecordDistribution {
-                trust, amount: usd_positive(2_500), act_ref: act(b"distribution",1), at: at(7),
-            }),
-            P::Custody(CustodyEvent::MoveStorage {
-                unit, tag, holder: sim_role("director"), to_location: location(1,true),
-                holding_limit_hours: 24, at: at(5),
-            }),
-            P::Custody(CustodyEvent::RecordStage2Identity {
-                unit, tag, act_ref: act(b"stage2",1), at: at(6),
-            }),
-            P::Custody(CustodyEvent::InterUnit {
-                unit, space, tag, holding_limit_hours: 24, release_act_ref, at: at(7),
-            }),
-        ];
-        // A physical recovery of unit 103 is retained even though the same
-        // delay would have refused a proposed move of 101 above.
-        let discrepancy_id = DiscrepancyId::mint(185);
-        let unit = RemainsUnitId::mint(103);
-        let recovery = vec![
-            P::Custody(CustodyEvent::OpenDiscrepancy {
-                discrepancy_id, unit, kind: DiscrepancyKind::RestoreGap, at: at(23),
-            }),
-            P::Custody(CustodyEvent::CloseDiscrepancy {
-                discrepancy_id, unit, restored_holder: None, restored_location: Some(location(4,true)),
-                act_ref: act(b"observed-recovery",3), at: at(25),
-            }),
-        ];
-        Ok(Self { prefix, settle, recovery })
-    }
-
-    pub fn change(&self, defect: &str) -> ResultOf<Vec<P>> {
-        let mut events = self.settle.clone();
-        for event in &mut events {
-            match (defect, event) {
-                ("holder", P::Custody(CustodyEvent::MoveStorage { at: when, .. })) => *when = at(3),
-                ("overdue", P::Custody(CustodyEvent::MoveStorage { at: when, .. })) => *when = at(25),
-                ("cohort", P::Contract(ContractEvent::ExecuteContract { cohort, .. })) =>
-                    *cohort = CohortKey::mint("2026Q1-65_74-F-TRUST-private")?,
-                ("match", P::Contract(ContractEvent::RecordMaturityMatch { occurrence, .. })) =>
-                    *occurrence = OccurrenceId::mint(11),
-                ("right", P::Trust(TrustEvent::RecordDeposit { source_right, .. })) =>
-                    *source_right = Some(RightId::mint(RIGHT+1)),
-                ("draw", P::Trust(TrustEvent::RecordDistribution { amount, .. })) =>
-                    *amount = usd_positive(4_001),
-                ("conflict", P::Trust(TrustEvent::RecordDeposit { amount, .. })) =>
-                    *amount = usd_positive(125_001),
-                _ => {}
+        let events = History::new()?;
+        let prefix = Expected::default()
+            .next(&events.prefix)
+            .map_err(|_| "invalid starting state")?;
+        let mut distinct = BTreeSet::from([input_id(&events.settle)]);
+        for (defect, code, _) in DEFECTS {
+            let proposal = events.change(defect)?;
+            if prefix.next(&proposal).err() != Some(code) || !distinct.insert(input_id(&proposal)) {
+                return Err(format!("independent refusal prediction failed for {defect}").into());
             }
         }
-        if self.settle.iter().zip(&events).filter(|(a,b)| a!=b).count() != 1 {
-            return Err("restart counterexample must change just one event".into());
+        // Changed bytes must be independently legal under a new identity.
+        let alternative = events.change("conflict")?;
+        if prefix.next(&alternative).is_err() || !distinct.insert(input_id(&alternative)) {
+            return Err("conflict is not an independent valid proposal".into());
         }
-        Ok(events)
+        let settled = prefix
+            .next(&events.settle)
+            .map_err(|_| "invalid settlement")?;
+        let recovered = settled
+            .next(&events.recovery)
+            .map_err(|_| "invalid recovery")?;
+        Ok(Self {
+            events,
+            prefix,
+            settled,
+            recovered,
+        })
+    }
+
+    pub fn expected(&self, n: usize) -> ResultOf<&Expected> {
+        match n {
+            1 => Ok(&self.prefix),
+            2 => Ok(&self.settled),
+            3 => Ok(&self.recovered),
+            _ => Err("unknown register cut".into()),
+        }
+    }
+
+    // Challenge the same comparison used on the real replay below. One
+    // omitted physical event changes the cut. A different trustee can
+    // preserve the summary and the counts, but never the complete state.
+    pub fn challenge(&self, anchor: &Anchor, actual: &WorldRegisterProjection) -> ResultOf<()> {
+        let mut omitted = History::new()?;
+        if !matches!(
+            omitted.settle.pop(),
+            Some(P::Custody(CustodyEvent::InterUnit { .. }))
+        ) || self.prefix.next(&omitted.settle).is_ok()
+            || self.settled.matches(anchor, &omitted.projected(2)?)
+        {
+            return Err("accepted an interment with no custody event".into());
+        }
+        let mut stale = History::new()?;
+        for event in &mut stale.prefix {
+            if let P::Trust(TrustEvent::EstablishTrust { trustee_role, .. }) = event {
+                *trustee_role = RoleId::mint("other_trustee")?;
+            }
+        }
+        let old = stale.projected(2)?;
+        if actual.state_digest() != old.state_digest()
+            || actual.applied_per_cell != old.applied_per_cell
+            || actual.compare_state(&old) != Err(RegisterCellKind::Trust)
+        {
+            return Err("could not distinguish stale summary from complete state".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn op(n: u64) -> OperationId {
+    OperationId::from_seed_and_step(SEED, n)
+}
+
+pub(super) struct Control<'a> {
+    pub path: PathBuf,
+    pub trial: &'a Trial,
+}
+
+fn engine() -> ResultOf<RegisterLedgerEngine> {
+    Ok(RegisterLedgerEngine::new(
+        WorldKind::Sim,
+        TenantId::mint(TENANT)?,
+        1,
+    ))
+}
+
+fn recorded(hour: i64) -> RecordTime {
+    sim_record_time(at(hour).as_micros())
+}
+
+impl Control<'_> {
+    fn open(&self) -> ResultOf<Wp13FsStore> {
+        let mut store = Wp13FsStore::open(self.path.clone(), &derive_key_seed(SEED))?;
+        let selector = fdcare_world::binding::WorldSelector::parse(crate::m0_reads_custody::WORLD)?;
+        store.partition = Some((selector.world().clone(), TenantId::mint(TENANT)?));
+        Ok(store)
+    }
+
+    pub fn check(&self, n: usize) -> ResultOf<Anchor> {
+        let mut store = self.open()?;
+        let reader = engine()?;
+        let mut sink = NoopTraceSink;
+        reader.verify_all_cells(&mut store, &mut sink)?;
+        let anchor = reader.snapshot_anchor(&mut store, &mut sink)?;
+        let (result, view) = reader.verify_bit_identical_replay(&mut store, &anchor, &mut sink)?;
+        let expected = self.trial.expected(n)?;
+        if view.high_water_mark.to_anchor_ref()? != anchor.to_anchor_ref()?
+            || result.replayed_records != expected.records()
+            || !expected.matches(&anchor, &view.state)
+        {
+            return Err(format!("WP-13 replay disagrees with independent cut {n}").into());
+        }
+        view.state
+            .compare_state(&self.trial.events.projected(n)?)
+            .map_err(|cell| format!("WP-13 state differs in {}", cell.canonical_id()))?;
+        if n == 2 {
+            self.trial.challenge(&anchor, &view.state)?;
+        }
+        Ok(anchor)
+    }
+
+    pub fn commit(&self, n: usize) -> ResultOf<Anchor> {
+        let h = &self.trial.events;
+        let (events, hour) = match n {
+            1 if !self.path.exists() => (&h.prefix, 4),
+            2 => (&h.settle, 8),
+            3 => (&h.recovery, 25),
+            _ => return Err("invalid restart operation or reused directory".into()),
+        };
+        let receipt = engine()?.commit_batch(
+            &mut self.open()?,
+            op(u64::try_from(n)?),
+            events,
+            recorded(hour),
+            &mut NoopTraceSink,
+        )?;
+        let anchor = self.check(n)?;
+        if receipt.published_records.len() != events.len()
+            || receipt.journal_entry.seq + 1 != u64::try_from(n)?
+            || anchor.hwm(CellId::OperationJournal)
+                != Some((receipt.journal_entry.seq, receipt.opj_record.digest))
+        {
+            return Err("wrong WP-13 receipt after cold reopen".into());
+        }
+        Ok(anchor)
+    }
+
+    pub fn refuse(&self, name: &str) -> ResultOf<(u16, u8)> {
+        let before = self.check(1)?;
+        let files = cohort_store_files(&self.path, MARKER)?;
+        let proposal = self.trial.events.change(name)?;
+        let Err(err) = engine()?.commit_batch(
+            &mut self.open()?,
+            op(2),
+            &proposal,
+            recorded(8),
+            &mut NoopTraceSink,
+        ) else {
+            return Err(format!("expected WP-13 refusal for {name}").into());
+        };
+        match (&err, name) {
+            (
+                RegisterLedgerError::Ledger(LedgerRefusal::CohortKeyPiiField { at: None }),
+                "cohort",
+            ) => {}
+            (RegisterLedgerError::Domain(_), name) if name != "cohort" => {}
+            _ => {
+                return Err(
+                    format!("wrong WP-13 refusal layer for {name} (code {})", err.code()).into(),
+                );
+            }
+        }
+        if err.to_string().contains(MARKER) {
+            return Err("WP-13 refusal echoed the rejected cohort".into());
+        }
+        if before != self.check(1)? || files != cohort_store_files(&self.path, MARKER)? {
+            return Err("WP-13 refusal changed a committed file or a control case".into());
+        }
+        Ok((err.code(), err.exit_code()))
+    }
+
+    pub fn retry(&self, n: usize) -> ResultOf<SequencedCommitReceipt> {
+        let before = self.check(n)?;
+        let files = cohort_store_files(&self.path, MARKER)?;
+        let events = &self.trial.events;
+        if n == 3 {
+            let independent = engine()?.commit_batch(
+                &mut self.open()?,
+                op(3),
+                &events.recovery,
+                recorded(25),
+                &mut NoopTraceSink,
+            )?;
+            if independent.journal_entry.op != op(3)
+                || before.hwm(CellId::OperationJournal) != Some((2, independent.opj_record.digest))
+                || independent.published_records.len() != events.recovery.len()
+                || independent.closed_anchor.hwm(CellId::Custody) != before.hwm(CellId::Custody)
+            {
+                return Err("independent WP-13 retry did not resolve the physical recovery".into());
+            }
+        }
+        let receipt = engine()?.commit_batch(
+            &mut self.open()?,
+            op(2),
+            &events.settle,
+            recorded(8),
+            &mut NoopTraceSink,
+        )?;
+        let Err(RegisterLedgerError::Ledger(conflict)) = engine()?.commit_batch(
+            &mut self.open()?,
+            op(2),
+            &events.change("conflict")?,
+            recorded(8),
+            &mut NoopTraceSink,
+        ) else {
+            return Err("different transaction reused the WP-13 identity".into());
+        };
+        let (_, original) = engine()?.verify_bit_identical_replay(
+            &mut self.open()?,
+            &receipt.closed_anchor,
+            &mut NoopTraceSink,
+        )?;
+        if (conflict.code(), conflict.exit_code()) != (231, 6)
+            || before != self.check(n)?
+            || files != cohort_store_files(&self.path, MARKER)?
+            || receipt.journal_entry.op != op(2)
+            || receipt.journal_entry.seq != 1
+            || receipt.published_records.len() != events.settle.len()
+            || original.state != events.projected(2)?
+            || !self
+                .trial
+                .settled
+                .matches(&receipt.closed_anchor, &original.state)
+        {
+            return Err("WP-13 retry or conflict changed a settled result".into());
+        }
+        Ok(receipt)
     }
 }

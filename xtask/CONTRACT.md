@@ -202,6 +202,17 @@
     occurrence, 5,000 at the original cut, and conflict 231 with exit 6 on changed terms.
     `register-retry/result.json` records the verified heads, fix, role and source digests.
     `target/test-logs/register-operation-retry.jsonl` uses the shared timing-only replay comparison.
+  - `e2e:register-restart-m0` (seed 185) predicts the case, custody, space, contract and trust
+    results before opening either store. The WP-13 filesystem and a separate `fdcare-lab`
+    process commit identical inputs under the same Sim partition identity. Six single-event
+    defects must refuse without changing a file or the control case. The test compares
+    every authenticated head and the complete projections. An omitted interment and a stale
+    trustee summary must fail comparison. Recovery and a lost reply must converge to the same
+    bytes and historical receipt. Compiled operator reads verify deadlines, the continuing
+    hold on `C-1-3`, zero reserved actions, live ledger verification and exact replay.
+    `wp13/restart/<phase>.json` binds the role, candidate source digest, public seed and input
+    identities. `target/test-logs/register-restart-m0.jsonl` must replay with only timing normalized.
+    The fixture has no authority to perform an act or establish the M1 proof.
   - `wp13` (`xtask/src/wp13.rs`, `fdc-program-upi.1.91`, `e2e:wp-13-m0`): `WP13_DEFAULT_WORLD_ID`,
     `WP13_DEFAULT_SEED`, `cached_fdcare_bin`, `wp13_usage`, `execute_wp13_subcommand`,
     `execute_wp13_subcommand_in_sandbox` (composes BD-049 five-cell register persistence & bounded
