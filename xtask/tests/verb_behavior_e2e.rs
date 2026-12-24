@@ -6,7 +6,10 @@
 
 use std::path::PathBuf;
 
-use xtask::e2e::{RunOptions, find_script, replay_named, run_named};
+use xtask::e2e::{
+    CAS_BLAKE3_PREFIX, RunOptions, find_script, parse_json, replay_named, run_named,
+    verify_cas_object,
+};
 
 #[test]
 fn verb_behavior_passes_and_replays_byte_identically() {
@@ -18,10 +21,20 @@ fn verb_behavior_passes_and_replays_byte_identically() {
     let steps = find_script(NAME).expect("registered").steps.len();
     let opts = RunOptions::default();
     let first = run_named(&root, NAME, &opts).unwrap_or_else(|e| panic!("e2e:{NAME} failed: {e}"));
+    // The report is larger than the log inlines; show what each failed scenario missed.
+    let missed: Vec<String> = first
+        .steps
+        .iter()
+        .flat_map(|step| &step.evidence_paths)
+        .filter(|path| path.starts_with(CAS_BLAKE3_PREFIX))
+        .filter_map(|path| verify_cas_object(&opts.resolved_log_dir(&root), path).ok())
+        .filter_map(|bytes| parse_json(String::from_utf8_lossy(&bytes).lines().next()?).ok())
+        .filter_map(|report| Some(report.as_object()?.get("failures")?.to_canonical_json()))
+        .collect();
     assert_eq!(
         (first.summary.failed, first.summary.passed),
         (0, steps),
-        "e2e:{NAME} (log: {}): {:?}",
+        "e2e:{NAME} (log: {}): {:?}\nmissed: {missed:?}",
         first.log_path,
         first.summary.failed_assertions
     );
