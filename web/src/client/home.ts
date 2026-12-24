@@ -112,23 +112,28 @@ for (const el of document.querySelectorAll<HTMLElement>("[data-fig]")) {
   close.observe(el);
 }
 
-// Chapters off the screen are left out of the first layout (.skim, build.ts and home.css), at about a chapter's height,
-// and laid out here one at a time (.whole) while the page is still, nearest the screen first. What the screen shows
-// stays where it is as a chapter above it takes its own height.
+// The parts of the chapters off the screen are left out of the first layout (.skim, build.ts and home.css), each at
+// about a part's height, and laid out here one at a time (.whole) while the page is still, nearest the screen first.
+// What the screen shows stays where it is as a part above it takes its own height.
 const skim = document.documentElement.classList.contains("skim");
 const parts = [...(document.querySelector("main")?.children ?? [])];
-/** Whether an element is in a chapter not laid out yet. Asked where it is, the browser would lay the chapter out then. */
-const aside = (el: Element) => skim && !!el.closest(".chapter:not(.whole)");
-/** Lays out the chapters among `group` not laid out yet, keeping what the screen shows in place. */
+const chapter = (p: Element) => p.classList.contains("chapter");
+/** The pieces laid out one at a time: each chapter's parts (its opener, its sections, its pairs of sections). */
+const pieces = parts.flatMap((p) => (chapter(p) ? [...p.children].filter((c) => !c.matches("script, template, style")) : [p]));
+/** Whether a chapter or a part of one is still left out of the layout (it is drawn anyway once it nears the screen). */
+const skipped = (p: Element) => !p.classList.contains("whole") && (chapter(p) || !!p.parentElement?.matches(".chapter:not(.whole)"));
+/** Whether an element is in a part not laid out yet. Asked where it is, the browser would lay the part out then. */
+const aside = (el: Element) => skim && !!el.closest(".chapter:not(.whole) > :not(.whole)");
+/** Lays out the chapters and parts among `group` not laid out yet, keeping what the screen shows in place. */
 const settle = (group: Element[]) => {
-  const fresh = group.filter((p) => p.classList.contains("chapter") && !p.classList.contains("whole"));
+  const fresh = group.filter(skipped);
   if (!fresh.length) return;
-  // The part at the top of the screen, or for a chapter being laid out its opener: the chapter's own box moves by its
-  // opener's margin as the chapter is laid out, the opener does not.
-  let shown = parts.find((p) => p.getBoundingClientRect().bottom > 0);
-  if (shown && fresh.includes(shown)) shown = shown.firstElementChild ?? shown;
+  // The piece at the top of the screen. Contained or not, every part's box is where it is laid out whole, so one
+  // being laid out keeps its place: only what is below it moves.
+  const shown = pieces.find((p) => p.getBoundingClientRect().bottom > 0);
   const before = shown?.getBoundingClientRect().top ?? 0;
   for (const p of fresh) p.classList.add("whole");
+  for (const c of parts) if (skipped(c) && [...c.children].every((p) => !pieces.includes(p) || p.classList.contains("whole"))) c.classList.add("whole");
   const moved = (shown?.getBoundingClientRect().top ?? 0) - before;
   if (Math.abs(moved) > 0.5) scrollBy({ top: moved, behavior: "instant" });
 };
@@ -138,13 +143,13 @@ if (skim) {
     return r.bottom < 0 ? -r.bottom : Math.max(0, r.top - innerHeight);
   };
   const lay = () => {
-    const left = parts.filter((p) => p.classList.contains("chapter") && !p.classList.contains("whole"));
+    const left = pieces.filter(skipped);
     if (!left.length) return;
     if (performance.now() - scrolled < 150) {
       setTimeout(lay, 150);
       return;
     }
-    // A busy page delivers its scroll events late: the frame decides, and the chapter is laid out just after it.
+    // A busy page delivers its scroll events late: the frame decides, and the part is laid out just after it.
     requestAnimationFrame(() => {
       if (performance.now() - scrolled < 150) {
         setTimeout(lay, 150);

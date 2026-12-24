@@ -131,11 +131,11 @@ const js = `<script>${[
   // and the entrances on the screen start then: left to the watching, which takes three frames far apart while the
   // parser works, a chapter page's headline came in a third to most of a second after its picture on a phone slowed
   // four times. The move has just worked out their styles, hidden, so they still fade in from the first frame. A
-  // chapter not laid out yet is passed over: asked where its entrances are, the browser would lay it out there and then.
+  // part of a chapter not laid out yet is passed over: asked where its entrances are, the browser would lay it out then.
   `if(window.IntersectionObserver){const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){io.unobserve(e.target);e.target.classList.add("seen")}},{rootMargin:"0px 0px -6% 0px",threshold:.02}),watched=new WeakSet,`,
   `look=()=>{const b=document.body;if(!b||R.classList.contains("going")||b.dataset.start&&!b.classList.contains("at"))return;for(const el of document.getElementsByClassName("reveal"))if(!watched.has(el)){watched.add(el);io.observe(el)}},`,
   `loop=()=>{look();if(document.readyState==="loading")requestAnimationFrame(loop)};requestAnimationFrame(loop);document.addEventListener("DOMContentLoaded",look);`,
-  `document.addEventListener("landed",()=>{const s=R.classList.contains("skim");for(const el of document.getElementsByClassName("reveal")){if(s&&el.closest(".chapter:not(.whole)"))continue;const r=el.getBoundingClientRect();if(r.height&&r.bottom>0&&r.top<innerHeight*.94)el.classList.add("seen")}})}`,
+  `document.addEventListener("landed",()=>{const s=R.classList.contains("skim");for(const el of document.getElementsByClassName("reveal")){if(s&&el.closest(".chapter:not(.whole)>:not(.whole)"))continue;const r=el.getBoundingClientRect();if(r.height&&r.bottom>0&&r.top<innerHeight*.94)el.classList.add("seen")}})}`,
 ].join("")}</script>`;
 const engineMeta = engineFiles.map(([name, path]) => `<meta name="wasm-${name}" content="${path}">`).join("");
 const head = `${js}${engineMeta}<link rel="stylesheet" href="${homeCss}"><link rel="modulepreload" href="${client}"><script type="module" src="${client}" onerror="document.documentElement.classList.remove('js')"></script>`;
