@@ -134,8 +134,11 @@ const settle = (group: Element[]) => {
   const before = shown?.getBoundingClientRect().top ?? 0;
   for (const p of fresh) p.classList.add("whole");
   for (const c of parts) if (skipped(c) && [...c.children].every((p) => !pieces.includes(p) || p.classList.contains("whole"))) c.classList.add("whole");
+  // The browser keeps it in place itself (overflow-anchor, which .skim waits for) to within a pixel: scrolled by what is
+  // left, the page lands on a whole pixel and the browser takes it back the next frame, and what the screen shows
+  // shook by a pixel as parts above a chapter's own page came in. What is left of a pixel or more, the page scrolls.
   const moved = (shown?.getBoundingClientRect().top ?? 0) - before;
-  if (Math.abs(moved) > 0.5) scrollBy({ top: moved, behavior: "instant" });
+  if (Math.abs(moved) >= 1) scrollBy({ top: moved, behavior: "instant" });
 };
 if (skim) {
   const gap = (p: Element) => {
