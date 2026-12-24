@@ -296,7 +296,11 @@
     22 refusals the unchanged Receive leg must reproduce the recorded holder and bay.
   - `e2e:web-demo-scope` builds a fresh owner-local site offline with Bun. The
     packaged Sim company and CLI must agree on bay counts, refusals and the
-    original 72-record replay after a reset. The on-site county data and engine
+    original 72-record replay after a reset. The harness hashes the company
+    and CLI modules before execution and checks both identities in the log.
+    Only the two historical company binaries retain the earlier replay digest.
+    The current digest covers the independent opening deposit and the journal
+    bound to the store partition. The on-site county data and engine
     must preserve zero and fractional expected calls in Kalawao and McPherson
     and size Bristol and pooled Rankin at the continuous peak between weekly
     samples. This estimates stationary blocking at that load in a private

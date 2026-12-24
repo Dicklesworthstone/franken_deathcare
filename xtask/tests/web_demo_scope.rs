@@ -9,6 +9,16 @@ use xtask::e2e::{JsonValue, StepResult, parse_test_log, zero_timing_fields};
 #[test]
 fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let sha = |file: &str| xtask::workspace::sha256_hex(&fs::read(root.join(file)).unwrap());
+    let company = sha("web/wasm/pkg/company.wasm");
+    let cli = sha("web/wasm/pkg/fdcare.wasm");
+    let replay_output = match company.as_str() {
+        "5ffe582b4f783f3920d121aa8f5048ecb5fb1b0612855e8728712ace6f27c771"
+        | "adf1988a6ac4d83adf57aa5ca00fc3f64e17d4f50124bf0f8b112acf4940c6dc" => {
+            "85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19"
+        }
+        _ => "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e",
+    };
     let logs = root.join("target/test-logs").join(format!(
         "web-scope-{}-{}",
         std::process::id(),
@@ -67,6 +77,9 @@ fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
         for (path, expected) in [
             ("/role", JsonValue::str("owner-local-sim")),
             ("/records", JsonValue::Int(72)),
+            ("/company_sha256", JsonValue::str(company.as_str())),
+            ("/cli_sha256", JsonValue::str(cli.as_str())),
+            ("/replay_output", JsonValue::str(replay_output)),
             ("/county_count", JsonValue::Int(3144)),
             ("/kalawao_bays", JsonValue::Int(0)),
             ("/mcpherson_bays", JsonValue::Int(1)),

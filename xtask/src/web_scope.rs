@@ -1,10 +1,13 @@
 //! The private site must demonstrate its own claims through the packaged modules.
 use std::path::Path;
 
-use crate::e2e::{JsonValue, Script, Step};
+use crate::e2e::{JsonPtr, JsonValue, Script, Step};
 use crate::web_replay::{ENGINE, Replay};
+use crate::workspace::sha256_hex;
 
 const RESULT: &str = "web-demo-scope.json";
+const COMPANY: &str = "web/wasm/pkg/company.wasm";
+const CLI: &str = "web/wasm/pkg/fdcare.wasm";
 pub(crate) const NETWORK_SHA256: &str =
     "8c6ac5d5ef7f8bc9b475237b82e127be3238cd4bdbe966b5a7ff3b81327184c3";
 
@@ -63,8 +66,8 @@ const REPLAY: Replay = Replay {
     // their actual input digests on every run and the independently known
     // Sim replay output. The archived network and engine have fixed controls.
     assets: &[
-        ("company_sha256", "web/wasm/pkg/company.wasm", None),
-        ("cli_sha256", "web/wasm/pkg/fdcare.wasm", None),
+        ("company_sha256", COMPANY, None),
+        ("cli_sha256", CLI, None),
         ENGINE,
         (
             "census_sha256",
@@ -91,6 +94,38 @@ const REPLAY: Replay = Replay {
     ],
 };
 
+// Only these two historical writers produced the original 72-record cut.
+// The current writer separates opening principal from the later sale (5f825f7)
+// and binds all 36 journal entries to the store partition (153b4bb).
+fn practice_output(company_sha256: &str) -> &'static str {
+    match company_sha256 {
+        "5ffe582b4f783f3920d121aa8f5048ecb5fb1b0612855e8728712ace6f27c771"
+        | "adf1988a6ac4d83adf57aa5ca00fc3f64e17d4f50124bf0f8b112acf4940c6dc" => {
+            "85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19"
+        }
+        _ => "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e",
+    }
+}
+
+/// Snapshot the inputs before the probe. Never select the expected replay
+/// from the output it reports. Missing inputs must still produce a failed log.
+pub(crate) fn practice_checks(root: &Path) -> [(JsonPtr, JsonValue); 3] {
+    let hash = |path: &str| std::fs::read(root.join(path)).ok().map(|b| sha256_hex(&b));
+    let company = hash(COMPANY);
+    let cli = hash(CLI);
+    [
+        ("/company_sha256", company.as_deref()),
+        ("/cli_sha256", cli.as_deref()),
+        ("/replay_output", company.as_deref().map(practice_output)),
+    ]
+    .map(|(path, value)| {
+        (
+            JsonPtr::new(path).expect("valid practice assertion path"),
+            value.map_or(JsonValue::Null, JsonValue::str),
+        )
+    })
+}
+
 pub(crate) fn script() -> Script {
     let mut expect = REPLAY.expect();
     for (key, value) in [
@@ -101,10 +136,6 @@ pub(crate) fn script() -> Script {
         ("/mcpherson_bays", JsonValue::Int(1)),
         ("/bristol_bays", JsonValue::Int(4)),
         ("/rankin_pooled", JsonValue::Int(16)),
-        (
-            "/replay_output",
-            JsonValue::str("85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19"),
-        ),
         (
             "/occupied",
             JsonValue::Array(vec![
@@ -159,10 +190,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn practice_replay_is_bound_to_the_writer_before_the_probe_runs() {
+        let historical = "85cdfb3e9bc86665dcfe95c7650b2e82ae359b75631f6114f1fdaa7aa1e87c19";
+        let current = "f3a5ff005e7d97b9bf35830deb73a36db26376eb27b087ee28c1552986f4795e";
+        for sha in [
+            "5ffe582b4f783f3920d121aa8f5048ecb5fb1b0612855e8728712ace6f27c771",
+            "adf1988a6ac4d83adf57aa5ca00fc3f64e17d4f50124bf0f8b112acf4940c6dc",
+        ] {
+            assert_eq!(practice_output(sha), historical);
+            let changed = format!("0{}", &sha[1..]);
+            assert_ne!(practice_output(&changed), historical);
+        }
+        for sha in [
+            "a1847202b15660609bee4f36ec99a752d967c8f97ba3819df70292a28505c4f7",
+            "79be15bea9e070d94dae59fa328374cbeca15fb1edc4bc2c754dbb241b370f89",
+        ] {
+            assert_eq!(practice_output(sha), current);
+        }
+        assert_ne!(historical, current);
+    }
+
+    #[test]
     fn scope_requires_the_local_edition_and_refuses_arguments() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         assert!(REPLAY.intact(root));
         let missing = root.join("target/test-tmp/missing-web-demo-scope");
+        assert!(
+            practice_checks(&missing)
+                .iter()
+                .all(|(_, v)| *v == JsonValue::Null)
+        );
         assert_eq!(execute_in_sandbox(&["--site".into()], &missing, root).0, 2);
         assert_eq!(execute_in_sandbox(&[], &missing, &missing).0, 8);
         assert!(!missing.join(RESULT).exists());

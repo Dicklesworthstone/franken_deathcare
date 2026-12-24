@@ -692,6 +692,10 @@ fn execute_single_step(
         return Ok((record, reason));
     }
 
+    // Bind the practice replay to the actual writer before it can emit evidence.
+    let practice = (step.argv == ["xtask", "web-demo-scope"])
+        .then(|| crate::web_scope::practice_checks(repo_root));
+
     // 2. Spawn command inside network-denied & sealed-truth-isolated sandbox.
     let exec_out = run_isolated_command(
         repo_root,
@@ -859,7 +863,12 @@ fn execute_single_step(
     }
 
     // JSON Pointer assertions.
-    for (ptr, expected_val) in &step.expect.json_paths {
+    for (ptr, expected_val) in step
+        .expect
+        .json_paths
+        .iter()
+        .chain(practice.iter().flatten())
+    {
         let resolved = parsed_json.as_ref().and_then(|root| ptr.resolve(root));
         let ok = resolved == Some(expected_val);
         let observed_val = match resolved {
