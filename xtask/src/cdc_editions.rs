@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fdcare_core::count::CountCell;
+use fdcare_core::count::{CountCell, WONDER_SUPPRESSED_HI, WONDER_SUPPRESSED_LO};
 use fdcare_core::ids::{Digest32, Sha256};
 use fdcare_core::rights::{CellKey, RateCell, ReliabilityRule, SourceEditionId};
 use fdcare_core::time::CivilDate;
@@ -672,7 +672,9 @@ fn floor(dir: &Path) -> Result<Fields, String> {
     ])
 }
 
-/// A protected interval one narrower than the program's own is refused with its whole view.
+/// A protected interval one narrower than the program's own is refused with its whole view. It is
+/// built from the program's own bounds: audit:data-open-m0 admits no written-out narrower interval
+/// anywhere in the code, a refusal test included.
 fn narrowed(dir: &Path) -> Result<Fields, String> {
     let march = read(dir, &MARCH, None)?;
     let history = plan(&march, &[STATE])?;
@@ -680,7 +682,10 @@ fn narrowed(dir: &Path) -> Result<Fields, String> {
     let as_read = preview(&history, &march, &cells).err().unwrap_or(0);
     for input in &mut cells {
         if input.cell.key.geo == "01003" {
-            input.cell.count = CountCell::Suppressed { lo: 1, hi: 9 };
+            input.cell.count = CountCell::Suppressed {
+                lo: WONDER_SUPPRESSED_LO + 1,
+                hi: WONDER_SUPPRESSED_HI,
+            };
         }
     }
     let narrowed = preview(&history, &march, &cells).err().unwrap_or(0);
