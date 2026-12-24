@@ -944,6 +944,234 @@ mod tests {
         }
     }
 
+    /// A seeded xorshift stream, so every failing case can be replayed from its round.
+    struct Rng(u64);
+
+    impl Rng {
+        fn step(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.step() % (n as u64)).expect("small")
+        }
+        fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+            from[self.below(from.len())]
+        }
+        fn digest(&mut self) -> Digest32 {
+            Digest32::blake3(&self.step().to_le_bytes())
+        }
+        fn package(&mut self) -> String {
+            let name = self.pick(&["psm", "ring", "zstd-sys", "libc", "blake3", "tokio_x", "a.b"]);
+            let suffix = self.pick(&["", "+wasi", "-rc.1", "+git.7"]);
+            format!("{name}{} {}.{}.{}{suffix}", self.below(9), self.below(4), self.below(30), self.below(9))
+        }
+        /// Text a field may hold. Hostile text tries to close the string and write keys of its own.
+        fn text(&mut self, hostile: bool, plain: &[&str]) -> String {
+            if hostile && self.below(3) == 0 {
+                let tricks = [
+                    "x\", packages = 9, y = \"",
+                    "a\nlock = \"00\"",
+                    "\\u0041",
+                    "# comment",
+                    "]\n[[closure]]",
+                    "é",
+                    "",
+                    "\t",
+                ];
+                format!("{}{}", self.pick(plain), self.pick(&tricks))
+            } else {
+                self.pick(plain).to_owned()
+            }
+        }
+        fn inventory(&mut self, hostile: bool) -> Vec<ClosureTrust> {
+            CLOSURES
+                .map(|closure| {
+                    let mut names = |n: usize| (0..n).map(|_| self.package()).collect::<BTreeSet<_>>();
+                    let (clocks, entropy, threads, lifetimes) = (names(3), names(2), names(4), names(2));
+                    let rows = |rng: &mut Self, n: usize| {
+                        (0..n).map(|_| (rng.package(), rng.digest())).collect::<BTreeMap<_, _>>()
+                    };
+                    let (scripts, calls) = (self.below(4), self.below(3));
+                    let build_scripts = rows(self, scripts);
+                    let platform = rows(self, calls);
+                    let capsules = (0..self.below(4))
+                        .map(|_| {
+                            let kind = self.pick(&["native", "unsafe"]).to_owned();
+                            (self.package(), (kind, self.digest()))
+                        })
+                        .collect();
+                    ClosureTrust {
+                        closure: closure.to_owned(),
+                        toolchain: self.text(hostile, &["nightly-2026-08-31", "1.92.0"]),
+                        lock: self.digest(),
+                        packages: self.below(500),
+                        capsules,
+                        build_scripts,
+                        platform,
+                        clocks,
+                        entropy,
+                        threads,
+                        lifetimes,
+                        profile: Profile {
+                            features: self.digest(),
+                            panic: self.text(hostile, &["unwind", "abort"]),
+                            opt_level: self.text(hostile, &["0", "3", "s"]),
+                            target: self.text(hostile, &["x86_64-unknown-linux-gnu", "wasm32-wasip1"]),
+                            allocator: self.text(hostile, &["system", "mimalloc"]),
+                        },
+                    }
+                })
+                .to_vec()
+        }
+        /// One to three structural edits of a canonical text.
+        fn mutate(&mut self, good: &str) -> String {
+            let mut text = good.as_bytes().to_vec();
+            for _ in 0..=self.below(3) {
+                if text.is_empty() {
+                    break;
+                }
+                let at = self.below(text.len());
+                match self.below(11) {
+                    0 => text[at] ^= 1 << self.below(7),
+                    1 => text.insert(at, *b"0 \"=,[]#\nx".get(self.below(10)).expect("byte")),
+                    2 => {
+                        text.remove(at);
+                    }
+                    3 => text.truncate(at),
+                    4 => text[at..].iter_mut().take(8).for_each(u8::make_ascii_uppercase),
+                    5 => {
+                        if let Some(d) = text[at..].iter_mut().find(|b| b.is_ascii_digit()) {
+                            *d = if *d == b'9' { b'0' } else { *d + 1 };
+                        }
+                    }
+                    6 => drop(text.splice(at..at, [b'7'; 4096])),
+                    kind => {
+                        let s = String::from_utf8_lossy(&text).into_owned();
+                        let mut lines: Vec<&str> = s.split_inclusive('\n').collect();
+                        let (i, j) = (self.below(lines.len()), self.below(lines.len()));
+                        match kind {
+                            7 => lines.swap(i, j),
+                            8 => lines.insert(i, lines[j]),
+                            9 => {
+                                lines.remove(i);
+                            }
+                            _ => {
+                                let moved = lines.remove(i);
+                                lines.insert(j.min(lines.len()), moved);
+                            }
+                        }
+                        text = lines.concat().into_bytes();
+                    }
+                }
+            }
+            String::from_utf8_lossy(&text).into_owned()
+        }
+    }
+
+    /// The same text with its `[meta]` digest made right again when it still parses, so that only the
+    /// canonical spelling can refuse it.
+    fn reseal(good: &str, text: &str) -> String {
+        let digest = |t: &str| parse_toml(t).ok().map(|doc| canonical_digest(&doc).to_hex());
+        match (digest(good), digest(text)) {
+            (Some(old), Some(new)) => text.replacen(&old, &new, 1),
+            _ => text.to_owned(),
+        }
+    }
+
+    /// `fuzz:fmt-trustbase-1`. Seeded inventories read back whole in their one spelling. Inventories
+    /// with hostile text either read back the same or refuse; none is read as another. Seeded
+    /// structural mutants, raw and resealed, never panic, refuse only with 526, and are read only when
+    /// they are the canonical spelling of what they decode to.
+    #[test]
+    fn fuzz_fmt_trustbase_1_mutants_refuse_or_read_back_canonical() {
+        const ROUNDS: usize = 1_500;
+        let mut rng = Rng(0x7472_7573_7462_6173);
+        let (mut roundtrips, mut hostile_refused, mut refused, mut resealed_refused, mut variants) =
+            (0, 0, 0, 0, 0);
+        for round in 0..ROUNDS {
+            let hostile = rng.inventory(true);
+            match decode(&encode(&hostile)) {
+                Ok(back) => assert_eq!(back, hostile, "round {round}: hostile text read as another"),
+                Err(f) => {
+                    assert_eq!((f.code, f.exit), (526, 8), "round {round}");
+                    hostile_refused += 1;
+                }
+            }
+            let inventory = rng.inventory(false);
+            let good = encode(&inventory);
+            assert_eq!(decode(&good).as_ref(), Ok(&inventory), "round {round}");
+            assert_eq!(encode(&decode(&good).expect("reads")), good);
+            roundtrips += 1;
+            let raw = rng.mutate(&good);
+            for (sealed, text) in [(false, raw.clone()), (true, reseal(&good, &raw))] {
+                if text == good {
+                    continue;
+                }
+                let outcome = std::panic::catch_unwind(|| decode(&text));
+                assert!(outcome.is_ok(), "round {round}: the decoder panicked");
+                match outcome {
+                    Ok(Ok(back)) => {
+                        assert_eq!(encode(&back), text, "round {round}: a non-canonical text was read");
+                        assert_ne!(back, inventory, "round {round}");
+                        variants += 1;
+                    }
+                    Ok(Err(f)) => {
+                        assert_eq!((f.code, f.exit), (526, 8), "round {round}: {}", f.detail);
+                        refused += 1;
+                        resealed_refused += usize::from(sealed);
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        assert_eq!(roundtrips, ROUNDS);
+        assert!(refused >= ROUNDS, "{refused} refusals");
+        assert!(resealed_refused >= ROUNDS / 2, "{resealed_refused} resealed refusals");
+        assert!(variants > 0, "no mutant was a different valid inventory");
+        assert!(hostile_refused > 0, "no hostile text was tried");
+    }
+
+    /// Nothing observed, nothing passes. With no closure to read, every mode of both commands refuses
+    /// 513 (exit 6), and `--write` leaves no registry behind. A registry that reads back does not
+    /// change that.
+    #[test]
+    fn a_closure_that_cannot_be_observed_fails_closed() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "fdcare-unobserved-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("scratch root");
+        let registry = root.join(TRUST_BASE_REGISTRY);
+        let refused = |(exit, stdout, stderr): (i32, String, String), what: &str| {
+            assert_eq!(exit, 6, "{what}: {stdout}");
+            assert!(
+                stdout.contains("\"refusal_code\":\"FDCARE-REF-513\""),
+                "{what}: {stdout}"
+            );
+            assert!(!stdout.contains("[[closure]]"), "{what} printed an inventory");
+            assert!(stderr.starts_with("FDCARE-REF-513 "), "{what}: {stderr}");
+        };
+        let flag = |f: &str| vec![f.to_owned()];
+        for mode in [vec![], flag("--write"), flag("--print"), flag("--planted")] {
+            refused(check_trust_base(&mode, &root), &format!("check-trust-base {mode:?}"));
+            assert!(!registry.exists(), "{mode:?} wrote a registry");
+        }
+        std::fs::create_dir_all(registry.parent().expect("registries")).expect("registries");
+        std::fs::write(&registry, encode(&both())).expect("registry");
+        assert_eq!(read_registry(&root), Ok(both()));
+        refused(check_trust_base(&[], &root), "check-trust-base with a registry");
+        for mode in [vec![], flag("--planted")] {
+            refused(check_profile(&mode, &root), &format!("check-profile {mode:?}"));
+        }
+        assert_eq!(std::fs::read_to_string(&registry).ok(), Some(encode(&both())));
+    }
+
     #[test]
     fn each_planted_defect_is_refused_with_its_own_code() {
         let seen = both();

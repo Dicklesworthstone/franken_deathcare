@@ -503,7 +503,10 @@
     files and sources that would be compiled for the main and ingest closures on `x86_64-unknown-linux-gnu`: `unsafe`
     and native capsules, build scripts, platform calls, clocks, entropy, threads and lifetime boundaries. A boundary
     nobody recorded refuses `512`, any other difference `513`, a registry in any but its one spelling `526`, and an
-    observation that cannot be made fails closed. `--write` records what was found, `--print` shows it, `--planted`
+    observation that cannot be made refuses `513` (exit 6) in every mode of both commands, `--write` then writing
+    nothing. `fuzz:fmt-trustbase-1` reads seeded inventories back whole, refuses or reads back unchanged ones with
+    text that tries to escape its quotes, and reads a seeded structural mutant, raw or with its digest made right
+    again, only when it is the one spelling of what it decodes to. `--write` records what was found, `--print` shows it, `--planted`
     drops, changes or swaps each part. `check-profile` compares Cargo's build plan of the lab and the shipped programs
     (features, panic strategy, optimization, target, allocator; `512`). `--planted` changes each in turn, and puts the
     ingest closure's older `asupersync` into main's graph and lock file, beside the pinned one and instead of it
