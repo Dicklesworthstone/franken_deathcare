@@ -1,13 +1,19 @@
 /**
- * The holding clock's temperature rule, ported from `evaluate_holding_clock_status` in
- * crates/fdcare-world/src/custody.rs. A display that shows one decimal place stands for a range of
- * temperatures, and the whole range has to be at or below 40 °F before the clock stops.
+ * One simulated occupancy from intake to a first observation, following
+ * `evaluate_holding_clock_status` in crates/fdcare-world/src/custody.rs.
+ * The whole temperature interval must be at or below 40 °F to end exposure.
  */
 export const BOUND_F = 40;
 export const LIMIT_HOURS = 24;
 
 export type Reading = { scale: "C" | "F"; tenths: number };
 export type Probe = { reading: boolean; fresh: boolean; calibrated: boolean };
+
+/** Position the slider in another unit. Only the original display determines the measured interval. */
+export function displayTenths(r: Reading, scale: Reading["scale"]): number {
+  if (scale === r.scale) return r.tenths;
+  return scale === "F" ? Math.round(r.tenths * 9 / 5) + 320 : Math.round((r.tenths - 320) * 5 / 9);
+}
 
 /** The range a displayed value stands for, in exact hundredths of a degree on its own scale. */
 export const span = (r: Reading): [number, number] => [r.tenths * 10 - 5, r.tenths * 10 + 5];
@@ -28,12 +34,13 @@ function bound(r: Reading): "cold" | "warm" | "straddles" {
 }
 
 export type Outcome = {
+  /** A qualifying reading ends exposure even when it arrives too late. */
   stops: boolean;
   reason: "cold" | "warm" | "straddles" | "stale" | "uncalibrated" | "setpoint";
   breached: boolean;
 };
 export function holding(r: Reading, p: Probe, hours: number): Outcome {
   const reason = !p.calibrated ? "uncalibrated" : !p.reading ? "setpoint" : !p.fresh ? "stale" : bound(r);
-  const stops = reason === "cold";
-  return { stops, reason, breached: !stops && hours > LIMIT_HOURS };
+  // There is no earlier evidence of refrigeration in this exercise.
+  return { stops: reason === "cold", reason, breached: hours > LIMIT_HOURS };
 }

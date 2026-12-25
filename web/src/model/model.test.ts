@@ -14,7 +14,7 @@ import { request as flRequest, type Answer as Florida } from "../figures/trust";
 import type { Answer as Wait } from "../figures/wait";
 import { ask } from "../kernel";
 import { classes, flagged, meet, rank, total } from "./evidence";
-import { holding, spanF } from "./holding";
+import { displayTenths, holding, spanF } from "./holding";
 import { preneed, times, type Cancel } from "./preneed";
 import { mulberry } from "./random";
 
@@ -53,6 +53,36 @@ describe("holding clock", () => {
   test("a cold reading that nobody can rely on leaves the clock running, and 24 hours is still inside the limit", () => {
     for (const key of ["reading", "fresh", "calibrated"] as const) expect(holding({ scale: "C", tenths: 20 }, { ...good, [key]: false }, 24)).toMatchObject({ stops: false, breached: false });
     expect(holding({ scale: "C", tenths: 60 }, good, 25).breached).toBe(true);
+  });
+  test("a first cold reading ends exposure but preserves the same late hours as the packaged custody schedule", () => {
+    for (let hours = 1; hours <= 30; hours++) {
+      const schedule = ask<Custody>({ op: "custody", ambient: hours, swap: false });
+      const late = hours > 24;
+      expect(schedule.codes.includes(122)).toBe(late);
+      for (const reading of [{ scale: "C", tenths: 43 }, { scale: "F", tenths: 399 }] as const) {
+        expect(holding(reading, good, hours)).toEqual({ stops: true, reason: "cold", breached: late });
+        for (const key of ["reading", "fresh", "calibrated"] as const) {
+          expect(holding(reading, { ...good, [key]: false }, hours)).toMatchObject({ stops: false, breached: late });
+        }
+      }
+    }
+    const cold = { scale: "C", tenths: 43 } as const;
+    const microsecond = 1 / 3_600_000_000;
+    expect(holding(cold, good, 24 - microsecond).breached).toBe(false);
+    expect(holding(cold, good, 24 + microsecond).breached).toBe(true);
+  });
+  test("converting the control does not turn a rounded value into a new sensor reading", () => {
+    const c = { scale: "C", tenths: 44 } as const;
+    const f = { scale: "F", tenths: 399 } as const;
+    expect(displayTenths(c, "F")).toBe(399);
+    expect(displayTenths(f, "C")).toBe(44);
+    expect(displayTenths(c, "C")).toBe(44);
+    expect(displayTenths(f, "F")).toBe(399);
+    expect(holding(c, good, 24).reason).toBe("straddles");
+    expect(holding(f, good, 24).reason).toBe("cold");
+    expect(displayTenths({ scale: "C", tenths: 28 }, "F")).toBe(370);
+    expect(displayTenths({ scale: "C", tenths: 62 }, "F")).toBe(432);
+    expect(displayTenths({ scale: "F", tenths: 432 }, "C")).toBe(62);
   });
 });
 

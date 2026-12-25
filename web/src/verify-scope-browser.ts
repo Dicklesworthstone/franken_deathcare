@@ -23,7 +23,7 @@ try {
   const issues: string[] = [];
   page.on("pageerror", (e) => issues.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|clock|wait|nowcast/i.test(m.text())) issues.push(m.text());
+    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|cooler|clock|wait|nowcast/i.test(m.text())) issues.push(m.text());
   });
   await page.route("**/*", (r) => new URL(r.request().url()).origin === base ? r.continue() : r.abort());
   const activate = async (name: string) => {
@@ -34,19 +34,32 @@ try {
     return el;
   };
   const snap = async (id: string, el: Locator, width: number) => {
-    await page.setViewportSize({ width, height: 950 });
-    await el.evaluate((r) => r.scrollIntoView({ block: "center", behavior: "instant" }));
-    const overflow = await el.evaluate((r) => [
-      document.documentElement.scrollWidth - innerWidth, r.scrollWidth - r.clientWidth,
-    ]);
-    assert.deepEqual(overflow, [0, 0], id);
+    const frame = async (height: number) => {
+      await page.setViewportSize({ width, height });
+      await el.evaluate(async (r) => {
+        // Give responsive and lazily laid-out sections above the target a
+        // paint after resizing, then center it using the new geometry.
+        const paint = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        const center = () => r.scrollIntoView({ block: "center", behavior: "instant" });
+        await paint();
+        center();
+        await paint();
+        center();
+      });
+      const overflow = await el.evaluate((r) => [
+        document.documentElement.scrollWidth - innerWidth, r.scrollWidth - r.clientWidth,
+      ]);
+      assert.deepEqual(overflow, [0, 0], id);
+    };
+    await frame(950);
     // Tall, full-figure captures would include the fixed header midway
     // down the crop. Keep the actual viewport taller than the figure.
     const height = await el.evaluate((r) => r.scrollHeight);
-    if (height > 800) {
-      await page.setViewportSize({ width, height: height + 180 });
-      await el.evaluate((r) => r.scrollIntoView({ block: "center", behavior: "instant" }));
-    }
+    if (height > 800) await frame(height + 180);
+    assert(await el.evaluate((r) => {
+      const box = r.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    }), `${id} falls outside the capture`);
     await el.screenshot({ path: join(shots, id + ".png"), animations: "disabled" });
   };
   console.log("Local captures", shots);
@@ -290,6 +303,40 @@ try {
   assert.equal(await values.last().textContent(), "248");
   assert.equal(await plan.locator(".pool .on b").textContent(), "2,732");
   console.log("Early schedule and county selections verified");
+
+  await page.goto(base + "/custody/#cooler", { waitUntil: "domcontentloaded" });
+  await page.evaluate(() => document.fonts.ready);
+  const cooler = await activate("cooler");
+  const display = cooler.locator("[data-range=temp] input");
+  const hours = cooler.locator("[data-range=hours] input");
+  const clock = cooler.locator(".clock-state");
+  const interval = cooler.locator(".scale-read");
+  const unit = (scale: string) => cooler.locator(`[data-seg=scale] [data-v=${scale}]`).click();
+  assert.equal(await hours.getAttribute("aria-label"), "Hours since intake");
+  await hours.fill("24");
+  await unit("F");
+  assert.equal(await display.getAttribute("aria-valuetext"), "≈ 39.9 °F");
+  assert.match(await interval.textContent() ?? "", /4\.4 °C.*39\.83 °F.*40\.01 °F/);
+  assert.equal(await clock.textContent(), "The clock keeps running");
+  await display.fill("400");
+  await display.fill("399");
+  assert.equal(await display.getAttribute("aria-valuetext"), "39.9 °F");
+  await unit("C");
+  assert.equal(await display.getAttribute("aria-valuetext"), "≈ 4.4 °C");
+  assert.match(await interval.textContent() ?? "", /39\.9 °F.*39\.85 °F.*39\.95 °F/);
+  assert.equal(await clock.textContent(), "The clock stops");
+  const band = () => cooler.locator(".band").evaluate((el) => getComputedStyle(el).backgroundColor);
+  const cold = await band();
+  await hours.fill("25");
+  assert.equal(await clock.textContent(), "The limit has passed 122");
+  assert.equal(await band(), cold);
+  await display.fill("43");
+  assert.equal(await cooler.locator(".cooler.breached .clock-state code").textContent(), "122");
+  assert.match(await cooler.locator(".clock-state + p").textContent() ?? "", /ends exposure at hour 25/);
+  await snap("late-first-reading", cooler, 375);
+  await hours.fill("24");
+  assert.equal(await clock.textContent(), "The clock stops");
+  console.log("Original thermometer interval and late first refrigeration verified");
 
   const cast = page.locator('[data-fig="nowcast"]');
   const cutoff = cast.locator('[data-range="now"] input');

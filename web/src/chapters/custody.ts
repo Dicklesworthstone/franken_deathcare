@@ -12,8 +12,8 @@ export const chapter: Chapter = {
   thesis:
     "Totals can look perfect on the day two people were swapped. The custody ledger follows each person’s tag, place, temperature and clock, and refuses any plan that puts one of them at risk, however much money the plan saves.",
   facts: [
-    ["24 h", "longest anyone may be out of refrigeration"],
-    ["40 °F", "or colder stops the clock"],
+    ["24 h", "holding limit in this simulation"],
+    ["40 °F", "upper bound for a qualifying reading"],
     ["2", "signatures to move one person"],
     ["0", "harm a plan may trade for savings"],
   ],
@@ -44,13 +44,14 @@ export const render = () =>
     id: "cooler",
     layout: "split",
     title: "A display that says 4.4\u00a0°C *may be too warm*.",
-    kicker: "The clock stops at 40 °F, which is 4.44 °C. A display with one decimal place stands for a small range, and at 4.4 the top of that range is over the line. The ledger waits for a reading that settles it.",
+    kicker: "A thermometer rounds to one decimal place. At 4.4 °C, part of the range is above 40 °F. Try 4.3 °C, then move the first reading from hour 24 to hour 25.",
     body: figure({
       name: "cooler",
-      todo: "Set the reading and the hours",
+      todo: "Set the first reading and the hours",
       kind: "live",
       source: "crates/fdcare-world/src/custody.rs",
-      body: `<div data-out aria-live="polite">${coolerView(coolerInitial)}</div><div class="controls grid">${range("temp", "Display", 28, 62, 1, coolerInitial.reading.tenths, shown(coolerInitial.reading))}${range("hours", "Hours since death", 0, 36, 1, coolerInitial.hours, `${coolerInitial.hours} h`)}${seg("scale", "Unit", [["C", "°C"], ["F", "°F"]], "C")}<div class="toggles">${toggle("reading", "Someone read it", true)}${toggle("fresh", "Read recently", true)}${toggle("calibrated", "Sensor calibrated", true)}</div></div>`,
+      note: "This example starts the Sim clock at intake. Switching units converts the same reading. Move the temperature slider to take a new reading.",
+      body: `<div data-out aria-live="polite">${coolerView(coolerInitial)}</div><div class="controls grid">${range("temp", "Display", 28, 62, 1, coolerInitial.reading.tenths, shown(coolerInitial.reading))}${range("hours", "Hours since intake", 0, 36, 1, coolerInitial.hours, `${coolerInitial.hours} h`)}${seg("scale", "Unit", [["C", "°C"], ["F", "°F"]], "C")}<div class="toggles">${toggle("reading", "Someone read it", true)}${toggle("fresh", "Read recently", true)}${toggle("calibrated", "Sensor calibrated", true)}</div></div>`,
     }),
   }) +
   section({
