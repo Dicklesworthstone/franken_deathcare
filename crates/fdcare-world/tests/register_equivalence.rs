@@ -12,7 +12,7 @@ use fdcare_world::registers::{
     CaseChannel, CaseEvent, ContractEvent, CustodyEvent, CustodyLocation, CustodyState,
     HoldingBreach, LineageEventId, NoopRegisterTraceSink, ProviderCaseId, RegisterCellKind as Cell,
     RegisterPayload as P, RemainsForm, SimMaturityEvidence, SpaceEvent, TrustEvent, TrustKindTag,
-    WorldRegisterProjection as View,
+    TrustPosting, TrustPostingKind, WorldRegisterProjection as View,
 };
 
 fn at(n: i64) -> DcInstant {
@@ -240,6 +240,16 @@ fn the_summary_misses_individual_decision_fields_in_all_five_cells() {
             .latest_contract_deposit
             .insert(ContractId::mint(1), at(5));
     });
+    // When a posting takes effect decides what a later debit may draw. The summary and v5 miss it; v6 binds it.
+    let timed = missed(Cell::Trust, |v| {
+        v.trusts.values_mut().next().unwrap().postings.push(TrustPosting {
+            at: at(5),
+            kind: TrustPostingKind::Income,
+            minor: 0,
+        });
+    });
+    assert_eq!(base.state_digest_v5(), timed.state_digest_v5());
+    assert_ne!(base.state_digest_v6(), timed.state_digest_v6());
 }
 
 #[test]

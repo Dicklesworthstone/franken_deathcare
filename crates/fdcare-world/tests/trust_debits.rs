@@ -446,3 +446,168 @@ fn amounts_near_the_i128_limits_refuse_with_typed_codes() {
     assert_eq!(forged.checked_balance_minor(), None);
     assert_eq!(forged.checked_spendable_minor(), Some(i128::MAX));
 }
+
+/// A second oracle that knows when each posting takes effect: (tick, signed change to what a debit may draw,
+/// whether it is a debit). Principal counts only outside perpetual care. A debit is lawful when, with it, the
+/// account ends with something left, and what it holds by every debit's instant from the new one's onward
+/// stays covered.
+#[derive(Clone, Debug, Default)]
+struct Timeline(Vec<(i64, i128, bool)>);
+
+impl Timeline {
+    fn lawful(&self, amount: i128, tick: i64) -> bool {
+        let mut all = self.0.clone();
+        all.push((tick, -amount, true));
+        let held = |t: i64| all.iter().filter(|p| p.0 <= t).map(|p| p.1).sum::<i128>();
+        held(i64::MAX) >= 0
+            && all
+                .iter()
+                .filter(|p| p.2 && p.0 >= tick)
+                .all(|p| held(p.0) >= 0)
+    }
+
+    /// The largest lawful debit at `tick`; zero when none is.
+    fn most(&self, tick: i64) -> i128 {
+        let (mut lawful, mut refused) = (0, 1_000_000);
+        while refused - lawful > 1 {
+            let mid = i128::midpoint(lawful, refused);
+            if self.lawful(mid, tick) {
+                lawful = mid;
+            } else {
+                refused = mid;
+            }
+        }
+        lawful
+    }
+}
+
+/// An account with the given signed income, each at its own tick, and its timeline.
+fn timed(kind: TrustKindTag, incomes: &[(i128, i64)]) -> (View, Timeline) {
+    let (mut view, _) = account(kind, PRINCIPAL, &[]);
+    let mut line = Timeline::default();
+    if kind != PerpetualCare {
+        line.0.push((2, PRINCIPAL, false));
+    }
+    for &(signed, tick) in incomes {
+        apply(&mut view, &income(signed, tick)).unwrap();
+        line.0.push((tick, signed, false));
+    }
+    (view, line)
+}
+
+#[test]
+fn income_that_takes_effect_after_a_debit_funds_none_of_it() {
+    for kind in DRAWS {
+        // The 4000 arrives first, effective at tick 8. The 2500 debit at tick 7 finds nothing.
+        let (mut view, line) = timed(PerpetualCare, &[(4_000, 8)]);
+        assert!(!line.lawful(2_500, 7));
+        assert_eq!(apply(&mut view, &draw(kind, 2_500, 7)), Err((142, 3)), "{kind:?}");
+        let t = &view.trusts[&trust()];
+        assert_eq!(t.checked_spendable_minor(), Some(4_000));
+        assert_eq!(t.checked_spendable_at(at(7)), Some(0));
+        // At or after the receipt's own instant the same debit is funded.
+        apply(&mut view, &draw(kind, 2_500, 8)).unwrap();
+        assert_eq!(view.trusts[&trust()].checked_spendable_minor(), Some(1_500));
+    }
+    // Outside perpetual care the principal is there from its deposit; later income still is not.
+    let (mut view, line) = timed(PreneedFuneral, &[(4_000, 8)]);
+    assert_eq!(line.most(7), PRINCIPAL);
+    assert_eq!(apply(&mut view, &draw(Draw::Refund, PRINCIPAL + 1, 7)), Err((142, 3)));
+    apply(&mut view, &draw(Draw::Refund, PRINCIPAL, 7)).unwrap();
+}
+
+#[test]
+fn a_back_dated_debit_cannot_take_what_a_later_debit_drew() {
+    for kind in DRAWS {
+        let (mut view, mut line) = timed(PerpetualCare, &[(3_000, 3), (2_000, 15)]);
+        apply(&mut view, &draw(Draw::Distribution, 3_000, 10)).unwrap();
+        line.0.push((10, -3_000, true));
+        // 2000 of income is unspent in total, but the debit at tick 10 used all that existed by then.
+        assert_eq!(line.most(5), 0);
+        assert_eq!(apply(&mut view, &draw(kind, 2_000, 5)), Err((142, 3)), "{kind:?}");
+        assert_eq!(apply(&mut view, &draw(kind, 1, 12)), Err((142, 3)), "{kind:?}");
+        assert_eq!(line.most(15), 2_000);
+        apply(&mut view, &draw(kind, 2_000, 15)).unwrap();
+        assert_eq!(view.trusts[&trust()].checked_spendable_minor(), Some(0));
+
+        // A back-dated debit that leaves the later one funded is lawful, and the account it leaves is the
+        // one the same postings make in effective order.
+        let (mut view, mut line) = timed(PerpetualCare, &[(3_000, 3), (2_000, 15)]);
+        apply(&mut view, &draw(Draw::Distribution, 1_000, 10)).unwrap();
+        line.0.push((10, -1_000, true));
+        assert_eq!(line.most(5), 2_000);
+        assert_eq!(apply(&mut view, &draw(kind, 2_001, 5)), Err((142, 3)));
+        apply(&mut view, &draw(kind, 2_000, 5)).unwrap();
+        let (mut ordered, _) = timed(PerpetualCare, &[(3_000, 3)]);
+        apply(&mut ordered, &draw(kind, 2_000, 5)).unwrap();
+        apply(&mut ordered, &draw(Draw::Distribution, 1_000, 10)).unwrap();
+        apply(&mut ordered, &income(2_000, 15)).unwrap();
+        assert_eq!(view.trusts[&trust()], ordered.trusts[&trust()], "{kind:?}");
+        assert_eq!(
+            view.cell_state_digest_v6(RegisterCellKind::Trust),
+            ordered.cell_state_digest_v6(RegisterCellKind::Trust)
+        );
+    }
+}
+
+#[test]
+fn a_recorded_loss_bounds_every_new_debit_whatever_its_instant() {
+    for kind in DRAWS {
+        // Funded at its own instant, but the account already holds a later loss of all its income.
+        let (mut view, line) = timed(PerpetualCare, &[(5_000, 3), (-5_000, 20)]);
+        assert!(!line.lawful(1, 10));
+        assert_eq!(apply(&mut view, &draw(kind, 1, 10)), Err((142, 3)), "{kind:?}");
+        // A loss after a payout counts from its own instant: the payout stands, and nothing more is drawn.
+        let (mut view, _) = timed(PerpetualCare, &[(5_000, 3)]);
+        apply(&mut view, &draw(kind, 3_000, 10)).unwrap();
+        apply(&mut view, &income(-5_000, 20)).unwrap();
+        let t = &view.trusts[&trust()];
+        assert_eq!(t.checked_spendable_at(at(10)), Some(2_000));
+        assert_eq!(t.checked_spendable_minor(), Some(-3_000));
+        assert_eq!(apply(&mut view, &draw(kind, 1, 11)), Err((142, 3)));
+    }
+}
+
+#[test]
+fn every_ordered_pair_of_draws_meets_the_timed_oracle_at_the_remainder() {
+    for (kind, first) in [(PerpetualCare, 2_000), (PreneedFuneral, 40_000)] {
+        for a in DRAWS {
+            for b in DRAWS {
+                for tick in [4, 9, 10, 11, 13] {
+                    for delta in [-1, 0, 1] {
+                        let incomes = [(5_000, 3), (-1_500, 6), (2_500, 8), (1_000, 12)];
+                        let (mut view, mut line) = timed(kind, &incomes);
+                        assert!(line.lawful(first, 10));
+                        apply(&mut view, &draw(a, first, 10)).unwrap();
+                        line.0.push((10, -first, true));
+                        let amount = line.most(tick) + delta;
+                        if amount < 1 {
+                            continue;
+                        }
+                        let lawful = line.lawful(amount, tick);
+                        assert_eq!(lawful, delta <= 0);
+                        let got = apply(&mut view, &draw(b, amount, tick));
+                        let expected = if lawful { Ok(()) } else { Err((142, 3)) };
+                        assert_eq!(
+                            got, expected,
+                            "{kind:?}: {a:?} at 10 then {b:?} at {tick}, remainder{delta:+}"
+                        );
+                        if lawful {
+                            line.0.push((tick, -amount, true));
+                        }
+                        let t = &view.trusts[&trust()];
+                        for probe in [3, 5, 9, 10, 11, 12, 13, i64::MAX] {
+                            let held = line
+                                .0
+                                .iter()
+                                .filter(|p| p.0 <= probe)
+                                .map(|p| p.1)
+                                .sum::<i128>();
+                            assert_eq!(t.checked_spendable_at(at(probe)), Some(held));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

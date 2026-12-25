@@ -3,7 +3,8 @@
 
 use super::{
     DcInstant, Digest32, PositiveMoney, ProjectedTrust, RegisterCellKind, RegisterRefusal,
-    TrustEvent, TrustKindTag, WorldRegisterProjection, enc_instant, enc_money, encode_trust_event,
+    TrustEvent, TrustKindTag, TrustPostingKind, WorldRegisterProjection, enc_instant, enc_money,
+    encode_trust_event,
 };
 
 impl TrustEvent {
@@ -174,6 +175,7 @@ impl WorldRegisterProjection {
             .principal_minor
             .checked_add(amount.mantissa())
             .ok_or_else(|| refuse("trust principal overflow"))?;
+        account.post(*at, TrustPostingKind::Principal, amount.mantissa());
         account.has_postings = true;
         account.construction_project = project;
         if let Some(id) = contract {

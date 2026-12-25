@@ -547,6 +547,31 @@ fn check_registration_time(
             detail: "deposit unavailable at registration or opening outside Sim".to_owned(),
         });
     }
+    // Income and every debit take effect by registration too: a receipt not yet available would fund a
+    // debit registered beside it, and a debit not yet performed is not one to record.
+    if let RegisterPayload::Trust(event) = payload {
+        match event {
+            TrustEvent::RecordIncomeOrGain { trust, at, .. }
+                if lower < i128::from(at.as_micros()) =>
+            {
+                return Err(RegisterRefusal::TrustDepositShort {
+                    trust: *trust,
+                    detail: "income unavailable at registration".to_owned(),
+                });
+            }
+            TrustEvent::RecordWithdrawal { trust, at, .. }
+            | TrustEvent::RecordDistribution { trust, at, .. }
+            | TrustEvent::RecordRefund { trust, at, .. }
+                if lower < i128::from(at.as_micros()) =>
+            {
+                return Err(RegisterRefusal::PrincipalSourceNotPermitted {
+                    trust: *trust,
+                    detail: "debit not yet performed at registration".to_owned(),
+                });
+            }
+            _ => {}
+        }
+    }
     if let RegisterPayload::Case(CaseEvent::UpdateStatus { recorded_at, .. }) = payload
         && lower < i128::from(recorded_at.as_micros())
     {
@@ -1168,8 +1193,8 @@ impl RegisterLedgerEngine {
             return Err(LedgerRefusal::ReplayDivergence {
                 kernel_id: "fdcare-ledger::registers::five_cell_projection".to_owned(),
                 class: DeterminismClass::Exact,
-                expected: v1.state.state_digest_v5(),
-                actual: v2.state.state_digest_v5(),
+                expected: v1.state.state_digest_v6(),
+                actual: v2.state.state_digest_v6(),
             }
             .into());
         }

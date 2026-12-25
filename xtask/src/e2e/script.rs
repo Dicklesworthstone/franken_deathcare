@@ -5620,6 +5620,7 @@ pub fn wp13_m0_e2e_script() -> Script {
                     .with_json_path("/principal", JsonValue::Int(100_000))
                     .and_then(|e| e.with_json_path("/income_drawn", JsonValue::Int(2_500)))
                     .and_then(|e| e.with_json_path("/refused_debits", JsonValue::Int(7)))
+                    .and_then(|e| e.with_json_path("/early_debits_refused", JsonValue::Int(3)))
                     .and_then(|e| e.with_json_path("/balance_after", JsonValue::Int(100_000)))
                     .expect("WP-13 care principal backs no debit"),
             ),

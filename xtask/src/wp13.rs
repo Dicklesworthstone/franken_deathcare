@@ -90,7 +90,8 @@ use fdcare_world::registers::{
     ProjectedContract, ProjectedCustodyLeg, ProjectedRemainsUnit, ProviderCaseId, RegisterCellKind,
     RegisterPayload, RegisterRefusal, RegisterSchemaSpec, RemainsForm,
     S0_S1_S2_SHARED_DAILY_TUPLES, SpaceEvent, SplitChildSpec, TransformOutputSpec, TrustEvent,
-    TrustKindTag, WorldRegisterProjection, audit_payload_bytes_for_pii, audit_register_schemas,
+    TrustKindTag, TrustPostingKind, WorldRegisterProjection, audit_payload_bytes_for_pii,
+    audit_register_schemas,
     canonical_register_schemas,
 };
 
@@ -5080,9 +5081,10 @@ fn step_neg_refusal_140(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
 
 /// `142 PrincipalSourceNotPermitted` (exit 3): perpetual-care principal backs no debit of any kind on
 /// the persisted trust1. The reopened account must hold exactly the deposit and income the setup
-/// committed. A distribution far past the income refuses, as does each kind of debit one unit past it.
-/// A distribution of exactly the income is then accepted in memory, after which no kind may draw one
-/// more unit. Nothing is written to the ledger.
+/// committed. Each kind of debit of the whole income, dated one microsecond before the income took effect,
+/// refuses: income that is in the account but not yet effective funds nothing. A distribution far past the
+/// income refuses, as does each kind of debit one unit past it. A distribution of exactly the income is then
+/// accepted in memory, after which no kind may draw one more unit. Nothing is written to the ledger.
 fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, String, String) {
     let reg_rel = parse_flag(args, "--registers")
         .unwrap_or_else(|| "wp13/bd049-registers.json".to_owned());
@@ -5096,8 +5098,7 @@ fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
     };
     let trust1 = TrustId::mint(json_u64(&reg_doc, "trust_id").unwrap_or(13_301));
     let contract1 = ContractId::mint(json_u64(&reg_doc, "contract_id").unwrap_or(13_201));
-    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
-    let draw = |kind: u8, amount: i128, n: u64| {
+    let draw_at = |kind: u8, amount: i128, n: u64, at: DcInstant| {
         let (amount, act_ref) = (usd_positive(amount), sim_digest(b"wp13-142", seed, n));
         RegisterPayload::Trust(match kind {
             0 => TrustEvent::RecordWithdrawal {
@@ -5121,6 +5122,8 @@ fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
             },
         })
     };
+    let at = DcInstant::from_micros(WP13_BASE_MICROS + 4 * MICROS_PER_HOUR);
+    let draw = |kind: u8, amount: i128, n: u64| draw_at(kind, amount, n, at);
     let account = |proj: &WorldRegisterProjection| {
         proj.trusts.get(&trust1).map(|t| {
             (
@@ -5147,6 +5150,31 @@ fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         );
     }
     let mut rsink = NoopRegisterTraceSink;
+    let Some(earned) = proj.trusts[&trust1]
+        .postings
+        .iter()
+        .find(|p| p.kind == TrustPostingKind::Income)
+        .map(|p| p.at)
+    else {
+        return unexpected_refusal(142, "reopened trust1 has no income posting");
+    };
+    let early = DcInstant::from_micros(earned.as_micros() - 1);
+    let mut early_refused = 0_u64;
+    for kind in 0..3 {
+        let debit = draw_at(kind, WP13_TRUST1_INCOME, 21 + u64::from(kind), early);
+        match proj.apply_payload(&debit, &mut rsink) {
+            Err(err) if err.code() == 142 => early_refused += 1,
+            other => {
+                return unexpected_refusal(
+                    142,
+                    &format!("debit kind {kind} before the income took effect: {other:?}"),
+                );
+            }
+        }
+    }
+    if account(&proj) != committed {
+        return unexpected_refusal(142, "a refused early debit changed trust1");
+    }
     let first = match proj.apply_payload(&draw(1, 50_000, 1), &mut rsink) {
         Err(err) if err.code() == 142 => err,
         other => return unexpected_refusal(142, &format!("{other:?}")),
@@ -5185,6 +5213,7 @@ fn step_neg_refusal_142(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
             ("principal", minor(Some(WP13_TRUST1_PRINCIPAL))),
             ("income_drawn", minor(Some(WP13_TRUST1_INCOME))),
             ("refused_debits", JsonFieldVal::U64(refused)),
+            ("early_debits_refused", JsonFieldVal::U64(early_refused)),
             ("balance_after", minor(balance)),
         ],
     )

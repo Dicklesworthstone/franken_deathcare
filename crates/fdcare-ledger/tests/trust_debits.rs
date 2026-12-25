@@ -210,3 +210,71 @@ fn a_refused_care_draw_changes_no_cell_and_a_later_eligible_draw_replays() {
     );
     assert_eq!(t.balance_minor(), PRINCIPAL);
 }
+
+#[test]
+fn income_and_debits_take_effect_by_their_own_instant_and_by_registration() {
+    let mut s = store();
+    let opening = terms()
+        .opening_care_principal(usd(PRINCIPAL), at(1))
+        .unwrap();
+    let mut events = vec![P::Trust(terms()), P::Trust(opening)];
+    engine()
+        .commit_batch(
+            &mut s,
+            OperationId::from_label("care-opening"),
+            &events,
+            recorded(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    s.simulate_restart();
+    let before = snapshot(&mut s);
+    let bytes = segments(&s);
+    let refused = |s: &mut InMemoryFaultStore, label: &str, batch: &[P], code: u16| {
+        s.clear_op_log();
+        let err = engine()
+            .commit_batch(
+                s,
+                OperationId::from_label(label),
+                batch,
+                recorded(),
+                &mut NoopTraceSink,
+            )
+            .expect_err(label);
+        assert_eq!((err.code(), err.exit_code()), (code, 3), "{label}");
+        assert!(s.op_log().is_empty(), "{label}");
+        assert_eq!(segments(s), bytes, "{label}");
+        assert_eq!(snapshot(s), before, "{label}");
+    };
+
+    // Income that takes effect after the debit funds none of it, though it arrives first in the batch.
+    for (n, draw) in draws(2_500, 7).into_iter().enumerate() {
+        refused(&mut s, &format!("early-{n}"), &[income(4_000, 8), draw], 142);
+    }
+    // Neither income nor a debit may take effect after registration at instant 20.
+    refused(&mut s, "future-income", &[income(4_000, 21)], 140);
+    for (n, draw) in draws(1, 21).into_iter().enumerate() {
+        refused(&mut s, &format!("future-{n}"), &[income(4_000, 8), draw], 142);
+    }
+
+    // The same income effective by the debit funds it, and the replay agrees with the events' own sums.
+    let [_, distribution, _] = draws(2_500, 8);
+    let later = [income(4_000, 8), distribution];
+    engine()
+        .commit_batch(
+            &mut s,
+            OperationId::from_label("on-time"),
+            &later,
+            recorded(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    events.extend(later);
+    s.simulate_restart();
+    let (_, replay) = snapshot(&mut s);
+    assert_eq!(replay, fold(&events));
+    assert_eq!(sums(&events), (PRINCIPAL, 1_500));
+    let t = &replay.trusts[&trust()];
+    assert_eq!(t.checked_spendable_minor(), Some(1_500));
+    assert_eq!(t.checked_spendable_at(at(7)), Some(0));
+}

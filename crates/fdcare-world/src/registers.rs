@@ -2024,6 +2024,36 @@ pub struct ProjectedTrust {
     pub distributions_minor: i128,
     pub withdrawals_minor: i128,
     pub refunds_minor: i128,
+    /// Every principal deposit, signed income and debit, in effective order (arrival order within one instant).
+    /// A debit draws only on what the account held by its own instant, whatever arrived first.
+    pub postings: Vec<TrustPosting>,
+}
+
+/// One posting to a trust account at the instant it takes effect.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TrustPosting {
+    pub at: DcInstant,
+    pub kind: TrustPostingKind,
+    /// Minor units: positive for a deposit or a debit, signed for income.
+    pub minor: i128,
+}
+
+/// What a [`TrustPosting`] does to the account.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TrustPostingKind {
+    Principal,
+    Income,
+    Debit,
+}
+
+impl TrustPostingKind {
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Principal => 0,
+            Self::Income => 1,
+            Self::Debit => 2,
+        }
+    }
 }
 
 impl ProjectedTrust {
@@ -2065,6 +2095,26 @@ impl ProjectedTrust {
         } else {
             self.checked_balance_minor()
         }
+    }
+
+    /// [`Self::checked_spendable_minor`] as the account stood at `at`: only postings effective by then count,
+    /// in whatever order they arrived. `None` when a term is not representable.
+    #[must_use]
+    pub fn checked_spendable_at(&self, at: DcInstant) -> Option<i128> {
+        let care = self.kind == TrustKindTag::PerpetualCare;
+        self.postings[..self.postings.partition_point(|p| p.at <= at)]
+            .iter()
+            .try_fold(0_i128, |held, p| match p.kind {
+                TrustPostingKind::Principal if care => Some(held),
+                TrustPostingKind::Principal | TrustPostingKind::Income => held.checked_add(p.minor),
+                TrustPostingKind::Debit => held.checked_sub(p.minor),
+            })
+    }
+
+    /// Keep [`Self::postings`] in effective order; postings at one instant stay in arrival order.
+    pub(crate) fn post(&mut self, at: DcInstant, kind: TrustPostingKind, minor: i128) {
+        let index = self.postings.partition_point(|p| p.at <= at);
+        self.postings.insert(index, TrustPosting { at, kind, minor });
     }
 }
 
@@ -2553,6 +2603,35 @@ impl WorldRegisterProjection {
     #[must_use]
     pub fn state_digest_v5(&self) -> Digest32 {
         self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V5\0", Self::cell_state_digest_v5)
+    }
+
+    /// Bind each trust posting's effective instant, which decides what a later debit may draw, without
+    /// changing the meaning of the v1 through v5 evidence already in circulation.
+    #[must_use]
+    pub fn cell_state_digest_v6(&self, cell: RegisterCellKind) -> Digest32 {
+        let base = self.cell_state_digest_v5(cell);
+        if cell != RegisterCellKind::Trust {
+            return base;
+        }
+        let mut h = Blake3::new();
+        h.update(b"FDCARE-REG-TRUST-POSTINGS-V6\0");
+        h.update(base.as_bytes());
+        for trust in self.trusts.values() {
+            h.update(&trust.trust.as_u64().to_le_bytes());
+            h.update(&(trust.postings.len() as u64).to_le_bytes());
+            for p in &trust.postings {
+                h.update(&p.at.as_micros().to_le_bytes());
+                h.update(&[p.kind.tag()]);
+                h.update(&p.minor.to_le_bytes());
+            }
+        }
+        Digest32::from_bytes(h.finalize().0)
+    }
+
+    /// Combined projection including when each trust posting took effect.
+    #[must_use]
+    pub fn state_digest_v6(&self) -> Digest32 {
+        self.combine_cells(b"FDCARE-REG-STATE-DIGEST-V6\0", Self::cell_state_digest_v6)
     }
 
     fn combine_cells(
@@ -4624,6 +4703,7 @@ impl WorldRegisterProjection {
                         distributions_minor: 0,
                         withdrawals_minor: 0,
                         refunds_minor: 0,
+                        postings: Vec::new(),
                     },
                 );
                 Ok("trust_established")
@@ -4632,6 +4712,7 @@ impl WorldRegisterProjection {
             TrustEvent::RecordIncomeOrGain {
                 trust,
                 signed_amount,
+                at,
                 ..
             } => {
                 let t = self.trusts.get_mut(trust).ok_or_else(|| {
@@ -4653,18 +4734,25 @@ impl WorldRegisterProjection {
                         trust: *trust,
                         detail: "trust income overflow".to_owned(),
                     })?;
+                t.post(*at, TrustPostingKind::Income, signed_amount.mantissa());
                 Ok("trust_income_recorded")
             }
-            TrustEvent::RecordWithdrawal { trust, amount, .. } => {
-                self.record_debit(*trust, amount, Debit::Withdrawal)?;
+            TrustEvent::RecordWithdrawal {
+                trust, amount, at, ..
+            } => {
+                self.record_debit(*trust, amount, *at, Debit::Withdrawal)?;
                 Ok("trust_withdrawal_recorded")
             }
-            TrustEvent::RecordDistribution { trust, amount, .. } => {
-                self.record_debit(*trust, amount, Debit::Distribution)?;
+            TrustEvent::RecordDistribution {
+                trust, amount, at, ..
+            } => {
+                self.record_debit(*trust, amount, *at, Debit::Distribution)?;
                 Ok("trust_distribution_recorded")
             }
-            TrustEvent::RecordRefund { trust, amount, .. } => {
-                self.record_debit(*trust, amount, Debit::Refund)?;
+            TrustEvent::RecordRefund {
+                trust, amount, at, ..
+            } => {
+                self.record_debit(*trust, amount, *at, Debit::Refund)?;
                 Ok("trust_refund_recorded")
             }
         }?;
@@ -4690,11 +4778,14 @@ impl WorldRegisterProjection {
     }
 
     /// One source-of-funds rule for every debit: the amount must fit what
-    /// [`ProjectedTrust::checked_spendable_minor`] leaves, or the debit refuses 142.
+    /// [`ProjectedTrust::checked_spendable_minor`] leaves, and what
+    /// [`ProjectedTrust::checked_spendable_at`] leaves at its own instant and at every later debit's,
+    /// or the debit refuses 142.
     fn record_debit(
         &mut self,
         trust: TrustId,
         amount: &PositiveMoney,
+        at: DcInstant,
         debit: Debit,
     ) -> Result<(), RegisterRefusal> {
         let what = match debit {
@@ -4723,6 +4814,29 @@ impl WorldRegisterProjection {
                 format!("{what} {} exceeds tracked balance {spendable}", amount.mantissa())
             }));
         }
+        // The same rule as the account stood at the debit's own instant, and at every later debit's: income
+        // that takes effect afterwards funds nothing, and a back-dated debit cannot take what a later one drew.
+        // With every posting effective by `at` that is the total checked above, so forward history skips it.
+        let first_later = t.postings.partition_point(|p| p.at <= at);
+        if first_later < t.postings.len() {
+            let later = t.postings[first_later..]
+                .iter()
+                .filter(|p| p.kind == TrustPostingKind::Debit)
+                .map(|p| p.at);
+            for when in std::iter::once(at).chain(later) {
+                let held = t
+                    .checked_spendable_at(when)
+                    .ok_or_else(|| refuse(format!("trust {what} overflow")))?;
+                if amount.mantissa() > held {
+                    return Err(refuse(format!(
+                        "{what} {} at {} exceeds the {held} the account held by {}",
+                        amount.mantissa(),
+                        at.as_micros(),
+                        when.as_micros()
+                    )));
+                }
+            }
+        }
         let slot = match debit {
             Debit::Withdrawal => &mut t.withdrawals_minor,
             Debit::Distribution => &mut t.distributions_minor,
@@ -4731,6 +4845,7 @@ impl WorldRegisterProjection {
         *slot = slot
             .checked_add(amount.mantissa())
             .ok_or_else(|| refuse(format!("trust {what} overflow")))?;
+        t.post(at, TrustPostingKind::Debit, amount.mantissa());
         Ok(())
     }
 
