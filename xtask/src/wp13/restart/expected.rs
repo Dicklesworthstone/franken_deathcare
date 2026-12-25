@@ -56,6 +56,29 @@ impl Unit {
     }
 }
 
+// Ledger order tells us which receipts have been observed. Their effective
+// times determine how much of that money can back a particular posting.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+struct Receipts {
+    entries: Vec<(DcInstant, i128)>,
+    total: i128,
+}
+
+impl Receipts {
+    fn record(&mut self, when: DcInstant, amount: i128) -> Result<(), u16> {
+        self.total = self.total.checked_add(amount).ok_or(140u16)?;
+        self.entries.push((when, amount));
+        Ok(())
+    }
+
+    fn through(&self, when: DcInstant) -> Option<i128> {
+        self.entries
+            .iter()
+            .filter(|(t, _)| *t <= when)
+            .try_fold(0i128, |sum, (_, amount)| sum.checked_add(*amount))
+    }
+}
+
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
 pub(super) struct Expected {
     heads: BTreeMap<CellId, u64>,
@@ -72,15 +95,15 @@ pub(super) struct Expected {
     slot: Option<(RemainsUnitId, SpaceId, DcInstant, Digest32)>,
     performed: Option<(ProviderCaseId, OccurrenceId, DcInstant, Digest32)>,
     matched: Option<(ProviderCaseId, DcInstant)>,
-    payments: i128,
+    payments: Receipts,
     pub principal: i128,
-    income: i128,
+    income: Receipts,
     draws: i128,
 }
 
 impl Expected {
     pub fn available(&self) -> i128 {
-        self.income - self.draws
+        self.income.total - self.draws
     }
 
     pub fn refrigerated(&self) -> usize {
@@ -99,7 +122,15 @@ impl Expected {
             return Err(120);
         }
         let mut next = self.clone();
-        *next.heads.entry(CellId::OperationJournal).or_default() += 1;
+        let operation = next.heads.entry(CellId::OperationJournal).or_default();
+        *operation += 1;
+        // The two writers independently use these fixed Sim recording times.
+        let recorded = match *operation {
+            1 => at(4),
+            2 => at(8),
+            3 => at(25),
+            _ => return Err(120),
+        };
         for event in events {
             let cell = match event {
                 P::Case(_) => CellId::Case,
@@ -109,7 +140,7 @@ impl Expected {
                 P::Custody(_) => CellId::Custody,
             };
             *next.heads.entry(cell).or_default() += 1;
-            next.observe(event)?;
+            next.observe(event, recorded)?;
         }
         let buried = next
             .units
@@ -147,7 +178,7 @@ impl Expected {
         Ok(next)
     }
 
-    fn observe(&mut self, event: &P) -> Result<(), u16> {
+    fn observe(&mut self, event: &P, recorded: DcInstant) -> Result<(), u16> {
         match event {
             P::Case(CaseEvent::OpenEpisode { provider_case, .. }) => {
                 if self
@@ -235,7 +266,10 @@ impl Expected {
             }) if *contract == ContractId::mint(CONTRACT)
                 && self.executed.is_some_and(|(t, _)| t <= *at) =>
             {
-                self.payments += amount.mantissa()
+                if *at > recorded {
+                    return Err(140);
+                }
+                self.payments.record(*at, amount.mantissa())?;
             }
             P::Contract(ContractEvent::ObserveSimMaturity(e))
                 if e.contract == ContractId::mint(CONTRACT)
@@ -287,7 +321,9 @@ impl Expected {
                 };
                 if *trust != TrustId::mint(ACCOUNT)
                     || self.established.is_none_or(|t| t > *at)
-                    || self.payments != total
+                    || *at > recorded
+                    || self.payments.total != total
+                    || self.payments.through(*at) != Some(total)
                     || amount.mantissa() > total
                     || self.funded.is_some()
                     || !self.right.is_some_and(|(r, c, t)| {
@@ -299,6 +335,7 @@ impl Expected {
                     return Err(140);
                 }
                 self.principal = amount.mantissa();
+                self.principal.checked_add(self.available()).ok_or(140u16)?;
                 self.funded = Some(*at);
             }
             P::Trust(TrustEvent::RecordIncomeOrGain {
@@ -309,18 +346,32 @@ impl Expected {
             }) if *trust == TrustId::mint(ACCOUNT)
                 && self.established.is_some_and(|t| t <= *at) =>
             {
-                self.income += signed_amount.mantissa()
+                if *at > recorded {
+                    return Err(140);
+                }
+                self.income.record(*at, signed_amount.mantissa())?;
+                self.income
+                    .total
+                    .checked_sub(self.draws)
+                    .and_then(|net| self.principal.checked_add(net))
+                    .ok_or(140u16)?;
             }
             P::Trust(TrustEvent::RecordDistribution {
                 trust, amount, at, ..
             }) => {
+                let charged = self.draws.checked_add(amount.mantissa()).ok_or(142u16)?;
                 if *trust != TrustId::mint(ACCOUNT)
+                    || *at > recorded
                     || self.funded.is_none_or(|t| t > *at)
-                    || amount.mantissa() > self.available()
+                    || self
+                        .income
+                        .through(*at)
+                        .is_none_or(|earned| charged > earned)
+                    || charged > self.income.total
                 {
                     return Err(142);
                 }
-                self.draws += amount.mantissa();
+                self.draws = charged;
             }
             P::Custody(CustodyEvent::IntakeUnit {
                 unit,
@@ -527,7 +578,7 @@ impl Expected {
                     .copied()
             && self.refrigerated() == state.refrigerated_occupancy(SiteId::mint(SITE)) as usize
             && self.principal == trust.principal_minor
-            && self.income == trust.income_minor
+            && self.income.total == trust.income_minor
             && self.draws == trust.distributions_minor
             && Some(self.principal + self.available()) == trust.checked_balance_minor()
             && Some(self.available()) == trust.checked_spendable_minor()
@@ -551,9 +602,14 @@ impl Expected {
                     c.status,
                     c.payments_minor_total,
                 )
-            }) == self
-                .matched
-                .map(|(id, t)| (Some(id), Some(t), ContractStatusTag::Matured, self.payments))
+            }) == self.matched.map(|(id, t)| {
+                (
+                    Some(id),
+                    Some(t),
+                    ContractStatusTag::Matured,
+                    self.payments.total,
+                )
+            })
     }
 }
 
@@ -578,7 +634,7 @@ mod tests {
             assert_eq!(cut.records(), records);
             assert_eq!(cut.refrigerated(), bays);
             assert_eq!((cut.principal, cut.available()), (principal, income));
-            assert_eq!(cut.income, cut.available() + cut.draws);
+            assert_eq!(cut.income.total, cut.available() + cut.draws);
             assert_eq!(cut.units[&control], t.prefix.units[&control]);
         }
         let provider = RemainsUnitId::mint(101);
@@ -590,7 +646,7 @@ mod tests {
             Position::Buried(grave())
         );
         assert_eq!(t.settled.units[&provider].scan, Some(at(6)));
-        assert_eq!(t.settled.payments, 500_000);
+        assert_eq!(t.settled.payments.total, 500_000);
         assert_eq!(t.settled.principal + t.settled.available(), 126_500);
         assert_eq!(
             t.recovered.units[&late].missed,
@@ -654,6 +710,81 @@ mod tests {
         }
         let at_limit = t.settled.next(&timely).unwrap();
         assert!(at_limit.units.values().all(|u| u.missed.is_none()));
+    }
+
+    #[test]
+    fn the_prediction_counts_only_income_effective_by_the_draw() {
+        let mut events = History::new().unwrap();
+        let mut later = events.prefix.clone();
+        for event in &mut later {
+            if let P::Trust(TrustEvent::RecordIncomeOrGain { at: when, .. }) = event {
+                *when = at(8);
+            }
+        }
+        // The first operation is recorded at hour 4.
+        assert_eq!(Expected::default().next(&later), Err(140));
+        for event in &mut events.prefix {
+            if let P::Trust(TrustEvent::RecordIncomeOrGain { signed_amount, .. }) = event {
+                *signed_amount = Money::from_minor(FaUnitRef::usd(), 2_499);
+            }
+        }
+        let prefix = Expected::default().next(&events.prefix).unwrap();
+        assert_eq!(prefix.available(), 2_499);
+        // The second receipt always appears before the draw in the input and
+        // within the hour-8 recording cut. Move only its effective instant.
+        let settle = |when| {
+            let mut proposals = events.settle.clone();
+            let index = proposals
+                .iter()
+                .position(|e| matches!(e, P::Trust(TrustEvent::RecordDistribution { .. })))
+                .unwrap();
+            proposals.insert(
+                index,
+                P::Trust(TrustEvent::RecordIncomeOrGain {
+                    trust: TrustId::mint(ACCOUNT),
+                    signed_amount: Money::from_minor(FaUnitRef::usd(), 1_501),
+                    flow_source_digest: Digest32::blake3(b"second Sim receipt"),
+                    at: when,
+                }),
+            );
+            prefix.next(&proposals)
+        };
+        let draw = at(7).as_micros();
+        for instant in [draw - 1, draw] {
+            let settled = settle(DcInstant::from_micros(instant)).unwrap();
+            assert_eq!(
+                (settled.income.total, settled.draws, settled.available()),
+                (4_000, 2_500, 1_500)
+            );
+        }
+        assert_eq!(settle(DcInstant::from_micros(draw + 1)), Err(142));
+        assert_eq!((prefix.records(), prefix.available()), (16, 2_499));
+    }
+
+    #[test]
+    fn the_prediction_requires_payment_by_the_credit_and_postings_by_registration() {
+        let trial = Trial::new().unwrap();
+        let settle = |paid, drawn| {
+            let mut events = trial.events.settle.clone();
+            for e in &mut events {
+                match e {
+                    P::Contract(ContractEvent::RecordPayment { at, .. }) => *at = paid,
+                    P::Trust(TrustEvent::RecordDistribution { at, .. }) => *at = drawn,
+                    _ => {}
+                }
+            }
+            trial.prefix.next(&events)
+        };
+        let credit = at(6);
+        let after = DcInstant::from_micros(credit.as_micros() + 1);
+        assert_eq!(settle(after, at(7)), Err(140));
+        assert_eq!(settle(credit, at(9)), Err(142));
+        let exact = settle(credit, at(8)).unwrap();
+        assert_eq!((exact.principal, exact.available()), (125_000, 1_500));
+        assert_eq!(
+            trial.prefix.next(&trial.events.settle).unwrap(),
+            trial.settled
+        );
     }
 
     #[test]

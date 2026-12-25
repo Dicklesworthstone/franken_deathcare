@@ -204,7 +204,10 @@
     `register-retry/result.json` records the verified heads, fix, role and source digests.
     `target/test-logs/register-operation-retry.jsonl` uses the shared timing-only replay comparison.
   - `e2e:register-restart-m0` (seed 185) predicts the case, custody, space, contract and trust
-    results before opening either store. The WP-13 filesystem and a separate `fdcare-lab`
+    results before opening either store. Its independent calculation counts payments through
+    the credit instant and signed income through the draw instant. It checks the funding
+    observations against the script's recording times at hours 4, 8 and 25.
+    The WP-13 filesystem and a separate `fdcare-lab`
     process commit identical inputs under the same Sim partition identity. Six single-event
     defects must refuse without changing a file or the control case. The test compares
     every authenticated head and the complete projections. An omitted interment and a stale
