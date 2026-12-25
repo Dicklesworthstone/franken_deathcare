@@ -205,8 +205,11 @@
     `target/test-logs/register-operation-retry.jsonl` uses the shared timing-only replay comparison.
   - `e2e:register-restart-m0` (seed 185) predicts the case, custody, space, contract and trust
     results before opening either store. Its independent calculation counts payments through
-    the credit instant and signed income through the draw instant. It checks the funding
-    observations against the script's recording times at hours 4, 8 and 25.
+    the credit instant. It checks each distribution against total signed income left and
+    the income available when that distribution takes effect. A backdated draw must leave
+    each later draw funded at its own instant. The comparison includes the effective times,
+    kinds and amounts of all trust postings, preserving arrival order at equal instants.
+    The script records its observations at hours 4, 8 and 25.
     The WP-13 filesystem and a separate `fdcare-lab`
     process commit identical inputs under the same Sim partition identity. Six single-event
     defects must refuse without changing a file or the control case. The test compares

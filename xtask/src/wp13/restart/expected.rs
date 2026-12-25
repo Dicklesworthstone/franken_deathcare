@@ -3,7 +3,7 @@
 
 use super::inputs::{ACCOUNT, COHORT, CONTRACT, RIGHT, SITE, at, case, grave};
 use super::*;
-use fdcare_world::registers::ContractStatusTag;
+use fdcare_world::registers::{ContractStatusTag, TrustPosting, TrustPostingKind};
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 enum Position {
@@ -97,13 +97,46 @@ pub(super) struct Expected {
     matched: Option<(ProviderCaseId, DcInstant)>,
     payments: Receipts,
     pub principal: i128,
-    income: Receipts,
+    income: i128,
     draws: i128,
+    postings: BTreeMap<DcInstant, Vec<TrustPosting>>,
 }
 
 impl Expected {
     pub fn available(&self) -> i128 {
-        self.income.total - self.draws
+        self.income - self.draws
+    }
+
+    fn post(&mut self, at: DcInstant, kind: TrustPostingKind, minor: i128) {
+        self.postings
+            .entry(at)
+            .or_default()
+            .push(TrustPosting { at, kind, minor });
+    }
+
+    // Sweep the proposed history in effective time. A new draw must leave
+    // enough for every draw it affects, including ones recorded before it.
+    // Receipts effective at a draw's own instant count if already observed.
+    fn check_draws_from(&self, start: DcInstant) -> Result<(), u16> {
+        let mut held = 0i128;
+        for (&when, group) in &self.postings {
+            let mut drawn = false;
+            for p in group {
+                held = match p.kind {
+                    TrustPostingKind::Principal => continue,
+                    TrustPostingKind::Income => held.checked_add(p.minor),
+                    TrustPostingKind::Debit => {
+                        drawn = true;
+                        held.checked_sub(p.minor)
+                    }
+                }
+                .ok_or(142u16)?;
+            }
+            if when >= start && drawn && held < 0 {
+                return Err(142);
+            }
+        }
+        Ok(())
     }
 
     pub fn refrigerated(&self) -> usize {
@@ -337,6 +370,7 @@ impl Expected {
                 self.principal = amount.mantissa();
                 self.principal.checked_add(self.available()).ok_or(140u16)?;
                 self.funded = Some(*at);
+                self.post(*at, TrustPostingKind::Principal, self.principal);
             }
             P::Trust(TrustEvent::RecordIncomeOrGain {
                 trust,
@@ -349,12 +383,13 @@ impl Expected {
                 if *at > recorded {
                     return Err(140);
                 }
-                self.income.record(*at, signed_amount.mantissa())?;
+                let gain = signed_amount.mantissa();
+                self.income = self.income.checked_add(gain).ok_or(140u16)?;
                 self.income
-                    .total
                     .checked_sub(self.draws)
                     .and_then(|net| self.principal.checked_add(net))
                     .ok_or(140u16)?;
+                self.post(*at, TrustPostingKind::Income, gain);
             }
             P::Trust(TrustEvent::RecordDistribution {
                 trust, amount, at, ..
@@ -363,15 +398,13 @@ impl Expected {
                 if *trust != TrustId::mint(ACCOUNT)
                     || *at > recorded
                     || self.funded.is_none_or(|t| t > *at)
-                    || self
-                        .income
-                        .through(*at)
-                        .is_none_or(|earned| charged > earned)
-                    || charged > self.income.total
+                    || charged > self.income
                 {
                     return Err(142);
                 }
                 self.draws = charged;
+                self.post(*at, TrustPostingKind::Debit, amount.mantissa());
+                self.check_draws_from(*at)?;
             }
             P::Custody(CustodyEvent::IntakeUnit {
                 unit,
@@ -578,8 +611,9 @@ impl Expected {
                     .copied()
             && self.refrigerated() == state.refrigerated_occupancy(SiteId::mint(SITE)) as usize
             && self.principal == trust.principal_minor
-            && self.income.total == trust.income_minor
+            && self.income == trust.income_minor
             && self.draws == trust.distributions_minor
+            && self.postings.values().flatten().eq(&trust.postings)
             && Some(self.principal + self.available()) == trust.checked_balance_minor()
             && Some(self.available()) == trust.checked_spendable_minor()
             && space.saleable == self.saleable.is_some()
@@ -634,7 +668,7 @@ mod tests {
             assert_eq!(cut.records(), records);
             assert_eq!(cut.refrigerated(), bays);
             assert_eq!((cut.principal, cut.available()), (principal, income));
-            assert_eq!(cut.income.total, cut.available() + cut.draws);
+            assert_eq!(cut.income, cut.available() + cut.draws);
             assert_eq!(cut.units[&control], t.prefix.units[&control]);
         }
         let provider = RemainsUnitId::mint(101);
@@ -753,12 +787,69 @@ mod tests {
         for instant in [draw - 1, draw] {
             let settled = settle(DcInstant::from_micros(instant)).unwrap();
             assert_eq!(
-                (settled.income.total, settled.draws, settled.available()),
+                (settled.income, settled.draws, settled.available()),
                 (4_000, 2_500, 1_500)
             );
         }
         assert_eq!(settle(DcInstant::from_micros(draw + 1)), Err(142));
         assert_eq!((prefix.records(), prefix.available()), (16, 2_499));
+    }
+
+    #[test]
+    fn a_backdated_draw_preserves_every_later_draw_at_its_own_instant() {
+        // The original 4,000 pays 2,500 at hour 7. We then learn of a
+        // receipt near hour 7 and a second distribution effective at hour 6.
+        // A gain one microsecond late leaves just 1,500 free at hour 7.
+        // A later loss leaves hour 7 unchanged but limits the total draw.
+        // (microseconds from hour 7, signed posting, left at hour 7, total left)
+        for (offset, gain, at_seven, total) in [
+            (-1, 1_500, 3_000, 3_000),
+            (0, 1_500, 3_000, 3_000),
+            (1, 1_500, 1_500, 3_000),
+            (1, -1_499, 1_500, 1),
+            (1, -1_500, 1_500, 0),
+        ] {
+            let mut events = History::new().unwrap();
+            events.settle.push(P::Trust(TrustEvent::RecordIncomeOrGain {
+                trust: TrustId::mint(ACCOUNT),
+                signed_amount: Money::from_minor(FaUnitRef::usd(), gain),
+                flow_source_digest: Digest32::blake3(b"Sim income near the original draw"),
+                at: DcInstant::from_micros(at(7).as_micros() + offset),
+            }));
+            let prefix = Expected::default().next(&events.prefix).unwrap();
+            let settled = prefix.next(&events.settle).unwrap();
+            assert_eq!(settled.available(), total);
+            for minor in [1, 2, 1_500, 1_501, 3_000, 3_001] {
+                let draw = P::Trust(TrustEvent::RecordDistribution {
+                    trust: TrustId::mint(ACCOUNT),
+                    amount: PositiveMoney::new(Money::from_minor(FaUnitRef::usd(), minor)).unwrap(),
+                    act_ref: Digest32::blake3(b"Sim backdated distribution"),
+                    at: at(6),
+                });
+                let prediction = settled.next(std::slice::from_ref(&draw));
+                let mut state = events.projected(2).unwrap();
+                let before = state.clone();
+                let observed = state.apply_payload(&draw, &mut NoopRegisterTraceSink);
+                if minor > at_seven || minor > total {
+                    assert_eq!(prediction, Err(142));
+                    assert_eq!(observed.unwrap_err().code(), 142);
+                    assert_eq!(state, before);
+                } else {
+                    let expected = prediction.unwrap();
+                    observed.unwrap();
+                    let account = &state.trusts[&TrustId::mint(ACCOUNT)];
+                    assert_eq!(expected.principal, 125_000);
+                    assert_eq!(expected.available(), total - minor);
+                    assert_eq!(account.checked_spendable_at(at(6)), Some(4_000 - minor));
+                    assert_eq!(account.checked_spendable_at(at(7)), Some(at_seven - minor));
+                    assert_eq!(
+                        account.checked_spendable_minor(),
+                        Some(expected.available())
+                    );
+                    assert!(expected.postings.values().flatten().eq(&account.postings));
+                }
+            }
+        }
     }
 
     #[test]
@@ -815,6 +906,19 @@ mod tests {
         let committed = cut.anchor;
         let state = trial.events.projected(2).unwrap();
         assert!(trial.settled.matches(&committed, &state));
+        // An unchanged balance and the same event counts can conceal a
+        // changed draw instant. The independent comparison must catch it.
+        let mut shifted = History::new().unwrap();
+        for event in &mut shifted.settle {
+            if let P::Trust(TrustEvent::RecordDistribution { at: when, .. }) = event {
+                *when = DcInstant::from_micros(at(7).as_micros() + 1);
+            }
+        }
+        let shifted = shifted.projected(2).unwrap();
+        assert_eq!(shifted.applied_per_cell, state.applied_per_cell);
+        assert_eq!(shifted.state_digest_v5(), state.state_digest_v5());
+        assert_ne!(shifted.state_digest_v6(), state.state_digest_v6());
+        assert!(!trial.settled.matches(&committed, &shifted));
         assert!(!trial.settled.matches(&prefix, &state));
         assert!(
             !trial
