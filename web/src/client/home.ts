@@ -197,6 +197,18 @@ const pave = (target: Element) => {
   const jump = matchMedia("(prefers-reduced-motion: reduce)").matches || here < 0;
   const [from, to] = jump ? [there, there + 1] : [Math.min(here, there), Math.max(here, there + 1)];
   settle(parts.slice(from, to + 1));
+  // The browser draws a part not laid out yet once it is within a screen and a half, so the parts above these that the
+  // page's last screen reaches are laid out now too, nearest first. Drawn on the way in at their own height, they moved
+  // the page under the move, which still ended where it had been aimed: from /inside/ up to #custody on a desktop, the
+  // chapter came to rest 82 px below its place.
+  const first = parts[from];
+  if (!first) return;
+  let reach = target.getBoundingClientRect().top - first.getBoundingClientRect().top;
+  for (const piece of pieces.slice(0, Math.max(0, pieces.findIndex((p) => first.contains(p)))).reverse()) {
+    if (reach >= innerHeight * 1.6) break;
+    settle([piece]);
+    reach += piece.getBoundingClientRect().height;
+  }
 };
 
 // Entrances come in as they reach the screen, watched from the page's head (build.ts) since before the page was parsed.
