@@ -23,7 +23,7 @@ try {
   const issues: string[] = [];
   page.on("pageerror", (e) => issues.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|cooler|clock|wait|nowcast|phrases|preneed|trust/i.test(m.text())) issues.push(m.text());
+    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|cooler|clock|wait|nowcast|phrases|preneed|trust|Figure (day|desk|trade|schedules)\b/i.test(m.text())) issues.push(m.text());
   });
   let blockedCompany = "";
   let denied = 0;
@@ -52,6 +52,10 @@ try {
     return el;
   };
   const snap = async (id: string, el: Locator, width: number) => {
+    // Off-screen chapters initially use estimated heights. As they acquire
+    // their real heights the page holds the figure still in the viewport,
+    // but its document coordinates (used by Chromium for the crop) change.
+    await page.waitForFunction(() => !document.querySelector("html.skim main > .chapter:not(.whole)"));
     const frame = async (height: number) => {
       await page.setViewportSize({ width, height });
       await el.evaluate(async (r) => {
@@ -63,6 +67,7 @@ try {
         center();
         await paint();
         center();
+        await paint();
       });
       const overflow = await el.evaluate((r) => [
         document.documentElement.scrollWidth - innerWidth, r.scrollWidth - r.clientWidth,
@@ -74,11 +79,19 @@ try {
     // down the crop. Keep the actual viewport taller than the figure.
     const height = await el.evaluate((r) => r.scrollHeight);
     if (height > 800) await frame(height + 180);
-    assert(await el.evaluate((r) => {
+    const bounds = () => el.evaluate((r) => {
       const box = r.getBoundingClientRect();
-      return box.top >= 0 && box.bottom <= innerHeight;
-    }), `${id} falls outside the capture`);
+      return {
+        visible: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth,
+        rect: [box.left + scrollX, box.top + scrollY, box.width, box.height],
+      };
+    });
+    const before = await bounds();
+    assert(before.visible, `${id} falls outside the capture`);
     await el.screenshot({ path: join(shots, id + ".png"), animations: "disabled" });
+    const after = await bounds();
+    assert(after.visible, `${id} moved outside the capture`);
+    assert.deepEqual(after.rect, before.rect, `${id} moved during capture`);
   };
   console.log("Local captures", shots);
   await page.goto(base + "/company/", { waitUntil: "domcontentloaded" });
@@ -228,6 +241,7 @@ try {
   const auditCount = async () => (await audit.locator(".cells li b").allTextContents())
     .reduce((sum, count) => sum + Number(count), 0);
   assert.equal(await auditCount(), 72);
+  const originalLink = await shift.locator("[data-link-out]").innerText();
   await move("cool-1004", "Refusal 123");
   await move("release-1001", "1001 leaves in Sim.");
   await bays(2);
@@ -392,14 +406,69 @@ try {
     assert.equal(await field.inputValue(), await field.getAttribute(key === "Home" ? "min" : "max"));
     assert.equal(await fig.locator("[data-out]").getAttribute("aria-busy"), "true");
   };
-  await beforeEngine("/company/#day", async () => {
+  const trade = page.locator('[data-fig="trade"]');
+  const desk = page.locator('[data-fig="desk"]');
+  const editCompany = async () => {
     await chooseWhileLoading(day, "cases", "Home");
     assert.equal(await day.locator(".gantt").count(), 0);
-  });
+    await trade.scrollIntoViewIfNeeded();
+    await trade.locator('[data-out][aria-busy="true"]').waitFor();
+    assert.equal(await trade.locator("button:disabled").count(), 10);
+    await chooseWhileLoading(desk, "calls", "Home");
+    await desk.locator("[data-range=minutes] input").fill("17");
+    await desk.locator("[data-range=patience] input").fill("5");
+    assert.equal(await desk.locator(".desk").count(), 0);
+  };
+  const errorsBeforeCompany = issues.length;
+  await beforeLoad(engineUrl, "/company/?load=offline#trade", editCompany, true);
+  for (const fig of [trade, desk, day]) {
+    await fig.locator(".failed").waitFor({ state: "attached" });
+    assert.equal(await fig.locator("button:enabled,input:enabled").count(), 0);
+    assert.equal(await fig.locator("[data-out]").getAttribute("aria-busy"), null);
+  }
+  assert.deepEqual(issues.slice(errorsBeforeCompany).map((message) => {
+    const failure = /^Figure (\w+) did not start TypeError: Failed to fetch\b/.exec(message);
+    assert(failure, message);
+    return failure[1];
+  }).sort(), ["day", "desk", "trade"]);
+  issues.length = errorsBeforeCompany;
+  await beforeEngine("/company/#day", editCompany);
   await activate("day");
   assert.equal(await day.locator(".lane.ready u").count(), 3);
   assert.equal(await day.locator(".lane .cold, .lane .hot").count(), 3);
   assert.equal(await day.locator("[data-out]").getAttribute("aria-busy"), null);
+  await day.locator("[data-toggle=best]").click();
+  assert.match(await day.locator(".gantt").getAttribute("aria-label") ?? "", /^First come, first served/);
+  await activate("trade");
+  assert.equal(await trade.locator("button:enabled").count(), 10);
+  const pickCases = async (ids: string) => {
+    for (const id of ids) await trade.locator(`[data-case="${id}"]`).click();
+  };
+  await pickCases("ABCD");
+  await trade.locator("[data-solve]").click();
+  assert.deepEqual(await trade.locator(".best b").allTextContents(), ["C", "E", "F", "G"]);
+  assert.deepEqual(await trade.locator(".bars b").allTextContents(), ["$3,170", "$3,170", "$2,630"]);
+  assert.match(await trade.locator(".trade-say").innerText(), /C, E, F and G.*\$540/);
+  await pickCases("E");
+  assert.equal(await trade.locator("[data-case=A]").getAttribute("aria-pressed"), "false");
+  assert.equal(await trade.locator('[data-case][aria-pressed="true"]').count(), 4);
+  await trade.locator("[data-clear]").click();
+  assert.equal(await trade.locator('.best,[data-case][aria-pressed="true"]').count(), 0);
+  await pickCases("CEFG");
+  await trade.locator("[data-solve]").click();
+  assert.match(await trade.locator(".trade-say").innerText(), /You matched the lowest cost/);
+  await snap("trade-mobile", trade, 375);
+  await activate("desk");
+  const deskRows = desk.locator(".desk li");
+  assert.equal(await deskRows.nth(1).locator(".lost-n b").textContent(), ">2%");
+  assert.equal(await desk.locator(".desk .on p b").first().textContent(), "3");
+  for (const [name, value] of [["calls", "6"], ["minutes", "14"], ["patience", "2"]] as const)
+    await desk.locator(`[data-range=${name}] input`).fill(value);
+  assert.deepEqual(await deskRows.evaluateAll((rows) => rows.map((r) => r.querySelectorAll(".lost").length)), [28, 13, 5, 1, 0]);
+  assert.equal(await deskRows.last().locator(".lost-n b").textContent(), "0.7%");
+  await snap("desk-mobile", desk, 375);
+  await page.setViewportSize({ width: 1290, height: 950 });
+  console.log("Read-only route preview, shared download failure, savings and queue thresholds verified");
   await beforeEngine("/atlas/#county", async () => {
     for (const name of ["share", "days", "sites"]) await chooseWhileLoading(county, name, "End");
     assert.equal(await plan.locator(".plan-from").count(), 0);
@@ -412,6 +481,55 @@ try {
   assert.equal(await plan.locator(".pool .on b").textContent(), "2,732");
   console.log("Early schedule and county selections verified");
 
+  const schedules = page.locator('[data-fig="schedules"]');
+  const ambient = schedules.locator("[data-range=ambient] input");
+  const swap = schedules.locator("[data-toggle=swap]");
+  // A desktop-to-phone resize can bring the two practice panels above
+  // custody into view. Let their previews finish opening the real ledger
+  // before the crop, and prove these separate exercises left it intact.
+  const verifyUnchangedPractice = async () => {
+    await activate("shift");
+    await shift.locator("[data-move=release-1001]:enabled").waitFor();
+    await bays(3);
+    assert.equal(await shift.locator("[data-link-out]").innerText(), originalLink);
+    assert.equal(await shift.locator("[data-move].spent").count(), 0);
+    await activate("audit");
+    await check("verify", true);
+    assert.equal(await auditCount(), 72);
+  };
+  await beforeEngine("/custody/?load=early#counts", async () => {
+    await chooseWhileLoading(schedules, "ambient", "Home");
+    await swap.click();
+    assert.equal(await schedules.locator(".two-views").count(), 0);
+  });
+  await activate("schedules");
+  assert.equal(await ambient.getAttribute("aria-valuetext"), "1 hour");
+  assert.equal(await swap.getAttribute("aria-pressed"), "true");
+  const intakes = schedules.locator(".counts tbody tr").first().locator("td");
+  const codes = schedules.locator(".persons .call code");
+  assert.deepEqual(await intakes.allTextContents(), ["2", "2", "0"]);
+  assert.deepEqual(await codes.allTextContents(), ["121"]);
+  assert.equal(await schedules.locator(".swapped").count(), 2);
+  assert.match(await schedules.locator(".stay-track").nth(2).getAttribute("aria-label") ?? "", /at hour 35, unrefrigerated for 1 hour,/);
+  await ambient.fill("12");
+  assert.deepEqual(await intakes.allTextContents(), ["2", "2", "0"]);
+  assert.match(await schedules.locator(".counts .call").innerText(), /original intake groups \(3, 1, 0\).*hour 24 on day 2/);
+  await verifyUnchangedPractice();
+  await activate("schedules");
+  assert.equal(await ambient.inputValue(), "12");
+  assert.deepEqual(await codes.allTextContents(), ["121"]);
+  await snap("intake-boundary-mobile", schedules, 375);
+  await ambient.fill("13");
+  assert.deepEqual(await intakes.allTextContents(), ["3", "1", "0"]);
+  await ambient.fill("25");
+  assert.deepEqual(await codes.allTextContents(), ["122", "121"]);
+  await swap.click();
+  assert.deepEqual(await codes.allTextContents(), ["122"]);
+  await ambient.fill("24");
+  assert.equal(await schedules.locator(".persons .clean").count(), 1);
+  assert.deepEqual(await intakes.allTextContents(), ["3", "1", "0"]);
+  console.log("Intake day, swapped tags and the distinct holding limit verified");
+  await page.setViewportSize({ width: 1290, height: 950 });
   await page.goto(base + "/custody/#cooler", { waitUntil: "domcontentloaded" });
   await page.evaluate(() => document.fonts.ready);
   const cooler = await activate("cooler");
@@ -441,6 +559,9 @@ try {
   await display.fill("43");
   assert.equal(await cooler.locator(".cooler.breached .clock-state code").textContent(), "122");
   assert.match(await cooler.locator(".clock-state + p").textContent() ?? "", /ends exposure at hour 25/);
+  await verifyUnchangedPractice();
+  await activate("cooler");
+  assert.equal(await clock.textContent(), "The limit has passed 122");
   await snap("late-first-reading", cooler, 375);
   await hours.fill("24");
   assert.equal(await clock.textContent(), "The clock stops");

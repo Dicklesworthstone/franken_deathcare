@@ -30,6 +30,8 @@ function pct(p: number) {
   return `${shown}%`;
 }
 export function view(l: Lever, a: Answer) {
+  const [solo] = a.staffed;
+  if (!solo || solo.people !== 1 || a.staffed.length !== MOST) throw Error("Missing staffing comparison");
   const enough = a.staffed.find((s) => s.hangsUp <= target);
   return `<ol class="desk">${a.staffed
     .map((s) => {
@@ -38,7 +40,7 @@ export function view(l: Lever, a: Answer) {
     })
     .join("")}</ol><p class="desk-say">${
     enough
-      ? `With ${enough.people === 1 ? "one person" : `${enough.people} people`} answering, the estimated hang-up rate is at most 2%. With one person, the model predicts <b>${fmt(l.calls * 8 * a.staffed[0]!.hangsUp, 1)} hang-ups</b> per eight-hour night.`
+      ? `With ${enough.people === 1 ? "one person" : `${enough.people} people`} answering, the estimated hang-up rate is at most 2%. With one person, the model predicts <b>${fmt(l.calls * 8 * solo.hangsUp, 1)} hang-ups</b> per eight-hour night.`
       : "With these settings, the estimated hang-up rate exceeds 2% even with five people."
   }</p>`;
 }

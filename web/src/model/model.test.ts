@@ -4,15 +4,16 @@ import deaths from "../../data/deaths.json";
 import { golden, noClaims, preneedEdition, preneedKats, refusal } from "../data";
 import { jobs, request as dayRequest, type Answer as Day } from "../figures/day";
 import { request as countyRequest, type Plan } from "../figures/county";
-import { request as deskRequest, type Answer as Desk } from "../figures/desk";
+import { request as deskRequest, view as deskView, type Answer as Desk } from "../figures/desk";
 import { request as castRequest, weeks, type Answer as Cast, type Reports } from "../figures/nowcast";
 import type { Answer as Words } from "../figures/phrases";
 import type { Answer as Refund } from "../figures/preneed";
-import type { Answer as Custody } from "../figures/schedules";
-import { cases, request as tradeRequest, SLOTS, type Answer as Trade } from "../figures/trade";
+import { request as custodyRequest, view as custodyView, type Answer as Custody } from "../figures/schedules";
+import { cases, request as tradeRequest, SLOTS, view as tradeView, type Answer as Trade } from "../figures/trade";
 import { initial as flInitial, request as flRequest, view as flView, type Answer as Florida, type Lever } from "../figures/trust";
 import type { Answer as Wait } from "../figures/wait";
 import { ask } from "../kernel";
+import { clockDays, stays } from "./custody";
 import { classes, flagged, meet, rank, total } from "./evidence";
 import { displayTenths, holding, spanF } from "./holding";
 import { preneed, times, type Cancel } from "./preneed";
@@ -27,6 +28,32 @@ describe("custody schedules", () => {
       expect(a.countPassed).toBe(true);
       expect(a.days).toEqual([[3, 0, 3, 2], [1, 2, 2, 2], [0, 2, 0, 0]]);
     }
+  });
+  test("clock days follow intake across hour 24 while the count-only control keeps its source groups", () => {
+    for (let ambient = 1; ambient <= 30; ambient++) for (const swap of [false, true]) {
+      const l = { ambient, swap };
+      const control = ask<Custody>(custodyRequest(l));
+      const people = stays(ambient, swap);
+      const secondDay = ambient <= 12;
+      const totals: Custody["days"] = secondDay ? [[2, 0, 2, 2], [2, 2, 2, 2], [0, 2, 0, 0]] : [[3, 0, 3, 2], [1, 2, 2, 2], [0, 2, 0, 0]];
+      expect(control.countPassed).toBe(true);
+      expect(control.days).toEqual([[3, 0, 3, 2], [1, 2, 2, 2], [0, 2, 0, 0]]);
+      expect(control.passed).toBe(!swap && ambient <= 24);
+      expect(control.codes).toEqual([...(ambient > 24 ? [122] : []), ...(swap ? [121, 121] : [])]);
+      expect(people[2]).toMatchObject({ intake: 36 - ambient, cold: 36, release: 53 });
+      expect(clockDays(people)).toEqual(totals);
+      const html = custodyView(l, control);
+      const cells = [...html.matchAll(/<td>(\d+)<\/td>/g)].map((m) => Number(m[1]));
+      expect(cells).toEqual(([0, 1, 2, 3] as const).flatMap((i) => totals.map((d) => d[i])));
+      expect(html).toContain(secondDay ? `arrives at hour ${36 - ambient} on day 2` : "match the engine’s groups");
+      expect(html.includes("original intake groups (3, 1, 0)")).toBe(secondDay);
+      expect(html.includes("<code>121</code>")).toBe(swap);
+      expect(html.includes("<code>122</code>")).toBe(ambient > 24);
+      expect(html.includes("Every person was refrigerated in time")).toBe(control.passed);
+    }
+    // A move or release at the boundary belongs to the next day as well.
+    const one = { ...stays(18, false)[2]!, cold: 24, release: 48 };
+    expect(clockDays([one])).toEqual([[1, 0, 1, 0], [0, 0, 1, 1], [0, 1, 0, 0]]);
   });
   test("only the per-person checks tell them apart, and 24 hours is still inside the limit", () => {
     expect(run(18)).toMatchObject({ passed: true, codes: [] });
@@ -212,8 +239,36 @@ describe("operations", () => {
     }
     expect(ask<Trade>(tradeRequest).best.cost).toBe(best);
   });
+  test("every legal routing pick shows the actual cost and the four largest savings", () => {
+    const plan = ask<Trade>(tradeRequest);
+    expect(plan.best).toEqual({ cost: 263_000, inHouse: ["C", "E", "F", "G"] });
+    expect(plan.inOrder).toEqual({ cost: 317_000, inHouse: ["A", "B", "C", "D"] });
+    const price = (cents: number) => "$" + (cents / 100).toLocaleString("en-US");
+    let checked = 0;
+    for (let mask = 0; mask < 1 << cases.length; mask++) {
+      const keep = cases.filter((_, i) => mask & (1 << i)).map(([id]) => id);
+      if (keep.length > SLOTS) continue;
+      const cost = cases.reduce((sum, [, own, out], i) => sum + (mask & (1 << i) ? own : out), 0);
+      const html = tradeView(keep, plan, true, true);
+      expect(html).not.toContain(" disabled");
+      expect(html.match(/aria-pressed="true"/g) ?? []).toHaveLength(keep.length);
+      expect(html).toContain("C, E, F and G");
+      expect(html).toContain("ranks each case");
+      expect(html).not.toMatch(/checks every way|nothing beats/i);
+      expect(html).toContain("<b>$2,630</b>");
+      if (keep.length) expect(html).toContain(`<b>${price(cost)}</b>`);
+      const delta = (keep.length ? cost : plan.inOrder.cost) - plan.best.cost;
+      expect(html).toContain(delta ? `<b>${price(delta)}</b>` : "You matched the lowest cost");
+      checked++;
+    }
+    expect(checked).toBe(163);
+  });
   test("the desk matches a direct solution of the queue", () => {
     const l = { calls: 6, minutes: 14, patience: 2 };
+    for (const most of [0, 4]) {
+      const partial = ask<Desk>({ ...deskRequest(l), most });
+      expect(() => deskView(l, partial)).toThrow("Missing staffing comparison");
+    }
     const [arrive, serve, leave] = [l.calls / 60, 1 / l.minutes, 1 / l.patience];
     for (const s of ask<Desk>(deskRequest(l)).staffed) {
       const p = [1];
@@ -223,6 +278,44 @@ describe("operations", () => {
       expect(s.hangsUp).toBeCloseTo(lost, 6);
     }
   });
+  test("the desk rounds each row once and keeps the 2% cutoff visible across the slider grid", () => {
+    let above = 0;
+    let below = 0;
+    for (let calls = 1; calls <= 20; calls++) for (let minutes = 4; minutes <= 30; minutes++) for (let patience = 1; patience <= 10; patience++) {
+      const settings = { calls, minutes, patience };
+      const answer = ask<Desk>(deskRequest(settings));
+      const html = deskView(settings, answer);
+      const rows = html.split("<li ").slice(1);
+      expect(rows).toHaveLength(5);
+      let first = 0;
+      for (const [i, row] of rows.entries()) {
+        // Balance arrivals against completions and callers leaving the queue.
+        const people = i + 1;
+        let weight = 1, total = 1, queued = 0;
+        for (let n = 1; n <= 160; n++) {
+          const waiting = Math.max(0, n - people);
+          weight *= (calls / 60) / (Math.min(n, people) / minutes + waiting / patience);
+          total += weight;
+          queued += waiting * weight;
+        }
+        const loss = queued / total / patience / (calls / 60);
+        expect(answer.staffed[i]?.hangsUp).toBeCloseTo(loss, 8);
+        if (!first && loss <= 0.02) first = people;
+        expect(row.startsWith('class="on"')).toBe(people === first);
+        expect(row.match(/<i[ >]/g)).toHaveLength(50);
+        expect(row.match(/class="lost"/g) ?? []).toHaveLength(Math.round(loss * 50));
+        if (loss > 0.02 && loss < 0.0205) {
+          expect(row).toContain("<b>&gt;2%</b>");
+          above++;
+        } else if (loss < 0.02 && loss >= 0.0195) {
+          expect(row).toContain("<b>&lt;2%</b>");
+          below++;
+        }
+      }
+      expect(html).toContain(first ? "at most 2%" : "exceeds 2%");
+    }
+    expect([above, below]).toEqual([37, 48]);
+  }, 60_000);
   test("a cooler keeps its promise at the size given, and one bay fewer does not", () => {
     const l = { share: 8, days: 6, target: 0.01, sites: 4 };
     const p = ask<Plan>(countyRequest(l, 15_000, [0.12, 20]));

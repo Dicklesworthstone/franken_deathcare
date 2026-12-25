@@ -34,7 +34,9 @@ ${warm ? `<span class="warm${late ? " over" : ""}" style="left:${pct(s.intake)};
 export function view(l: Lever, a: Answer) {
   const people = stays(l.ambient, l.swap);
   const days = clockDays(people);
-  const intake = people.find((s) => s.unit === 3)!.intake;
+  const third = people.find((s) => s.unit === 3);
+  if (!third) throw Error("Missing intake for Person 3");
+  const { intake } = third;
   const matches = a.days.length === days.length && days.every((row, i) => row.every((count, k) => count === a.days[i]![k]));
   const counts = !a.countPassed
     ? "The engine’s grouped counts failed the balance check."
