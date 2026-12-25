@@ -1,7 +1,7 @@
 /** Six in the morning at the practice company: who is where, what the reader can try, and what the engine says back. */
 import type { Entry, Night } from "../client/practice";
 import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, type Move, type Person } from "../model/shift";
-import { move, moves, night, onChange, restart } from "./_practice";
+import { move, moves, restart, watchNight } from "./_practice";
 import { $, embedded, esc, fmt, reveal, showTook, took } from "./lib";
 
 /** What the registry calls each refusal. */
@@ -57,21 +57,21 @@ export const chain = (entries: Entry[]) =>
 export const link = (e: Entry, i: number) =>
   `<b>${clock(minute(e))}</b><span>${esc(happened[e.id] ?? options.find((m) => m.id === e.id)!.name)}</span><code>#${i + 1} ${short(e.digest!)}</code>`;
 
-export function view(n: Pick<Night, "entries">, done: Entry[], codes: Codes, chosen?: string, last?: Entry & { ms?: number }) {
-  const entries = [...n.entries, ...done.filter((e) => e.ok)];
+export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes: Codes, chosen?: string, last?: Entry & { ms?: number }) {
+  const entries = [...n.entries, ...(done ?? []).filter((e) => e.ok)];
   const used = new Set(entries.map((e) => e.id));
   const about = [...new Set(options.map((m) => m.about))];
-  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(NIGHT)}</b>Your turn to run it</p>${board(people(entries), last?.id === "resell-grave")}</div>
+  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(NIGHT)}</b>${done ? "Your turn to run it" : "Scripted preview"}</p>${board(people(entries), last?.id === "resell-grave")}</div>
 <div class="shift-moves" role="group" aria-label="Moves">${about
     .map(
       (a) =>
         `<div><p>${/^\d{4}$/.test(a) ? `Case ${a}` : a === "214" ? "Grave 214" : "Care fund"}</p>${options
           .filter((m) => m.about === a)
-          .map((m) => `<button type="button" data-move="${m.id}" aria-pressed="${m.id === chosen}"${used.has(m.id) ? ' class="spent"' : ""}>${esc(m.name)}</button>`)
+          .map((m) => `<button type="button" data-move="${m.id}" aria-pressed="${m.id === chosen}"${done ? "" : " disabled"}${used.has(m.id) ? ' class="spent"' : ""}>${esc(m.name)}</button>`)
           .join("")}</div>`,
     )
     .join("")}</div>
-<div class="shift-out" aria-live="polite">${verdict(options.find((m) => m.id === chosen), last, codes, entries.length)}</div>
+<div class="shift-out" aria-live="polite">${done ? verdict(options.find((m) => m.id === chosen), last, codes, entries.length) : "Moves open when the practice ledger loads in this tab."}</div>
 <div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries.at(-1)!, entries.length - 1)}</p></div></div>`;
 }
 
@@ -79,7 +79,9 @@ export default function mount(root: HTMLElement) {
   const out = $(root, "[data-out]");
   const codes = embedded<Codes>(root, "codes");
   const status = $(root, "[data-took]");
-  let entries = embedded<Entry[]>(document.body, "night");
+  const preview = embedded<Entry[]>(document.body, "night");
+  let entries = preview;
+  let ready = false;
   let chosen: string | undefined;
   let last: (Entry & { ms: number }) | undefined;
   let busy = false;
@@ -88,14 +90,21 @@ export default function mount(root: HTMLElement) {
     const focus = document.activeElement?.closest<HTMLElement>("[data-move]")?.dataset.move;
     // On a phone the moves swipe sideways, and a redraw shouldn't send them back to the start.
     const along = out.querySelector(".shift-moves")?.scrollLeft ?? 0;
-    out.innerHTML = view({ entries }, moves, codes, chosen, last);
+    out.innerHTML = view({ entries }, ready ? moves : undefined, codes, chosen, last);
     $(out, ".shift-moves").scrollLeft = along;
     if (focus) root.querySelector<HTMLElement>(`[data-move="${focus}"]`)?.focus({ preventScroll: true });
   };
-  onChange(draw);
-  void night().then((n) => {
-    entries = n.entries;
-    showTook(status, n.ms);
+  watchNight((n) => {
+    ready = !!n;
+    entries = n?.entries ?? preview;
+    if (!moves.length) chosen = last = undefined;
+    reset.disabled = busy;
+    draw();
+    if (n) showTook(status, n.ms);
+    else {
+      status.textContent = "";
+      $(out, ".shift-out").textContent = "The practice ledger is unavailable. Choose Start the shift again to retry.";
+    }
   });
   out.addEventListener("click", async (event) => {
     const target = event.target as Element;
@@ -106,7 +115,7 @@ export default function mount(root: HTMLElement) {
       return;
     }
     const id = target.closest<HTMLElement>("[data-move]")?.dataset.move;
-    if (!id || busy) return;
+    if (!ready || !id || busy) return;
     reset.disabled = true;
     busy = true;
     try {

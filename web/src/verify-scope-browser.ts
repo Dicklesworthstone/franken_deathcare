@@ -25,7 +25,25 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|cooler|clock|wait|nowcast/i.test(m.text())) issues.push(m.text());
   });
-  await page.route("**/*", (r) => new URL(r.request().url()).origin === base ? r.continue() : r.abort());
+  let blockedCompany = "";
+  let denied = 0;
+  let held: { url: string; until: Promise<void>; deny?: boolean } | undefined;
+  // The company is requested by a worker. Give every request exactly one
+  // route, including the real engine downloads that wait on a user edit.
+  await page.context().route("**/*", async (route) => {
+    const url = route.request().url();
+    if (new URL(url).origin !== base) return route.abort();
+    if (url === blockedCompany) {
+      denied++;
+      return route.abort("failed");
+    }
+    if (url === held?.url) {
+      const pending = held;
+      await pending.until;
+      if (pending.deny) return route.abort("failed");
+    }
+    return route.continue();
+  });
   const activate = async (name: string) => {
     const selector = `[data-fig="${name}"]`;
     const el = page.locator(selector);
@@ -138,6 +156,90 @@ try {
   await hit.waitFor();
   assert.match(await hit.innerText(), /Precomputed study/);
   await page.keyboard.press("Escape");
+
+  // Fail only the practice company's download. The preview must stay readable
+  // and inert until a real retry repopulates both views from one worker.
+  const companyPath = await page.getAttribute('meta[name="wasm-company"]', "content");
+  assert(companyPath?.startsWith("/assets/company-"));
+  blockedCompany = base + companyPath;
+  try {
+    // A hash-only navigation would retain the already running company.
+    await page.goto(base + "/company/?load=retry#shift", { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => document.fonts.ready);
+    await page.keyboard.press("Escape");
+    await activate("shift");
+    await activate("audit");
+    await shift.locator(".shift-out").filter({ hasText: "ledger is unavailable" }).waitFor({ state: "attached" });
+    await audit.locator(".finding.no").filter({ hasText: "preview bytes" }).waitFor({ state: "attached" });
+    assert(denied > 0);
+    console.log("Practice company requests blocked", denied);
+    assert.equal(await shift.locator("[data-move]:disabled").count(), 11);
+    assert.equal(await audit.locator("[data-at]:disabled").count(), 128);
+    assert.equal(await audit.locator("[data-check]:disabled").count(), 3);
+    assert.equal(await shift.locator("[data-restart]:enabled").count(), 1);
+    await shift.locator("[data-restart]").click();
+    await shift.locator(".shift-out").filter({ hasText: "Restart failed" }).waitFor();
+    assert.equal(await shift.locator("[data-move]:disabled").count(), 11);
+    assert.equal(await audit.locator("[data-at]:disabled").count(), 128);
+  } finally {
+    blockedCompany = "";
+  }
+  await shift.locator("[data-restart]").click();
+  await shift.locator(".verdict.idle").waitFor();
+  await bays(3);
+  // The CLI loads on the first check. Change a byte while that check is
+  // in flight. Even a transient green result for the old bytes is wrong.
+  const cliPath = await page.getAttribute('meta[name="wasm-fdcare"]', "content");
+  assert(cliPath?.startsWith("/assets/fdcare-"));
+  const cliUrl = base + cliPath;
+  const cli = Promise.withResolvers<void>();
+  held = { url: cliUrl, until: cli.promise };
+  const out = audit.locator("[data-out]");
+  const watcher = await out.evaluateHandle((el) => {
+    let clean = false;
+    const observer = new MutationObserver((events) => {
+      for (const e of events) for (const added of e.addedNodes)
+        if (added instanceof Element && added.matches(".finding.yes")) clean = true;
+    });
+    observer.observe(el, { childList: true });
+    return () => { observer.disconnect(); return clean; };
+  });
+  try {
+    await Promise.all([
+      page.context().waitForEvent("request", (r) => r.url() === cliUrl),
+      audit.locator("[data-check=verify]").click(),
+    ]);
+    await audit.locator("[data-at]").first().click();
+    await out.filter({ hasText: "Reading the custody ledger" }).waitFor();
+  } finally {
+    held = undefined;
+    cli.resolve();
+  }
+  await audit.locator("[data-check=mend]:enabled").waitFor();
+  assert.equal(await watcher.evaluate((sawClean) => sawClean()), false);
+  await watcher.dispose();
+  await check("verify", false);
+  assert.equal(await audit.locator(".v-head").innerText(), "Caught.");
+  await audit.locator("[data-check=mend]").click();
+  await check("verify", true);
+  const auditCount = async () => (await audit.locator(".cells li b").allTextContents())
+    .reduce((sum, count) => sum + Number(count), 0);
+  assert.equal(await auditCount(), 72);
+  await move("cool-1004", "Refusal 123");
+  await move("release-1001", "1001 leaves in Sim.");
+  await bays(2);
+  await check("verify", true);
+  assert.equal(await auditCount(), 74);
+  await move("cool-1004", "1004 is in the cooler.");
+  await move("late-1004", "1004 can wait now.");
+  await move("cool-1004", "1004 already has a later record.");
+  assert.match(await shift.locator(".verdict").innerText(), /Refusal 120/i);
+  assert.match(await shift.locator("[data-link-out]").innerText(), /1004 is still in bay 1 the next morning/);
+  await bays(3);
+  await check("verify", true);
+  assert.equal(await auditCount(), 78);
+  console.log("Blocked practice views recovered on restart and verified the new custody and journal records");
+
   await page.goto(base + "/atlas/", { waitUntil: "domcontentloaded" });
   await page.evaluate(() => document.fonts.ready);
   const county = await activate("county");
@@ -259,21 +361,22 @@ try {
   const enginePath = await page.getAttribute('meta[name="wasm-engine"]', "content");
   assert(enginePath?.startsWith("/assets/engine-"));
   const engineUrl = base + enginePath;
-  const beforeEngine = async (route: string, change: () => Promise<void>) => {
+  const beforeLoad = async (url: string, route: string, change: () => Promise<void>, deny = false) => {
     const download = Promise.withResolvers<void>();
-    await page.route(engineUrl, async (request) => {
-      await download.promise;
-      await request.continue();
-    });
+    held = { url, until: download.promise, deny };
     try {
-      await page.goto(base + route, { waitUntil: "domcontentloaded" });
+      await Promise.all([
+        page.waitForRequest(url),
+        page.goto(base + route, { waitUntil: "domcontentloaded" }),
+      ]);
       await page.evaluate(() => document.fonts.ready);
       await change();
     } finally {
+      held = undefined;
       download.resolve();
-      await page.unroute(engineUrl);
     }
   };
+  const beforeEngine = (route: string, change: () => Promise<void>) => beforeLoad(engineUrl, route, change);
   const chooseWhileLoading = async (fig: Locator, name: string, key: "Home" | "End") => {
     const field = fig.locator(`[data-range="${name}"] input:enabled`);
     await field.waitFor({ state: "visible" });
@@ -372,6 +475,63 @@ try {
   await week("Sep 19, 2026", "23,578", "60,139", "Unsettled");
   await snap("nowcast-last", cast, 1290);
   console.log("Historical reports verified before and after the model loaded");
+
+  // On a slow load the January 23 preview cannot answer for a different
+  // day. Keep the worker and its real network, delaying only the response.
+  const twinPath = await lab.getAttribute("data-twin");
+  assert(twinPath?.startsWith("/data/twin."));
+  const calendar = lab.locator("[data-scrub]");
+  const waiting = async (d: number, date: string) => {
+    assert.equal(await calendar.inputValue(), String(d));
+    assert.equal(await calendar.getAttribute("aria-valuetext"), date);
+    assert.equal(await lab.locator("[data-when] b").textContent(), date);
+    assert.equal(await lab.locator(".lab").getAttribute("aria-busy"), "true");
+    assert.equal(await lab.locator(".lab-big,.plan-proof").count(), 0);
+    assert.equal(await lab.locator("[data-play]:enabled,[data-seg] button:enabled").count(), 0);
+  };
+  const network = (tag: string, edit: () => Promise<void>, deny = false) =>
+    beforeLoad(base + twinPath, "/twin/?load=" + tag + "#lab", edit, deny);
+  await network("study", async () => {
+    await lab.locator("[data-compare]").click();
+    await waiting(21, "Wednesday, January 22");
+  });
+  await activate("lab");
+  assert.equal(await calendar.inputValue(), "21");
+  assert.equal(await lab.locator(".lab-big b").getAttribute("aria-label"), "73,364,433");
+  assert.match(await lab.locator(".plan-proof").innerText(), /8,134,704 residents/);
+  assert.equal(await lab.locator(".lab").getAttribute("aria-busy"), null);
+  await network("calendar", async () => {
+    await lab.locator("[data-compare]").click();
+    await calendar.fill("45");
+    await waiting(45, "Saturday, February 15");
+  });
+  await activate("lab");
+  assert.equal(await calendar.inputValue(), "45");
+  assert.equal(await lab.locator(".lab-big b").getAttribute("aria-label"), "23,590,581");
+  // The 2,234 closed cells in the weather control contain 2,408 listings.
+  assert.match(await lab.locator(".lab-closed").innerText(), /2,408 of 19,726 listings closed/);
+  assert.match(await lab.locator(".plan-proof").innerText(), /2,166,910 residents/);
+  await network("restore", async () => {
+    // Session history may restore a value without an input event.
+    await calendar.evaluate((el) => { (el as HTMLInputElement).value = "54"; });
+  });
+  await activate("lab");
+  assert.equal(await calendar.getAttribute("aria-valuetext"), "Monday, February 24");
+  assert.equal(await lab.locator(".lab-big b").getAttribute("aria-label"), "439,844");
+  assert.match(await lab.locator(".lab-closed").innerText(), /96 of 19,726 listings closed/);
+  assert.match(await lab.locator(".plan-proof").innerText(), /188,295 residents/);
+  const previousErrors = issues.length;
+  await network("offline", async () => {
+    await calendar.fill("42");
+    await waiting(42, "Wednesday, February 12");
+  }, true);
+  await lab.locator(".failed").waitFor({ state: "attached" });
+  assert.equal(issues.length, previousErrors + 1);
+  assert.match(issues.pop()!, /^Figure lab did not start\b/);
+  assert.equal(await lab.locator("input:enabled,button:enabled").count(), 0);
+  assert.equal(await lab.locator(".lab-big,.plan-proof").count(), 0);
+  assert.match(await lab.locator("[data-out]").innerText(), /No result for this selection/);
+  console.log("Winter comparison, latest day, restored calendar and unavailable network verified");
 
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   await snap("home", page.locator(".hero-copy"), 1360);

@@ -1,12 +1,17 @@
 import { beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { checkFinder, checkPage, checkRoutes, checkSiteScope } from "./check-scope";
 import { webRoot } from "./distribution";
 import { verifiedSite } from "./site-package";
 import { compareNetworks } from "./proximity";
 import { scopeAt, searchEntry } from "./scope";
 import { privateBuild, verifyExamples } from "./verify-scope";
+import { finding } from "./figures/audit";
+import { company } from "./kernel";
+import { Twin } from "./model/twin";
+import reference from "../data/twin-check.json";
 
 let out: string;
 let paths: string[];
@@ -27,6 +32,72 @@ test("each private slider starts with a readable value and waits for its input h
   }
 });
 
+test("the shift and auditor render a read-only preview until the tab opens a real ledger", () => {
+  const html = built.home;
+  const disabled = (attribute: string, count: number) => {
+    const buttons = html.match(new RegExp(`<button [^>]* ${attribute}="[^"]+"[^>]*>`, "g")) ?? [];
+    expect(buttons.length).toBe(count);
+    for (const button of buttons) expect(button).toContain(" disabled");
+  };
+  disabled("data-move", 11);
+  disabled("data-at", 128);
+  disabled("data-check", 3);
+  expect(html).toContain("Scripted preview");
+  expect(html).toContain("data-restart disabled");
+  expect(html).not.toContain("Your shift starts now.");
+  expect(html).not.toContain("These are the real bytes");
+});
+
+test("a clean audit must cover this company and every accepted move exactly once", () => {
+  const p = company();
+  const verify = () => p.fdcare(["ledger", "verify", "--json"]);
+  const before = verify();
+  const verified = (raw: string) => finding("verify", { ...before, out: raw }, 0, p.night);
+  expect(verified(before.out)).toContain("finding yes");
+  expect(verified("")).toContain("finding no");
+  const changed = (edit: (result: {
+    world: { tenant: string };
+    refusal: unknown;
+    data: { verified: boolean; cells: { uncommitted_tail_bytes: string }[] };
+    anchor: { heads: { digest: string }[] };
+  }) => void) => {
+    const result = JSON.parse(before.out);
+    edit(result);
+    expect(verified(JSON.stringify(result))).toContain("finding no");
+  };
+  changed((r) => { r.world.tenant = "other"; });
+  changed((r) => { r.refusal = { code: "FDCARE-REF-235" }; });
+  changed((r) => { r.data.verified = false; });
+  changed((r) => { r.data.cells.pop(); });
+  changed((r) => { r.data.cells[0] = r.data.cells[1]!; });
+  changed((r) => { r.anchor.heads[0]!.digest = r.anchor.heads[1]!.digest; });
+  changed((r) => { r.data.cells[0]!.uncommitted_tail_bytes = "1"; });
+  const refused = p.move("cool-1004");
+  expect(refused.code).toBe(123);
+  expect(finding("verify", verify(), 0, p.night, [refused])).toContain("finding yes");
+  const release = p.move("release-1001");
+  expect(release.ok).toBe(true);
+  const moves = [refused, release];
+  const after = verify();
+  expect(finding("verify", before, 0, p.night, moves)).toContain("finding no");
+  expect(verified(after.out)).toContain("finding no");
+  expect(finding("verify", after, 0, p.night, moves)).toContain("finding yes");
+  expect(finding("verify", after, 1, p.night, moves)).toContain("finding no");
+  const replay = () => p.fdcare(["replay", p.night.cert]);
+  const matched = replay();
+  expect(finding("replay", matched, 0, p.night)).toContain("finding yes");
+  p.flip(p.peek().from);
+  expect(finding("replay", matched, 1, p.night)).toContain("finding no");
+  expect(finding("replay", replay(), 1, p.night)).toContain("Caught.");
+  const damaged = verify();
+  expect(finding("verify", damaged, 1, p.night, moves)).toContain("Caught.");
+  expect(finding("verify", damaged, 0, p.night, moves)).toContain("The check failed.");
+  expect(finding("verify", { ...damaged, code: 3 }, 1, p.night, moves)).toContain("The check failed.");
+  expect(finding("verify", { ...damaged, err: "Other error: " + damaged.err }, 1, p.night, moves)).toContain("The check failed.");
+  p.mend();
+  expect(finding("verify", verify(), 0, p.night, moves)).toContain("finding yes");
+}, 120_000);
+
 test("the packaged shift changes capacity, observes refusal 120 and returns to its own 72 records", () => {
   const r = verifyExamples(out);
   expect(r).toMatchObject({
@@ -41,6 +112,21 @@ test("the packaged shift changes capacity, observes refusal 120 and returns to i
   expect(r.alternate_outside).not.toBe(r.tract_outside);
 }, 300_000);
 
+test("the initial winter preview names its date and never takes input before handlers bind", () => {
+  for (const page of [built.home, readFileSync(join(out, "twin/index.html"), "utf8")]) {
+    const lab = page.match(/<figure [^>]*data-fig="lab"[\s\S]*?<\/figure>/)?.[0] ?? "";
+    const controls = lab.match(/<(?:button|input) [^>]*>/g) ?? [];
+    expect(controls).toHaveLength(15);
+    for (const tag of controls) expect(tag).toContain(" disabled");
+    const day = controls.find((tag) => tag.includes("data-scrub"));
+    expect(day).toContain('value="22"');
+    expect(day).toContain('aria-valuetext="Thursday, January 23"');
+    expect(lab).toContain('data-compare="21"');
+    expect(lab).toContain('aria-label="103,763,372"');
+    expect(lab).toContain("3,693,314 residents");
+  }
+});
+
 test("the winter control is bound to the exact packaged network, observation and study", () => {
   const { packed, network, home } = built;
   const stale = Buffer.from(packed);
@@ -49,6 +135,23 @@ test("the winter control is bound to the exact packaged network, observation and
   expect(() => compareNetworks(packed, { ...network.meta, start: "2025-01-02" })).toThrow("observation date");
   expect(() => checkPage("home", home.replace('data-study="2025-01-22"', 'data-study="2025-01-23"'))).toThrow("study date");
   expect(() => checkPage("home", home.replace('data-compare="21"', 'data-compare="22"'))).toThrow("selector");
+});
+
+test("the winter calendar counts every listing inside each closed cell", () => {
+  const map = new Twin(gunzipSync(built.packed), built.network.meta);
+  const controls = reference.days.filter(({ day }) => day === 45 || day === 54);
+  expect(controls.map(({ day }) => day)).toEqual([45, 54]);
+  for (const { day, sites, outside } of controls) {
+    const answer = map.apply({ kind: "cold", threshold: 3, day });
+    const cells = map.closed.reduce((a, b) => a + b, 0);
+    const listings = map.listings.reduce((total, n, i) => total + (map.closed[i] ? n : 0), 0);
+    expect([cells, answer.out]).toEqual([sites, outside]);
+    expect(listings).toBeGreaterThan(cells);
+    expect(answer.closed).toBe(listings);
+    const plan = map.recover(25);
+    expect(plan.cut).toBe(plan.best);
+    expect([listings, plan.best]).toEqual(day === 45 ? [2408, 2166910] : [96, 188295]);
+  }
 });
 
 test("no hidden entry, missing demo or unscoped finder item can ride on working examples", () => {

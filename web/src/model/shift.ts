@@ -56,6 +56,7 @@ export const happened: Record<string, string> = {
   "check-1001": "Second identity check on 1001 passes",
   "intake-1005": "1005 arrives and gets a tag",
   "give-1005": "The driver signs 1005 over. Nobody signs to receive",
+  "late-1004": "1004 is still in bay 1 the next morning",
 };
 
 export interface Move {
@@ -84,10 +85,11 @@ export const moves: Move[] = [
 
 /** What to say about the engine's answer. Earlier moves change what a later one gets back. */
 export function explain(m: Move, e: Pick<Entry, "ok" | "code">): [head: string, says: string] {
-  if (e.code === 120) return ["1001 has already left.", "The record shows them released. The ledger won’t send anybody out a second time."];
-  if (e.code === 124) return ["The paperwork isn’t there.", "1005 is in the building now, but nothing on file authorizes a release. A release would require evidence of authority."];
-  if (m.id === "countersign-1005" && !e.ok) return ["Already signed.", "Both signatures on this hand-off are in the ledger, so there is nothing left to sign."];
-  if (m.id === "cool-1004" && e.ok) return ["1004 is in the cooler.", "1001 left and freed bay 1, so the move the engine refused a minute ago goes on the record."];
+  if (e.code === 120 && m.about === "1001") return ["1001 has already left.", "The record shows them released. The ledger won’t send anybody out a second time."];
+  if (e.code === 120 && m.id === "cool-1004") return ["1004 already has a later record.", "The ledger shows 1004 in bay 1 at 7 am tomorrow. This move is dated 6 am today. The ledger won’t backdate the change."];
+  if (e.code === 124 && m.id === "release-1005") return ["The paperwork isn’t there.", "1005 is in the building now, but nothing on file authorizes a release. A release would require evidence of authority."];
+  if (m.id === "countersign-1005" && e.code === 126) return ["Already signed.", "Both signatures on this hand-off are in the ledger, so there is nothing left to sign."];
+  if (m.id === "cool-1004" && e.ok) return ["1004 is in the cooler.", "1001 left and freed bay 1. The ledger now records 1004 there."];
   if (m.id === "late-1004" && e.ok) return ["1004 can wait now.", "They have been in the cooler since this morning, and the 24-hour clock counts only time outside it."];
   return [m.head, m.says];
 }

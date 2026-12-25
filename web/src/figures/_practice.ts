@@ -6,7 +6,20 @@ import type { Answer, Ask } from "../client/worker";
 
 let worker: Worker | undefined;
 let n = 0;
-const waiting = new Map<number, { done: (v: any) => void; fail: (e: Error) => void }>();
+const waiting = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>();
+function discard(w: Worker | undefined) {
+  if (!w || worker !== w) return;
+  w.terminate();
+  for (const ask of waiting.values()) ask.fail(Error("the practice company stopped"));
+  waiting.clear();
+  worker = first = undefined;
+  // A new worker starts with a new disk. Never carry an old move into it.
+  if (active) {
+    active = undefined;
+    moves = [];
+    changed();
+  }
+}
 function start() {
   const w = new Worker(moduleUrl("worker"), { type: "module" });
   const full = (name: string) => new URL(moduleUrl(name), location.href).href;
@@ -17,17 +30,15 @@ function start() {
     if (data.error === undefined) ask?.done(data.value);
     else ask?.fail(Error(data.error));
   });
-  w.addEventListener("error", () => {
-    for (const ask of waiting.values()) ask.fail(Error("the engine did not start"));
-    waiting.clear();
-    worker = first = undefined;
-  });
+  const stopped = () => discard(w);
+  w.addEventListener("error", stopped);
+  w.addEventListener("messageerror", stopped);
   return w;
 }
-function call<T>(op: Ask["op"], ...args: string[]): Promise<T> {
+async function call<T>(op: Ask["op"], ...args: string[]): Promise<T> {
   worker ??= start();
   return new Promise((done, fail) => {
-    waiting.set(++n, { done, fail });
+    waiting.set(++n, { done: (value) => done(value as T), fail });
     worker!.postMessage({ n, op, args } satisfies Ask);
   });
 }
@@ -39,12 +50,25 @@ const changed = () => dispatchEvent(new Event("practice"));
 export const onChange = (redraw: () => void) => addEventListener("practice", redraw);
 
 let first: Promise<Night> | undefined;
+let active: Night | undefined;
 /** The night, run once in this browser. */
 export const night = () =>
-  (first ??= call<Night>("night").catch((error) => {
+  (first ??= call<Night>("night").then((value) => {
+    active = value;
+    changed();
+    return value;
+  }, (error) => {
     first = undefined;
     throw error;
   }));
+
+/** A retry in any of the three views can be the first successful load. */
+export function watchNight(show: (value: Night | undefined) => void) {
+  const refresh = () => show(active);
+  onChange(refresh);
+  if (active) refresh();
+  else void night().catch(refresh);
+}
 export async function move(id: string) {
   await night();
   const entry = await call<Entry & { ms: number }>("move", id);
@@ -53,8 +77,16 @@ export async function move(id: string) {
   return entry;
 }
 export async function restart() {
-  const again = await call<Night>("restart");
+  const run = call<Night>("restart");
+  const replacing = worker;
+  const again = await run.catch((error) => {
+    // Practice.restart replaces its disk before playing the first event.
+    // A failed run can no longer answer questions about the previous shift.
+    discard(replacing);
+    throw error;
+  });
   first = Promise.resolve(again);
+  active = again;
   moves = [];
   changed();
 }

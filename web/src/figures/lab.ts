@@ -88,13 +88,13 @@ export function peaks(out: number[]) {
   const second = order.find(([, day]) => Math.abs(day - first[1]) >= 10)!;
   return [first, second].filter(([n]) => n > 0);
 }
-export function season(out: number[]) {
+export function season(out: number[], disabled = false) {
   const [W, H] = [900, 100];
   const top = Math.max(...out, 1) * 1.05;
   const at = (n: number, day: number) => `${((day / (out.length - 1)) * W).toFixed(1)} ${(H - (n / top) * H).toFixed(1)}`;
   const line = out.map((n, day) => at(n, day)).join("L");
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="M0 ${H}L${line}L${W} ${H}Z"/><path class="line" d="M${line}" vector-effect="non-scaling-stroke"/></svg>${peaks(out)
-    .map(([n, day]) => `<button type="button" class="season-peak" data-day="${day}" style="left:${(day / (out.length - 1)) * 100}%;top:${(1 - n / top) * 100}%"><b>${short(n)}</b> ${shortDate(day)}</button>`)
+    .map(([n, day]) => `<button type="button" class="season-peak" data-day="${day}"${disabled ? " disabled" : ""} style="left:${(day / (out.length - 1)) * 100}%;top:${(1 - n / top) * 100}%"><b>${short(n)}</b> ${shortDate(day)}</button>`)
     .join("")}`;
 }
 export interface Worst {
@@ -111,9 +111,76 @@ export const winterText = (kind: Hazard, threshold: number) => rules[kind].find(
 type Mode = "winter" | "circle" | "county";
 
 export default async function mount(root: HTMLElement) {
+  try {
+    await start(root);
+  } catch (error) {
+    for (const control of $$<HTMLButtonElement | HTMLInputElement>(root, "button,input")) control.disabled = true;
+    const lab = $(root, ".lab");
+    lab.removeAttribute("aria-busy");
+    if (lab.hasAttribute("data-pending")) {
+      $(root, "[data-out]").textContent = "No result for this selection. Reload to try the model again.";
+      $(root, "[data-plan]").replaceChildren();
+    }
+    throw error;
+  }
+}
+
+async function start(root: HTMLElement) {
   const canvas = $<HTMLCanvasElement>(root, ".lab-map canvas");
   const [out, plan, label] = [$(root, "[data-out]"), $(root, "[data-plan]"), $(root, "[data-when]")];
   const wait = $(root, "[data-wait]");
+  // The calendar and the comparison use the dates in the page. Take input
+  // while the network loads, before the worker and canvas can answer it.
+  const chart = $(root, "[data-season]");
+  const scrub = $<HTMLInputElement>(root, "[data-scrub]");
+  const compare = $<HTMLButtonElement>(root, "[data-compare]");
+  const lab = $(root, ".lab");
+  let live = false;
+  let touched = false;
+  let selection = 0;
+  let day = PEAK;
+  const setDay = (d: number) => {
+    selection++;
+    day = d;
+    scrub.value = String(d);
+    scrub.style.setProperty("--p", `${(d / Number(scrub.max)) * 100}%`);
+    scrub.setAttribute("aria-valuetext", longDate(d));
+  };
+  const pick = (d: number) => {
+    touched = true;
+    if (live) stop();
+    setDay(d);
+    if (live) void answer();
+    else {
+      label.innerHTML = when(longDate(day), winterText("cold", 3));
+      if (!lab.hasAttribute("data-pending")) {
+        lab.setAttribute("aria-busy", "true");
+        lab.setAttribute("data-pending", "");
+        for (const box of [out, plan]) {
+          box.style.minHeight = `${box.getBoundingClientRect().height}px`;
+          box.replaceChildren();
+        }
+      }
+    }
+  };
+  scrub.addEventListener("input", () => pick(Number(scrub.value)));
+  chart.addEventListener("click", (e) => {
+    const peak = (e.target as Element).closest<HTMLElement>("[data-day]");
+    if (peak) pick(Number(peak.dataset.day));
+  });
+  compare.addEventListener("click", () => {
+    const fixedDay = Number(compare.dataset.compare);
+    if (live) compareStudy(fixedDay);
+    else {
+      $<HTMLInputElement>(root, '[data-range="extra"] input').value = String(EXTRA);
+      pick(fixedDay);
+    }
+    scrub.focus({ preventScroll: true });
+    canvas.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "smooth" });
+  });
+  for (const button of $$<HTMLButtonElement>(chart, "[data-day]")) button.disabled = false;
+  scrub.disabled = compare.disabled = false;
+  if (scrub.value !== scrub.defaultValue) pick(Number(scrub.value));
   const [country, places] = await Promise.all([open(root.dataset.twin!), counties()]);
   // Building the map from the country takes a quarter of a second on a phone, in one piece, and the country can come
   // back from its worker seconds after the figure started, when the reader is scrolling again. The map the page
@@ -125,7 +192,7 @@ export default async function mount(root: HTMLElement) {
   const [lat, lon] = [centers[0].map((v) => v / 100), centers[1].map((v) => v / 100)];
 
   let mode: Mode = "winter";
-  let [kind, day, miles]: [Hazard, number, number] = ["cold", PEAK, 40];
+  let [kind, miles]: [Hazard, number] = ["cold", 40];
   const threshold: Record<Hazard, number> = { cold: 3, snow: 15 };
   let county = name.indexOf("Harris County, TX");
   let spot = { lat: lat[county]!, lon: lon[county]! };
@@ -236,17 +303,7 @@ export default async function mount(root: HTMLElement) {
   }
 
   /* ---------- The winter ---------- */
-  const chart = $(root, "[data-season]");
-  const scrub = $<HTMLInputElement>(root, "[data-scrub]");
   const play = $<HTMLButtonElement>(root, "[data-play]");
-  let selection = 0;
-  const setDay = (d: number) => {
-    selection++;
-    day = d;
-    scrub.value = String(d);
-    scrub.style.setProperty("--p", `${(d / (meta.days - 1)) * 100}%`);
-    scrub.setAttribute("aria-valuetext", longDate(d));
-  };
   async function year() {
     const chosen = { kind, threshold: threshold[kind] };
     const [{ out: days }] = await ask("season", chosen);
@@ -291,20 +348,6 @@ export default async function mount(root: HTMLElement) {
     if (playing) stop();
     else run(day, meta.days - 1);
   });
-  scrub.addEventListener("input", () => {
-    touched = true;
-    stop();
-    setDay(Number(scrub.value));
-    void answer();
-  });
-  chart.addEventListener("click", (e) => {
-    const peak = (e.target as Element).closest<HTMLElement>("[data-day]");
-    if (!peak) return;
-    touched = true;
-    stop();
-    setDay(Number(peak.dataset.day));
-    void answer();
-  });
   const ruleButtons = $$(root, '[data-seg="rule"] button');
   const rule = seg(root, "rule", (v) => void change(kind, Number(v)));
   const hazard = seg(root, "hazard", (v) => void change(v as Hazard, threshold[v as Hazard]));
@@ -318,11 +361,18 @@ export default async function mount(root: HTMLElement) {
       ruleButtons[i]!.textContent = text;
     });
     rule.set(String(t));
+    if (fixedDay !== undefined) {
+      // The comparison has an explicit date. A new chart may arrive later.
+      setDay(fixedDay);
+      void answer();
+      await year();
+      return;
+    }
     // A slow seasonal sweep must not replace a later click on the calendar.
     const mine = ++selection;
     const peak = await year();
     if (mine !== selection) return;
-    setDay(fixedDay ?? peak);
+    setDay(peak);
     void answer();
   }
 
@@ -450,7 +500,7 @@ export default async function mount(root: HTMLElement) {
   /* ---------- Switching ---------- */
   const decks = $$(root, "[data-deck]");
   const modes = seg(root, "mode", (v) => enter(v as Mode));
-  function enter(m: Mode) {
+  function enter(m: Mode, apply = true) {
     touched = true;
     stop();
     mode = m;
@@ -458,7 +508,7 @@ export default async function mount(root: HTMLElement) {
     if (m === "circle") canvas.tabIndex = 0;
     else canvas.removeAttribute("tabindex");
     for (const d of decks) d.hidden = d.dataset.deck !== m;
-    void answer(true);
+    if (apply) void answer(true);
     if (m === "circle" && !lists.circle.list.length) void search();
     if (m === "county" && !lists.county.list.length) void ask("sweep", { counties: name.length }).then(([{ out: lost }, ms]) => rank("county", lost, ms));
   }
@@ -467,21 +517,17 @@ export default async function mount(root: HTMLElement) {
     replan();
   });
   const replan = soon(() => void answer(false, true));
-  const compare = $<HTMLButtonElement>(root, "[data-compare]");
-  compare.addEventListener("click", () => {
+  function compareStudy(fixedDay: number) {
     stop();
     modes.set("winter");
     hazard.set("cold");
     extra = EXTRA;
     room.set(extra);
-    if (mode !== "winter") enter("winter");
-    void change("cold", 3, Number(compare.dataset.compare));
-    scrub.focus({ preventScroll: true });
-    canvas.scrollIntoView({ block: "center", behavior: reduced ? "instant" : "smooth" });
-  });
+    if (mode !== "winter") enter("winter", false);
+    void change("cold", 3, fixedDay);
+  }
 
   /* ---------- Starting ---------- */
-  let touched = false;
   // The words beside the map change length from day to day, and a readout that grew would push the controls and the
   // page below down while a winter plays. At each width the readout and the plan hold the height of the longest they
   // can say, wherever they sit: on a phone the plan is under the controls, but the study and the chapter follow it,
@@ -522,8 +568,15 @@ export default async function mount(root: HTMLElement) {
   keep();
   // The figure's own size changes with the window's width even where the held parts' sizes don't.
   new ResizeObserver(keep).observe(root);
-  setDay(PEAK);
+  // Form restoration does not fire an input event. Read the control again
+  // after the download and keep autoplay off for a reader-selected date.
+  if (Number(scrub.value) !== day) pick(Number(scrub.value));
+  live = true;
   await answer();
+  lab.removeAttribute("data-pending");
+  lab.removeAttribute("aria-busy");
+  play.disabled = false;
+  for (const button of $$<HTMLButtonElement>(root, "[data-seg] button")) button.disabled = false;
   wait.hidden = true;
   void year();
   onFind("lab", (id) => {

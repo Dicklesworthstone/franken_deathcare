@@ -68,6 +68,34 @@ describe("moves", () => {
     expect(c.night.output).toBe(night.output);
     expect(c.move("cool-1004").code).toBe(123);
   });
+  test("refusal 120 distinguishes a backdated location from a repeated release", () => {
+    const c = company();
+    const history = ["release-1001", "cool-1004", "late-1004"].map((id) => c.move(id));
+    expect(history.every((e) => e.ok)).toBe(true);
+    expect(history.map(minute)).toEqual([NIGHT, NIGHT, NIGHT + 25 * 60]);
+    const heads = () => {
+      const run = c.fdcare(["ledger", "verify", "--json"]);
+      expect(run.code).toBe(0);
+      const { anchor, data } = JSON.parse(run.out);
+      expect(data.verified).toBe(true);
+      expect(anchor.heads).toHaveLength(6);
+      return anchor.heads;
+    };
+    const before = heads();
+    const earlier = c.move("cool-1004");
+    expect(earlier).toMatchObject({ ok: false, code: 120 });
+    expect(earlier.detail).toContain("physical change predates");
+    const [title, reason] = explain(moves.find((m) => m.id === earlier.id)!, earlier);
+    expect(title).toBe("1004 already has a later record.");
+    expect(reason).toContain("7 am tomorrow");
+    expect(reason).not.toContain("1001");
+    expect(heads()).toEqual(before);
+    const repeat = c.move("release-1001");
+    expect(repeat).toMatchObject({ ok: false, code: 120 });
+    expect(explain(moves.find((m) => m.id === repeat.id)!, repeat)[0]).toBe("1001 has already left.");
+    expect(heads()).toEqual(before);
+    expect(people([...night.entries, ...history, earlier, repeat]).find((p) => p.id === "1004")?.spot).toBe(1);
+  });
 });
 
 test("the code map's areas match the numbers behind them", () => {

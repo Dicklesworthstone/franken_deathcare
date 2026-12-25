@@ -143,6 +143,14 @@
 .lab-fig[data-ready] .lab-still {
   opacity: 0;
 }
+/* Keep the space for the answer while loading a different date. The
+   January 23 picture, totals and flow belong to the original selection. */
+.lab[data-pending] .lab-plate {
+  visibility: hidden;
+}
+.lab[data-pending] .lab-wait {
+  bottom: 45%;
+}
 .lab-fig[data-mode="circle"] .lab-map canvas,
 .lab-fig[data-mode="county"] .lab-map canvas {
   cursor: crosshair;

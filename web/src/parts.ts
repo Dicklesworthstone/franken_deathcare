@@ -105,9 +105,9 @@ export function figure(o: { name: string; todo: string; kind: Kind; source?: str
 <figcaption class="fig-foot">${copy(o.note)}</figcaption>` : ""}</figure>`;
 }
 
-export const seg = (name: string, label: string, options: [value: string, text: string][], on: string) =>
+export const seg = (name: string, label: string, options: [value: string, text: string][], on: string, disabled = false) =>
   `<div class="seg" role="group" aria-label="${escape(label)}" data-seg="${name}">${options
-    .map(([v, text]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}">${escape(text)}</button>`)
+    .map(([v, text]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}"${disabled ? " disabled" : ""}>${escape(text)}</button>`)
     .join("")}</div>`;
 export const range = (name: string, label: string, min: number, max: number, step: number, value: number, shown: string) =>
   `<label class="range" data-range="${name}"><span><b>${escape(label)}</b><output>${escape(shown)}</output></span><input type="range" disabled aria-label="${escape(label)}" aria-valuetext="${escape(shown)}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${((value - min) / (max - min)) * 100}%"></label>`;

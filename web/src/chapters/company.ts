@@ -61,7 +61,7 @@ export const render = () =>
       kind: "rust",
       source: "crates/fdcare-world/src/custody.rs",
       className: "bare",
-      body: `${embed("codes", codes)}<div data-out>${shiftView(night, [], codes)}</div><button type="button" class="btn sm" data-restart>${icon("redo")}Start the shift again</button>`,
+      body: `${embed("codes", codes)}<div data-out>${shiftView(night, undefined, codes)}</div><button type="button" class="btn sm" data-restart disabled>${icon("redo")}Start the shift again</button>`,
     }),
   }) +
   section({
@@ -73,7 +73,7 @@ export const render = () =>
       todo: "Press a byte, then check the books",
       kind: "rust",
       source: "crates/fdcare-ledger/src/ledger.rs",
-      body: `${embed("bytes", bytes)}<div class="audit"><div><div data-bytes>${dump(bytes)}</div></div><div class="audit-side"><div class="audit-do"><button type="button" class="btn go" data-check="verify">${icon("shield")}Check the books</button><button type="button" class="btn" data-check="replay">${icon("redo")}Replay the night</button><button type="button" class="btn" data-check="mend" disabled>Undo my edits</button></div><div data-out aria-live="polite">${finding("idle")}</div></div></div>`,
+      body: `${embed("bytes", bytes)}<div class="audit"><div><div data-bytes>${dump(bytes, false)}</div></div><div class="audit-side"><div class="audit-do"><button type="button" class="btn go" data-check="verify" disabled>${icon("shield")}Check the books</button><button type="button" class="btn" data-check="replay" disabled>${icon("redo")}Replay the night</button><button type="button" class="btn" data-check="mend" disabled>Undo my edits</button></div><div data-out aria-live="polite">${finding("preview")}</div></div></div>`,
     }),
   }) +
   section({
