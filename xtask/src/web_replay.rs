@@ -14,7 +14,7 @@ use crate::workspace::sha256_hex;
 pub(crate) const ENGINE: (&str, &str, Option<&str>) = (
     "engine_sha256",
     "web/wasm/pkg/engine.wasm",
-    Some("b00d0b2b52898a44c4739f3c398f15abac135c0e5e14d965cca1c96a89f3f00a"),
+    Some("ae2a8f941943f14997f56aa727da32183645dc0b0f04fa5defaee82a21b510b4"),
 );
 
 pub(crate) struct Replay {
