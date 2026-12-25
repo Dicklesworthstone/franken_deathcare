@@ -153,14 +153,17 @@ for (const c of chapters) {
   // The chapter's page scrolls to it as soon as the parser has the chapter's opener whole (the anchor's place in the
   // opener moves while the opener fills in), so the first frame shows the chapter, not the top of the site; home.css
   // hides the page until then, and home.ts keeps the chapter in place as figures above it grow. The mark that shows
-  // the page is set even if the scroll throws.
+  // the page is set even if the scroll throws. The last part of the chapter above is laid out before the scroll too:
+  // it is in reach of the screen, so the browser draws it at once, and drawn after the scroll at its own height (379 px
+  // short of a part's height above /inside/ on a desktop) it moved the chapter before the first paint, a layout shift
+  // of 0.25. Laid out first, it is already at its own height when the page scrolls.
   const start = body.indexOf(`<section class="opener" aria-labelledby="${c.id}-title">`);
   const end = start < 0 ? -1 : body.indexOf("</section>", start);
   const opener = body.slice(start, end);
   if (end < 0 || opener.includes("<section", 1) || !opener.includes(`id="${c.id}"`) || body.split(`id="${c.id}"`).length !== 2) {
     throw new Error(`chapter ${c.id}: expected one opener section holding the chapter's anchor`);
   }
-  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";const t=document.getElementById(${JSON.stringify(c.id)});if(t){t.closest(".chapter")?.classList.add("whole");t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}}finally{document.body.classList.add("at")}</script>`;
+  const pin = `<script>try{if(!location.hash){history.scrollRestoration="manual";const t=document.getElementById(${JSON.stringify(c.id)});if(t){const ch=t.closest(".chapter");if(ch){ch.classList.add("whole");const b=ch.previousElementSibling;let p=b&&b.matches(".chapter")?b.lastElementChild:null;while(p&&p.matches("script,template,style"))p=p.previousElementSibling;p?.classList.add("whole")}t.scrollIntoView({block:"start",behavior:"instant"});document.dispatchEvent(new Event("landed"))}}}finally{document.body.classList.add("at")}</script>`;
   // The first picture the reader sees here is the chapter's own, not the opening scene's still far above it: that one
   // is fetched first and at once, the still after it (still eagerly, so scrolling up never finds the scene blank).
   const art = `/media/scene/${c.id}.webp`;
