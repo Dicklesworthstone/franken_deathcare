@@ -565,13 +565,11 @@ const UNIT_COUNTS: [&str; 7] = ["3143", "3144", "3234", "3235", "239780", "24233
 impl Scan {
     fn of(root: &Path) -> Result<Self, String> {
         let mut scan = Self::default();
-        let mut stack = vec!["registries".to_owned(), "closures/ingest/src".to_owned()];
-        if let Ok(crates) = fs::read_dir(root.join("crates")) {
-            for entry in crates {
-                let name = entry.map_err(|e| e.to_string())?.file_name();
-                stack.push(format!("crates/{}/src", name.to_string_lossy()));
-            }
-        }
+        let mut stack = vec![
+            "registries".to_owned(),
+            "closures/ingest/src".to_owned(),
+            "crates".to_owned(),
+        ];
         while let Some(rel) = stack.pop() {
             let entries = match fs::read_dir(root.join(&rel)) {
                 Ok(entries) => entries,
@@ -581,7 +579,18 @@ impl Scan {
             for entry in entries {
                 let entry = entry.map_err(|e| format!("{rel}: {}", e.kind()))?;
                 let child = format!("{rel}/{}", entry.file_name().to_string_lossy());
-                if entry
+                // Only a directory can own a crate source tree. Do not try to
+                // open e.g. crates/.DS_Store/src, or hide a real src read error.
+                if rel == "crates" {
+                    if entry
+                        .path()
+                        .metadata()
+                        .map_err(|e| format!("{child}: {}", e.kind()))?
+                        .is_dir()
+                    {
+                        stack.push(format!("{child}/src"));
+                    }
+                } else if entry
                     .file_type()
                     .map_err(|e| format!("{child}: {}", e.kind()))?
                     .is_dir()
@@ -1649,6 +1658,37 @@ mod tests {
             let refused = filed(&text.replacen(from, to, 1)).expect_err(why);
             assert!(refused.contains(why), "{refused}");
         }
+    }
+
+    #[test]
+    fn crate_root_files_do_not_change_the_scan_or_mask_a_broken_source_tree()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!(
+            "fdcare-due-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&root)?;
+        let crates = root.join("crates");
+        let nested = crates.join("sample/src/nested");
+        fs::create_dir_all(&nested)?;
+        fs::write(nested.join("sample.rs"), "const N: usize = 3_143;")?;
+        let clean = Scan::of(&root)?;
+        assert_eq!((clean.files, clean.unit_counts), (1, 1));
+
+        fs::write(crates.join(".DS_Store"), [0xff, 0])?;
+        fs::write(crates.join("README.md"), "ordinary file")?;
+        fs::create_dir(crates.join("no-src"))?;
+        assert_eq!(Scan::of(&root)?, clean);
+
+        let other = crates.join("second");
+        fs::create_dir(&other)?;
+        fs::write(other.join("src"), "expected a directory")?;
+        let error = Scan::of(&root).unwrap_err();
+        assert!(error.starts_with("crates/second/src:"), "{error}");
+        Ok(())
     }
 
     #[test]
