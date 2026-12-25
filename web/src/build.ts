@@ -67,9 +67,9 @@ for (const file of bundle.outputs) {
   if (file.kind === "entry-point") client = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
-// The practice company with its command line, the national twin and the 3D scenes each run in a worker, so none of them ever freezes the page.
+// Keep the practice company, twin, 3D scenes and time-zone initialization off the UI thread.
 const engineFiles: [name: string, path: string][] = [];
-for (const name of ["worker", "twin", "stage"]) {
+for (const name of ["worker", "twin", "stage", "clock"]) {
   const worker = await Bun.build({ entrypoints: [join(root, `src/client/${name}.ts`)], target: "browser", format: "esm", minify: true, naming: "[name]-[hash].[ext]" });
   if (!worker.success) throw new AggregateError(worker.logs, `The ${name} did not bundle`);
   const file = worker.outputs.find((f) => f.kind === "entry-point")!;

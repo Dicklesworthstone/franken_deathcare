@@ -11,6 +11,7 @@ interface Exports {
 
 /** Asks the engine a question. The caller says what shape the answer has. */
 export type Ask = <T>(request: object) => T;
+let compiled: Promise<WebAssembly.Module> | undefined;
 let ready: Promise<Ask> | undefined;
 
 /** Reads a module's address from the page, so its name can carry a hash. */
@@ -40,12 +41,20 @@ export function bind(module: WebAssembly.Module) {
   };
 }
 
+/** The page and the clock worker share compiled code, but each binds its own memory. */
+export function engineModule() {
+  return compiled ??= compile(moduleUrl("engine")).catch((error) => {
+    compiled = undefined;
+    throw error;
+  });
+}
+
 /** Loads the engine. `ask` is synchronous once it is here: most answers take under a millisecond. */
 export function engine() {
-  ready ??= compile(moduleUrl("engine")).then(bind);
-  // A failed download should not be remembered: the next figure to ask tries again.
-  ready.catch(() => (ready = undefined));
-  return ready;
+  return ready ??= engineModule().then(bind).catch((error) => {
+    ready = undefined;
+    throw error;
+  });
 }
 
 /** Runs a request and says how long the kernel took, in milliseconds. */

@@ -333,7 +333,10 @@
     must preserve zero and fractional expected calls in Kalawao and McPherson
     and size Bristol and pooled Rankin at the continuous peak between weekly
     samples. This estimates stationary blocking at that load in a private
-    scenario. The January 22 tract calculation
+    scenario. The packaged wait calculator must reproduce the 47, 48 and
+    49 hour wall readings and the 47 hour 30 minute reading when the
+    deadline lands in a skipped hour. A skipped or repeated Central start
+    without an offset must yield calendar refusal 109. The January 22 tract calculation
     must reproduce the independent control and equal its network cut. The
     separate block-group totals come from the published study. Source revision,
     input digests and observed results go to `web-demo-scope.json` in the Sim

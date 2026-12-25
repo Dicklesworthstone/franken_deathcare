@@ -23,7 +23,7 @@ try {
   const issues: string[] = [];
   page.on("pageerror", (e) => issues.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county/i.test(m.text())) issues.push(m.text());
+    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|clock|wait/i.test(m.text())) issues.push(m.text());
   });
   await page.route("**/*", (r) => new URL(r.request().url()).origin === base ? r.continue() : r.abort());
   const activate = async (name: string) => {
@@ -173,6 +173,74 @@ try {
     assert.deepEqual(clipped, [], "County results at " + width);
   }
   await snap("county-large-mobile", plan, 375);
+  // The opener pins a chapter during layout. Use the section link to land
+  // on this lazy-loaded figure even when a phone lays out the page slowly.
+  await page.goto(base + "/money/#waiting", { waitUntil: "domcontentloaded" });
+  await page.evaluate(() => document.fonts.ready);
+  const wait = await activate("wait");
+  const field = wait.locator('input[type="datetime-local"]');
+  const result = wait.locator("[data-out]");
+  const time = wait.locator("[data-took]");
+  const reading = async (wall: string, binds: number) => {
+    await time.filter({ hasText: /\d/ }).waitFor();
+    assert.equal(await result.getAttribute("aria-busy"), null);
+    assert.equal(await field.getAttribute("aria-invalid"), null);
+    assert.equal(await result.locator(".read-track b").last().textContent(), wall);
+    assert.equal(await result.locator(".read-row.binds").count(), binds);
+  };
+  const refused = async (reason: string) => {
+    await result.locator(".wait-say").filter({ hasText: reason }).waitFor();
+    assert.equal(await result.getAttribute("aria-busy"), null);
+    assert.equal(await field.getAttribute("aria-invalid"), "true");
+    assert.equal(await result.locator(".wait-chart, .from").count(), 0);
+    assert.equal(await time.textContent(), "");
+  };
+  await reading("47 h", 1);
+  assert(page.workers().some((w) => new URL(w.url()).pathname.startsWith("/assets/clock-")));
+  await wait.locator("[data-v=autumn]").click();
+  await reading("49 h", 1);
+  await field.fill("2027-03-14T02:30");
+  await refused("skipped hour");
+  assert.match(await result.innerText(), /FDCARE-REF-109/);
+  await field.fill("2027-03-12T02:30");
+  await reading("47 h 30 min", 1);
+  await snap("wait-mobile", wait, 375);
+  assert(await wait.locator(".change span").evaluate((label) => {
+    const sky = label.closest(".sky")?.getBoundingClientRect();
+    const bounds = label.getBoundingClientRect();
+    return sky && bounds.left >= sky.left && bounds.right <= sky.right;
+  }), "The clock change label is clipped");
+  await field.fill("");
+  await refused("complete Central date");
+  await field.fill("2061-01-01T00:00");
+  await refused("2007 through 2060");
+  // Queue two real requests in one JavaScript task. Even a transient first
+  // answer after the later edit is stale, so observe the first completion.
+  const first = await field.evaluate((el: HTMLInputElement) => {
+    const out = el.closest("figure")?.querySelector("[data-out]");
+    if (!out) throw Error("Missing clock result");
+    return new Promise<string | null>((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("No clock reply")), 30_000);
+      const watch = new MutationObserver(() => {
+        if (out.hasAttribute("aria-busy")) return;
+        clearTimeout(timer);
+        watch.disconnect();
+        resolve(out.textContent);
+      });
+      watch.observe(out, { childList: true, attributes: true });
+      for (const local of ["2027-06-08T22:00", "2027-11-07T01:30"]) {
+        el.value = local;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+  });
+  assert.match(first ?? "", /repeated hour/);
+  await refused("FDCARE-REF-109");
+  await snap("wait-refusal-mobile", wait, 375);
+  await wait.locator("[data-v=plain]").click();
+  await reading("48 h", 2);
+  await snap("wait-desktop", wait, 1290);
+  console.log("Clock worker, skipped and repeated hours, latest edit and recovery verified");
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   await snap("home", page.locator(".hero-copy"), 1360);
   await snap("home-mobile", page.locator(".hero-copy"), 375);

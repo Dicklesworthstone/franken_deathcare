@@ -15,7 +15,8 @@ const chapters = Object.keys(chaptersByScope).filter((id) => id !== "home");
 const routes = ["index.html", ...chapters.map((id) => id + "/index.html"), "404.html"];
 const expectedFigures = ["night", "lights", ...Object.keys(scopes)].sort();
 const expectedScopes = [...Object.keys(chaptersByScope), ...Object.keys(scopes)].sort();
-const moduleLabels = [...kernels, "worker", "twin", "stage"];
+const workers = ["worker", "twin", "stage", "clock"];
+const moduleLabels = [...kernels, ...workers];
 const demoOnly = [
   /\b(?:ai |autonomous )?agents? (?:can |now |already )?(?:runs?|operates?|manages?|drives?) (?:a |the |your )?(?:whole |full |live )?(?:funeral|company|vans|coolers|crematory)\b/i,
   /\b(?:operational (?:proof|evidence|company)|production[- ]ready|legally authori[sz]ed (?:release|signature)|measured (?:agent )?advantage)\b/i,
@@ -189,7 +190,7 @@ export function checkSiteScope(out: string, paths: string[]) {
     assert(key && path, "Missing module name or path");
     const bytes = read(path);
     if (path.endsWith(".wasm")) assert.equal(moduleName(path, bytes), key);
-    else assert(["worker", "twin", "stage"].includes(key) && path.startsWith("assets/" + key + "-") && bytes.length > 0);
+    else assert(workers.includes(key) && path.startsWith("assets/" + key + "-") && bytes.length > 0);
   }
   const finder = data("find.json");
   const entries = parse<Entry[]>(finder);

@@ -41,9 +41,11 @@ const REPLAY: Replay = Replay {
         "client/practice",
         "client/wasi",
         "client/worker",
+        "client/clock",
         "client/twin",
         "client/engine",
         "chapters/company",
+        "chapters/money",
         "chapters/agents",
         "chapters/twin",
         "chapters/inside",
@@ -55,6 +57,8 @@ const REPLAY: Replay = Replay {
         "figures/audit",
         "figures/terminal",
         "figures/day",
+        "figures/wait",
+        "figures/lib",
         "figures/county",
         "figures/_counties",
         "figures/_twin",
@@ -143,6 +147,22 @@ pub(crate) fn script() -> Script {
         ("/bristol_bays", JsonValue::Int(4)),
         ("/rankin_pooled", JsonValue::Int(16)),
         (
+            "/wall_minutes",
+            JsonValue::Array(vec![
+                JsonValue::Int(2820),
+                JsonValue::Int(2880),
+                JsonValue::Int(2940),
+                JsonValue::Int(2850),
+            ]),
+        ),
+        (
+            "/refused_starts",
+            JsonValue::Array(vec![
+                JsonValue::str("NonexistentGap"),
+                JsonValue::str("AmbiguousFoldWithoutOffset"),
+            ]),
+        ),
+        (
             "/occupied",
             JsonValue::Array(vec![
                 JsonValue::Int(3),
@@ -170,7 +190,8 @@ pub(crate) fn script() -> Script {
     }
     Script {
         name: "web-demo-scope".into(),
-        description: "Check a Sim shift, county cooler sizes and the January 22 networks".into(),
+        description: "Check a Sim shift, clock changes, cooler sizes and January 22 networks"
+            .into(),
         world_id: "sim-web-scope-001".into(),
         seed: 188,
         steps: vec![Step::new(

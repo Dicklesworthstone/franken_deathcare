@@ -22,6 +22,7 @@ test("the packaged shift changes capacity, observes refusal 120 and returns to i
   expect(r).toMatchObject({
     records: 72, occupied: [3, 2, 3], full_refusal: 123, repeat_release_refusal: 120,
     county_count: 3144, kalawao_bays: 0, mcpherson_bays: 1, bristol_bays: 4, rankin_pooled: 16,
+    wall_minutes: [2820, 2880, 2940, 2850], refused_starts: ["NonexistentGap", "AmbiguousFoldWithoutOffset"],
     independent_views: true, reset_verified: true, role: "owner-local-sim",
     study_date: "2025-01-22", freezing_days: 3, extra: 25,
     tract_outside: 73_364_433, flow: 8_134_704, cut: 8_134_704,
@@ -48,6 +49,7 @@ test("no hidden entry, missing demo or unscoped finder item can ride on working 
   expect(() => checkRoutes(pages, map.replace("/company/", "/live/"))).toThrow("sitemap");
   expect(() => checkPage("company", home)).toThrow("entry chapter");
   expect(() => checkSiteScope(out, paths.filter((p) => !p.endsWith(".wasm")))).toThrow("Unknown asset");
+  expect(() => checkSiteScope(out, paths.filter((p) => !p.startsWith("assets/clock-")))).toThrow("Unknown asset");
   expect(() => checkPage("home", home.replace('data-fig="audit"', 'data-fig="trader"'))).toThrow("unreviewed demo");
   expect(() => checkPage("home", home.replace('data-move="release-1001"', ""))).toThrow("practice move");
   expect(() => checkFinder([...entries, ["Command", "Dispatch", "Real", "agents", "#real"]], home)).toThrow("Hidden");

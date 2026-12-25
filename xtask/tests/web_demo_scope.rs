@@ -69,6 +69,11 @@ fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
             "web/data/deaths.json",
             "web/src/figures/county.ts",
             "web/src/figures/_counties.ts",
+            "web/src/chapters/money.ts",
+            "web/src/client/clock.ts",
+            "web/src/client/engine.ts",
+            "web/src/figures/wait.ts",
+            "web/src/figures/lib.ts",
             "web/data/twin-check.json",
             "web/data/twin.json",
             "scripts/US_ATLAS.md",
@@ -90,6 +95,22 @@ fn web_demo_scope_replays_the_real_shift_and_checks_the_tract_cut() {
             ("/mcpherson_bays", JsonValue::Int(1)),
             ("/bristol_bays", JsonValue::Int(4)),
             ("/rankin_pooled", JsonValue::Int(16)),
+            (
+                "/wall_minutes",
+                JsonValue::Array(vec![
+                    JsonValue::Int(2820),
+                    JsonValue::Int(2880),
+                    JsonValue::Int(2940),
+                    JsonValue::Int(2850),
+                ]),
+            ),
+            (
+                "/refused_starts",
+                JsonValue::Array(vec![
+                    JsonValue::str("NonexistentGap"),
+                    JsonValue::str("AmbiguousFoldWithoutOffset"),
+                ]),
+            ),
             ("/full_refusal", JsonValue::Int(123)),
             ("/repeat_release_refusal", JsonValue::Int(120)),
             (

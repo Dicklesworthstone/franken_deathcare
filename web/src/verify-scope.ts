@@ -15,6 +15,7 @@ import { latest, type Counties } from "./figures/_counties";
 import { lever, request as sizing, view as cooler, type Plan } from "./figures/county";
 import { countiesUrl } from "./site-data";
 import { initial, request, type Answer } from "./figures/day";
+import { refusal, request as clock, starts, view as wait, type Answer as Wait } from "./figures/wait";
 import { people } from "./model/shift";
 import { Twin } from "./model/twin";
 import { studyDate } from "./proximity";
@@ -52,6 +53,27 @@ export function verifyExamples(out: string) {
   };
   const p = new Practice(load("company"), load("fdcare"));
   const engine = bind(load("engine"));
+  const wallMinutes = [starts.spring!, starts.plain!, starts.autumn!, "2027-03-12T02:30"].map((local, i) => {
+    const result = engine<Wait>(clock(local)!);
+    assert.equal(result.elapsedMinutes, 2880);
+    assert.equal(result.bindingMinutes, Math.max(result.elapsedMinutes, result.clockMinutes));
+    assert.equal(result.binding, result.byClock ? result.onTheClock : result.elapsed);
+    const html = wait(result);
+    if (i === 0) assert(home.includes(html), "Stale first wait in the built page");
+    if (i === 3) assert(html.includes("47 h 30 min") && html.includes("first valid minute"));
+    return result.clockMinutes;
+  });
+  const refusedStarts = ["2027-03-14T02:30", "2027-11-07T01:30"].map((local) => {
+    try {
+      engine<Wait>(clock(local)!);
+    } catch (error) {
+      assert(error instanceof Error && refusal(error.message)?.includes("FDCARE-REF-109"));
+      return error.message.match(/NonexistentGap|AmbiguousFoldWithoutOffset/)?.[0];
+    }
+    assert.fail("The clock accepted a skipped or repeated start");
+  });
+  assert.deepEqual(wallMinutes, [2820, 2880, 2940, 2850]);
+  assert.deepEqual(refusedStarts, ["NonexistentGap", "AmbiguousFoldWithoutOffset"]);
   const countyFile = countiesUrl.slice(1);
   assert.equal(get(countyFile).status, 200);
   const bytes = readFileSync(join(out, countyFile));
@@ -182,6 +204,7 @@ export function verifyExamples(out: string) {
     census_sha256: digest(readFileSync(join(webRoot, "data/counties.json"))),
     deaths_sha256: digest(readFileSync(join(webRoot, "data/deaths.json"))),
     county_count: counties.names.length, kalawao_bays: kalawao.bays, mcpherson_bays: mcpherson.bays,
+    wall_minutes: wallMinutes, refused_starts: refusedStarts,
     bristol_bays: bristol.bays, rankin_pooled: rankin.pooledBays,
     metadata_sha256: digest(readFileSync(join(webRoot, "data/twin.json"))),
     control_sha256: digest(readFileSync(join(webRoot, "data/twin-check.json"))),
