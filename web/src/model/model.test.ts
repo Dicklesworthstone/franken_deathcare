@@ -10,7 +10,7 @@ import type { Answer as Words } from "../figures/phrases";
 import type { Answer as Refund } from "../figures/preneed";
 import type { Answer as Custody } from "../figures/schedules";
 import { cases, request as tradeRequest, SLOTS, type Answer as Trade } from "../figures/trade";
-import { request as flRequest, type Answer as Florida } from "../figures/trust";
+import { initial as flInitial, request as flRequest, view as flView, type Answer as Florida, type Lever } from "../figures/trust";
 import type { Answer as Wait } from "../figures/wait";
 import { ask } from "../kernel";
 import { classes, flagged, meet, rank, total } from "./evidence";
@@ -143,6 +143,36 @@ test("Florida's floors are taken item by item", () => {
   const pooled = 245_000 + Math.max(0.3 * 520_000, 1.1 * 160_000);
   expect(ask<Florida>(flRequest(l))).toEqual({ perItem: mine, pooled, short: mine - pooled, cohort: (mine - pooled) * 400 });
 });
+
+test("the Florida example keeps wholesale cost independent of retail across both slider grids", () => {
+  // An independent cents calculation using the settings, never the request sent to WASM.
+  const compare = (l: Lever) => {
+    const floor = (price: number, cost: number) => Math.max(price * 30, cost * 110);
+    const perItem = l.services * 70 + floor(l.casket, l.casketCost) + floor(l.marker, l.markerCost);
+    const pooled = l.services * 70 + floor(l.casket + l.marker, l.casketCost + l.markerCost);
+    const short = perItem - pooled;
+    const result = ask<Florida>(flRequest(l));
+    expect(result).toEqual({ perItem, pooled, short, cohort: short * l.contracts });
+    return result;
+  };
+  for (let casket = 500; casket <= 9000; casket += 100)
+    for (let casketCost = 100; casketCost <= 6000; casketCost += 50)
+      compare({ ...flInitial, casket, casketCost });
+  for (let marker = 200; marker <= 4000; marker += 100)
+    for (let markerCost = 100; markerCost <= 3000; markerCost += 50)
+      compare({ ...flInitial, marker, markerCost });
+
+  const both = { ...flInitial, casketCost: 6000, markerCost: 3000 };
+  const equal = compare(both);
+  expect(equal).toEqual({ perItem: 1_235_000, pooled: 1_235_000, short: 0, cohort: 0 });
+  const html = flView(both, equal);
+  for (const amount of ["$6,600", "$3,300", "$12,350"]) expect(html).toContain(amount);
+  expect(html).toContain("the shortcut happens to agree");
+  const tie = { ...flInitial, casket: 1100, casketCost: 300 };
+  expect(flView(tie, compare(tie)).match(/class="on"><i [^>]+><\/i><span>[^<]+<\/span><b>\$330<\/b>/g)).toHaveLength(2);
+  const mixed = { ...flInitial, casket: 500, casketCost: 6000, marker: 4000, markerCost: 100, contracts: 10 };
+  expect(compare(mixed)).toEqual({ perItem: 1_025_000, pooled: 916_000, short: 109_000, cohort: 1_090_000 });
+}, 60_000);
 
 test("the 48-hour wait matches the command line across the clock change", () => {
   const g = golden("clock_explain").data;

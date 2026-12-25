@@ -23,7 +23,7 @@ try {
   const issues: string[] = [];
   page.on("pageerror", (e) => issues.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|cooler|clock|wait|nowcast/i.test(m.text())) issues.push(m.text());
+    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|cooler|clock|wait|nowcast|phrases|preneed|trust/i.test(m.text())) issues.push(m.text());
   });
   let blockedCompany = "";
   let denied = 0;
@@ -84,6 +84,9 @@ try {
   await page.goto(base + "/company/", { waitUntil: "domcontentloaded" });
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.getAttribute("body", "data-start"), "company");
+  // Release the opening chapter's scroll hold as a reader would. Otherwise
+  // a late layout change can drag the audit out of view before it mounts.
+  await page.mouse.wheel(0, 1);
   const shift = await activate("shift");
   const move = async (id: string, want: string) => {
     const button = `[data-move="${id}"]`;
@@ -367,7 +370,9 @@ try {
     try {
       await Promise.all([
         page.waitForRequest(url),
-        page.goto(base + route, { waitUntil: "domcontentloaded" }),
+        page.goto(base + route, { waitUntil: "domcontentloaded" }).then((response) => {
+          assert.equal(response?.status(), 200, `Expected a fresh document at ${route}`);
+        }),
       ]);
       await page.evaluate(() => document.fonts.ready);
       await change();
@@ -475,6 +480,75 @@ try {
   await week("Sep 19, 2026", "23,578", "60,139", "Unsettled");
   await snap("nowcast-last", cast, 1290);
   console.log("Historical reports verified before and after the model loaded");
+
+  const phrases = page.locator('[data-fig="phrases"]');
+  const trust = page.locator('[data-fig="trust"]');
+  const preneed = page.locator('[data-fig="preneed"]');
+  const sentence = phrases.getByRole("textbox", { name: "Sample sentence for a local wording check" });
+  const wording = phrases.locator("[data-out]");
+  const editExamples = async () => {
+    await phrases.locator("textarea:enabled").waitFor();
+    await phrases.getByRole("button", { name: "The cooler" }).click();
+    assert.match(await sentence.inputValue(), /38 °F/);
+    await sentence.fill("Release the remains.");
+    assert.equal(await wording.getAttribute("aria-busy"), "true");
+    assert.equal(await wording.locator("mark,.swaps,.said,.call").count(), 0);
+    // All three await the same engine. Exercise each control before either
+    // releasing that download or failing it for all three figures.
+    await trust.scrollIntoViewIfNeeded();
+    for (const [key, end] of [
+      ["casket", "Home"], ["casketCost", "End"], ["marker", "End"], ["markerCost", "Home"], ["contracts", "Home"],
+    ] as const) await chooseWhileLoading(trust, key, end);
+    assert.equal(await trust.locator(".fl").count(), 0);
+    await preneed.scrollIntoViewIfNeeded();
+    for (const key of ["price", "earnings"]) await chooseWhileLoading(preneed, key, "End");
+    await preneed.locator("[data-v=full]").click();
+    await preneed.locator("[data-v=seller]").click();
+    assert.equal(await preneed.locator(".sankey,.flow-proof").count(), 0);
+  };
+  const errorsBeforeCheck = issues.length;
+  // The preceding report is in the same chapter. A fragment change alone
+  // would keep its loaded engine and never exercise a failed download.
+  await beforeLoad(engineUrl, "/evidence/?load=offline#words", editExamples, true);
+  for (const fig of [phrases, trust, preneed]) {
+    await fig.locator(".failed").waitFor({ state: "attached" });
+    assert.equal(await fig.locator("textarea:enabled,button:enabled,input:enabled").count(), 0);
+    assert.equal(await fig.locator("[data-out]").getAttribute("aria-busy"), null);
+    assert.equal(await fig.locator("[data-out]").textContent(), "");
+  }
+  assert.deepEqual(issues.slice(errorsBeforeCheck).map((message) => {
+    const failure = /^Figure (\w+) did not start TypeError: Failed to fetch\b/.exec(message);
+    assert(failure, message);
+    return failure[1];
+  }).sort(), ["phrases", "preneed", "trust"]);
+  issues.length = errorsBeforeCheck;
+  await beforeEngine("/evidence/?load=retry#words", editExamples);
+  await activate("preneed");
+  assert.equal(await preneed.locator("[data-v=full]").getAttribute("aria-pressed"), "true");
+  assert.equal(await preneed.locator("[data-v=seller]").getAttribute("aria-pressed"), "true");
+  assert.match(await preneed.locator(".sankey svg").getAttribute("aria-label") ?? "", /\$20,000 paid.*refund is \$23,000/);
+  assert.equal(await preneed.locator(".flow-proof code").textContent(), "949ade4d0ca28925…8ff38d73");
+  await activate("trust");
+  assert.deepEqual(await trust.locator(".floor .on b").allTextContents(), ["$6,600", "$1,200"]);
+  assert.deepEqual(await trust.locator(".fl-out dd").allTextContents(), ["$10,250", "$9,160"]);
+  assert.equal(await trust.locator(".hole b").textContent(), "$10,900");
+  await trust.locator("[data-range=markerCost] input").fill("3000");
+  assert.deepEqual(await trust.locator(".fl-out dd").allTextContents(), ["$12,350", "$12,350"]);
+  assert.equal(await trust.locator(".hole.none b").textContent(), "$0");
+  await snap("trust-cost-mobile", trust, 375);
+  await activate("phrases");
+  assert.equal(await wording.locator(".said").textContent(), "Release the remains.");
+  assert.match(await wording.innerText(), /This check cannot approve a message or authorize an action/);
+  assert.equal(await wording.locator(".ok").count(), 0);
+  await snap("words-local-mobile", phrases, 375);
+  await sentence.fill("📝 <sample> Fully funded");
+  assert.equal(await wording.locator("mark").textContent(), "Fully funded");
+  assert.equal(await wording.locator("sample,.call").count(), 0);
+  await phrases.getByRole("button", { name: "The release" }).click();
+  assert.deepEqual(await wording.locator("mark").allTextContents(), ["Identity verified", "authorized for cremation"]);
+  await sentence.fill("");
+  assert.match(await wording.innerText(), /Type a sample sentence/);
+  console.log("Wording check, independent costs and Texas cancellation verified across shared failure and recovery");
 
   // On a slow load the January 23 preview cannot answer for a different
   // day. Keep the worker and its real network, delaying only the response.

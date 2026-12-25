@@ -3,10 +3,13 @@ import { initial as flInitial, request as flRequest, view as flView, type Answer
 import { initial, request, view as preneedView, type Answer } from "../figures/preneed";
 import { request as waitRequest, START, view as waitView, type Answer as Wait } from "../figures/wait";
 import { ask } from "../kernel";
+import { editionId } from "../data";
+import { dollars } from "../figures/lib";
 import { chapterClose, chapterOpen, figure, range, section, seg, type Chapter } from "../parts";
 
 const florida = ask<Florida>(flRequest(flInitial));
 if (!florida.short) throw Error("The Florida example no longer shows a gap");
+const refund = ask<Answer>(request(initial));
 const texas = "https://tcss.legis.texas.gov/resources/FI/htm/FI.154.htm";
 const usd = (dollars: number) => `$${dollars.toLocaleString("en-US")}`;
 
@@ -16,29 +19,29 @@ export const chapter: Chapter = {
   label: "Money",
   title: "Money taken now for *a funeral years away*.",
   thesis:
-    "Families prepay for funerals. Somebody has to hold that money, invest it and give it back when a buyer changes their mind, and every state writes its own caps, floors and deadlines. FrankenDeathcare reads them from dated rule files and works in whole cents, so an auditor can rerun any answer.",
+    "When a family pays in advance, how much goes into trust? What happens if the buyer cancels? Change a sample contract to see the Florida deposit calculation or a refund under a synthetic Texas rule. Each example runs separately in this tab.",
   facts: [
-    ["10 years", "average wait before a prepaid funeral, says the largest operator"],
-    ["30 days", "to deposit a payment in Texas"],
-    ["90%", "refund floor in the first year"],
-    ["0", "floating-point numbers in the rule kernel"],
+    [dollars(florida.perItem), "Florida example · deposit per contract"],
+    [dollars(florida.short), "shortfall using the shortcut"],
+    [dollars(refund.paid), "Texas example · paid so far"],
+    [dollars(refund.refund), "first-year refund in that example"],
   ],
   sections: [
-    ["florida", "The shortcut that underfunds"],
+    ["florida", "Compare two deposit calculations"],
     ["preneed", "Canceling a prepaid funeral"],
     ["waiting", "A wait across a clock change"],
     ["lowering", "What the money was for"],
   ],
-  blurb: "Preneed trust deposits, refunds and waiting periods, computed in whole cents from dated rule files and checkable by digest.",
-  alt: "A casket on a lowering device over a grave, under oaks in December, beside the words: Money taken now for a funeral years away. A diagram follows $2,000 in payments to a $1,800 refund.",
+  blurb: "Compare deposit calculations, try a cancellation under a synthetic Texas rule and follow a simulated wait across a clock change.",
+  alt: `A casket on a lowering device under oaks in December. A sample contract shows ${dollars(refund.paid)} in payments and a ${dollars(refund.refund)} refund.`,
 };
 
 export const render = () =>
   chapterOpen(chapter) +
   section({
     id: "florida",
-    title: "The spreadsheet shortcut that *underfunds a trust*.",
-    kicker: "Florida’s trust rule sets a floor for each item: 30% of its price or 110% of its cost, whichever is larger. Add the items up first and the total looks right. The trust comes up short on every contract.",
+    title: "When does a shortcut *leave a gap*?",
+    kicker: "The Florida example takes the larger of 30% of the price and 110% of the cost for each item. Adding the items first can miss a shortfall when different floors apply. Try changing a cost until the two totals agree.",
     body: figure({
       name: "trust",
       todo: "Change the contract",
@@ -50,20 +53,20 @@ export const render = () =>
   section({
     id: "preneed",
     title: "What comes back when *a buyer cancels*?",
-    kicker: "In Texas the seller keeps part of each payment, up to a cap, and the rest goes to trust. When the trust holds less than the first-year floor, the seller makes up the difference.",
+    kicker: "In this synthetic Texas example the seller keeps part of each payment, up to a cap. The rest goes to trust. If the buyer cancels in the first year and the trust holds less than the refund floor, the seller makes up the difference.",
     body: figure({
       name: "preneed",
       todo: "Change the contract",
       kind: "rust",
       source: "crates/fdcare-law/src/kernel.rs",
-      note: `Modeled on [Texas Finance Code chapter 154](${texas}).`,
-      body: `<div class="preneed"><div class="controls stack">${range("price", "Contract price", 2000, 20000, 500, initial.price, usd(initial.price))}${range("earnings", "Trust earnings so far", 0, 3000, 50, initial.earnings, usd(initial.earnings))}${seg("plan", "Payments so far", [["parts", "Three installments"], ["full", "Paid in full"]], initial.plan)}${seg("cancel", "Who cancels, and when", [["first-year", "Buyer, first year"], ["standard", "Buyer, later"], ["seller", "At the seller’s request"]], initial.cancel)}</div><div data-out aria-live="polite">${preneedView(initial, ask<Answer>(request(initial)))}</div></div>`,
+      note: `Synthetic edition ${editionId}, modeled on [Texas Finance Code chapter 154](${texas}).`,
+      body: `<div class="preneed"><div class="controls stack">${range("price", "Contract price", 2000, 20000, 500, initial.price, usd(initial.price))}${range("earnings", "Trust earnings so far", 0, 3000, 50, initial.earnings, usd(initial.earnings))}${seg("plan", "Payments so far", [["parts", "Three installments"], ["full", "Paid in full"]], initial.plan, true)}${seg("cancel", "Who cancels, and when", [["first-year", "Buyer, first year"], ["standard", "Buyer, later"], ["seller", "At the seller’s request"]], initial.cancel, true)}</div><div data-out aria-live="polite">${preneedView(initial, refund)}</div></div>`,
     }),
   }) +
   section({
     id: "waiting",
-    title: "48 hours that *end after 47*.",
-    kicker: "Texas asks for 48 hours between death and cremation unless an official waives them. When the clocks go forward, “the same time two days later” comes an hour early. The kernel reads the wait both ways and holds to the later one.",
+    title: "When does *a 48-hour wait* end?",
+    kicker: "Across a clock change, the same local time two days later can arrive after 47 or 49 hours. This Central time example compares that reading with 48 elapsed hours and waits for the later one.",
     body: figure({
       name: "wait",
       todo: "Choose a night, or set your own",

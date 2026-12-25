@@ -161,7 +161,10 @@ export const flowCount = cells.length;
 export const flowAllowed = cells.filter((c) => c.verdict === "allowed").length;
 
 /* ---------- Words the system does not say ---------- */
-export const noClaims: NoClaim[] = rows("registries/no_claim_words.toml").map((w) => ({ phrase: w.phrase, permitted: clean(w.permitted[0]) }));
+// The packaged scanner compiles only the rows active at M0.
+export const noClaims: NoClaim[] = rows("registries/no_claim_words.toml", "word")
+  .filter((w) => w.status === "active" && w.milestone === "M0")
+  .map((w) => ({ phrase: w.phrase, permitted: clean(w.permitted[0]) }));
 
 /* ---------- The Texas preneed edition ---------- */
 const edition = toml("registries/editions/US-TX/preneed/tx-preneed-2026-synth.toml");

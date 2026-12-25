@@ -9,6 +9,8 @@ import { compareNetworks } from "./proximity";
 import { scopeAt, searchEntry } from "./scope";
 import { privateBuild, verifyExamples } from "./verify-scope";
 import { finding } from "./figures/audit";
+import { examples, request as words, view as wording, type Answer as Words } from "./figures/phrases";
+import { bind } from "./client/engine";
 import { company } from "./kernel";
 import { Twin } from "./model/twin";
 import reference from "../data/twin-check.json";
@@ -30,6 +32,55 @@ test("each private slider starts with a readable value and waits for its input h
     expect(tag).toContain('type="range" disabled');
     expect(tag).toContain(`aria-valuetext="${shown}"`);
   }
+});
+
+test("a local wording receipt cannot clear a message or a release", () => {
+  const { home } = built;
+  const site = verifiedSite(webRoot, out);
+  const ask = bind(new WebAssembly.Module(readFileSync(join(out, site.modules.engine))));
+  const check = (text: string) => ask<Words>(words(text));
+  type Row = { id: string; phrase: string; milestone: string; status: string };
+  const registry = Bun.TOML.parse(readFileSync(join(webRoot, "../registries/no_claim_words.toml"), "utf8")) as { word: Row[] };
+  const rows = registry.word
+    .filter((row) => row.status === "active" && row.milestone === "M0");
+  expect(rows.length).toBeGreaterThan(0);
+  expect(home).toContain(`data-phrases="${rows.length}"`);
+  expect(home).toContain("It cannot verify the facts, approve a message or send it.");
+  expect(home).toContain('autocomplete="off" disabled>');
+  expect(home.match(/data-try="\d+" disabled/g)?.length).toBe(examples.length);
+  for (const { id, phrase } of rows) {
+    const text = `📝 <sample> ${phrase}`;
+    const result = check(text);
+    expect(result.receipt).toBeNull();
+    expect(result.hits.map((hit) => hit.rule)).toEqual([id]);
+    expect(wording(text, result, rows.length)).toContain(`📝 &lt;sample&gt; <mark>${phrase}</mark>`);
+  }
+  for (const text of ["Release the remains.", examples[3]!]) {
+    const result = check(text);
+    expect(result.hits).toEqual([]);
+    expect(result.receipt).toMatch(/^[a-f0-9]{64}$/);
+    const html = wording(text, result, rows.length);
+    expect(html).toContain(`No matches among the ${rows.length} listed phrases.`);
+    expect(html).toContain("This check cannot approve a message or authorize an action.");
+    expect(html).not.toMatch(/clear to send|call ok/i);
+    for (const receipt of [null, "", "missing"]) {
+      expect(wording(text, { ...result, receipt }, rows.length)).toContain("No result");
+    }
+    for (const count of [0, NaN]) expect(wording(text, result, count)).toContain("No result");
+  }
+  expect(wording("  ", check("  "), rows.length)).toContain("Type a sample sentence");
+});
+
+test("money previews name the synthetic edition and keep the cancellation choices read-only until bound", () => {
+  const money = readFileSync(join(out, "money/index.html"), "utf8");
+  const preview = money.match(/<figure [^>]*data-fig="preneed"[^>]*>[\s\S]*?<\/figure>/)?.[0];
+  expect(preview).toContain("Synthetic edition US-TX-PRENEED-2026-SYNTH");
+  expect(preview?.match(/<button [^>]*data-v="[^"]+"[^>]* disabled>/g)).toHaveLength(5);
+  expect(money).toContain("Florida example");
+  expect(money).toContain("shortfall using the shortcut");
+  expect(money).not.toContain("comes up short on every contract");
+  expect(money).not.toContain("end after 47");
+  expect(money).toContain("waits for the later one");
 });
 
 test("the shift and auditor render a read-only preview until the tab opens a real ledger", () => {
@@ -199,6 +250,9 @@ test("the same operating claim is refused in rendered copy, accessible names and
     "<p>AI agents can r&#117;n a funeral company</p>",
     "<p>AI agents can ru<em>n</em> a funeral company</p>",
     "<p>AI agents&Tab;can&#8239;run a fun&shy;eral company</p>",
+    "<p>Clear to send.</p>",
+    "<p aria-label='Approved&nbsp;to send'></p>",
+    "<p>Safe to <em>send</em>.</p>",
   ]) expect(() => append(fragment)).toThrow("Unsupported operating claim");
   expect(() => append("<p title='Local simulation'>Scripted <em>Sim</em> practice</p>")).not.toThrow();
   expect(() => append('<script type="application/json">"Live operations"</script>')).not.toThrow();

@@ -32,7 +32,7 @@ export const chapter: Chapter = {
   sections: [
     ["nowcast", "Replay weekly death counts"],
     ["hidden", "Hidden counts"],
-    ["words", "Words it won’t say"],
+    ["words", "Check a sample sentence"],
   ],
   blurb: `Historical replay of US death counts. ${summary} ${choice}`,
   alt: `A van driving through a small town at night beside a chart of archived weekly US deaths. ${summary} ${choice}`,
@@ -83,15 +83,15 @@ export const render = () =>
     section({
       id: "words",
       layout: "half",
-      title: `${noClaims.length} phrases *it won’t say*.`,
-      kicker: "“Audited” and “adequate” are promises software can’t keep. The scanner catches them and offers a sentence that says what was computed, from which rule, and who acted.",
+      title: `Check for ${noClaims.length} *listed phrases*.`,
+      kicker: "The scanner marks words like “audited” and “adequate” and suggests how to describe the calculation instead. It checks wording in this tab. It cannot verify the facts, approve a message or send it.",
       body: figure({
         name: "phrases",
-        todo: "Type a sentence, or try one",
+        todo: "Try an example or type a fictional sentence",
         kind: "rust",
         source: "registries/no_claim_words.toml",
         data: ` data-phrases="${noClaims.length}"`,
-        body: `<div class="tries">${["The trust", "The release", "The law", "The cooler"].map((t, i) => `<button type="button" class="chip" data-try="${i}">${t}</button>`).join("")}</div><label class="field"><span class="sr">A sentence to check</span><textarea rows="2" maxlength="280" spellcheck="false">${escape(examples[0]!)}</textarea></label><div class="words-out" data-out aria-live="polite">${wordsView(examples[0]!, ask<Words>(wordsRequest(examples[0]!)), noClaims.length)}</div>`,
+        body: `<div class="tries">${["The trust", "The release", "The law", "The cooler"].map((t, i) => `<button type="button" class="chip" data-try="${i}" disabled>${t}</button>`).join("")}</div><label class="field"><span class="sr">Sample sentence for a local wording check</span><textarea rows="2" maxlength="280" spellcheck="false" autocomplete="off" disabled>${escape(examples[0]!)}</textarea></label><div class="words-out" data-out aria-live="polite">${wordsView(examples[0]!, ask<Words>(wordsRequest(examples[0]!)), noClaims.length)}</div>`,
       }),
     }),
   ) +

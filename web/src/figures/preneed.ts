@@ -1,5 +1,5 @@
 /** What comes back when a buyer cancels a prepaid funeral in Texas, computed by the project's law kernel and drawn as a flow. */
-import { $, dollars, kernel, range, seg } from "./lib";
+import { $, $$, dollars, kernel, pendingResult, range, seg } from "./lib";
 
 export interface State {
   /** Dollars. */
@@ -72,11 +72,9 @@ ${label(paid, "l", "Paid so far", r.paid, "")}${label(seller, "m", "Seller keeps
 
 export default async function mount(root: HTMLElement) {
   const out = $(root, "[data-out]");
-  const ask = await kernel(root);
+  const loading = pendingResult(root, kernel(root), "Calculating the refund for this cancellation…");
   const s: State = { ...initial };
-  const draw = () => {
-    out.innerHTML = view(s, ask<Answer>(request(s)));
-  };
+  let draw = loading.changed;
   for (const key of ["price", "earnings"] as const)
     range(root, key, (v) => dollars(v * 100), (v) => {
       s[key] = v;
@@ -90,5 +88,10 @@ export default async function mount(root: HTMLElement) {
     s.cancel = v as State["cancel"];
     draw();
   });
+  for (const button of $$<HTMLButtonElement>(root, "[data-seg] button")) button.disabled = false;
+  const ask = await loading.ready;
+  draw = () => {
+    out.innerHTML = view(s, ask<Answer>(request(s)));
+  };
   draw();
 }

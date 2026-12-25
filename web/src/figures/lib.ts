@@ -118,7 +118,7 @@ export function pendingResult<T>(root: HTMLElement, inputs: Promise<T>, message:
     out.textContent = message;
   };
   const ready = inputs.catch((error) => {
-    for (const control of $$<HTMLButtonElement | HTMLInputElement>(root, "button, input")) control.disabled = true;
+    for (const control of $$<HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement>(root, "button, input, textarea")) control.disabled = true;
     if (out.hasAttribute("aria-busy")) out.textContent = "";
     throw error; // The figure loader supplies the visible failure notice.
   }).finally(() => out.removeAttribute("aria-busy"));

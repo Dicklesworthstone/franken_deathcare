@@ -18,6 +18,7 @@ const expectedScopes = [...Object.keys(chaptersByScope), ...Object.keys(scopes)]
 const workers = ["worker", "twin", "stage", "clock"];
 const moduleLabels = [...kernels, ...workers];
 const demoOnly = [
+  /\b(?:clear(?:ed)?|approved|safe) to send\b/i,
   /\b(?:ai |autonomous )?agents? (?:can |now |already )?(?:runs?|operates?|manages?|drives?) (?:a |the |your )?(?:whole |full |live )?(?:funeral|company|vans|coolers|crematory)\b/i,
   /\b(?:operational (?:proof|evidence|company)|production[- ]ready|legally authori[sz]ed (?:release|signature)|measured (?:agent )?advantage)\b/i,
   /\b(?:live (?:national twin|operations|deployment)|(?:native|real) deployment (?:is )?(?:available|verified|enabled)|independent os isolation (?:is )?(?:available|verified))\b/i,
