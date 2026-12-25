@@ -85,6 +85,15 @@ export function range(root: ParentNode, name: string, shown: (v: number) => stri
     onInput(Number(input.value));
   });
   paint();
+  input.disabled = false;
+  // The browser may restore a form value before the lazy figure starts.
+  // Wait for sibling controls and their callbacks to finish binding.
+  if (input.value !== input.defaultValue) {
+    const restored = input.value;
+    queueMicrotask(() => {
+      if (!input.disabled && input.value === restored) onInput(Number(restored));
+    });
+  }
   return {
     get value() {
       return Number(input.value);
@@ -98,6 +107,22 @@ export function range(root: ParentNode, name: string, shown: (v: number) => stri
       paint();
     },
   };
+}
+
+/** Keep the precomputed answer until the first edit. The controls can collect
+ * new settings while the model loads, but the old answer no longer applies. */
+export function pendingResult<T>(root: HTMLElement, inputs: Promise<T>, message: string) {
+  const out = $(root, "[data-out]");
+  const changed = () => {
+    out.setAttribute("aria-busy", "true");
+    out.textContent = message;
+  };
+  const ready = inputs.catch((error) => {
+    for (const control of $$<HTMLButtonElement | HTMLInputElement>(root, "button, input")) control.disabled = true;
+    if (out.hasAttribute("aria-busy")) out.textContent = "";
+    throw error; // The figure loader supplies the visible failure notice.
+  }).finally(() => out.removeAttribute("aria-busy"));
+  return { changed, ready };
 }
 
 export function seg(root: ParentNode, name: string, onPick: (v: string) => void) {

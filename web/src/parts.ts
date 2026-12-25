@@ -110,7 +110,7 @@ export const seg = (name: string, label: string, options: [value: string, text: 
     .map(([v, text]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}">${escape(text)}</button>`)
     .join("")}</div>`;
 export const range = (name: string, label: string, min: number, max: number, step: number, value: number, shown: string) =>
-  `<label class="range" data-range="${name}"><span><b>${escape(label)}</b><output>${escape(shown)}</output></span><input type="range" aria-label="${escape(label)}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${((value - min) / (max - min)) * 100}%"></label>`;
+  `<label class="range" data-range="${name}"><span><b>${escape(label)}</b><output>${escape(shown)}</output></span><input type="range" disabled aria-label="${escape(label)}" aria-valuetext="${escape(shown)}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${((value - min) / (max - min)) * 100}%"></label>`;
 export const toggle = (name: string, label: string, on = false) =>
   `<button type="button" class="toggle" data-toggle="${name}" aria-pressed="${on}"><i></i>${escape(label)}</button>`;
 /** Embeds data for a figure's script in its markup, so the figure needs no second request. */

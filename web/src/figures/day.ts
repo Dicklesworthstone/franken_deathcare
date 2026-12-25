@@ -1,6 +1,6 @@
 /** Compare a proposed two-retort schedule with first come, first served. */
 import { mulberry } from "../model/random";
-import { $, fmt, kernel, range, toggle } from "./lib";
+import { $, fmt, kernel, pendingResult, range, toggle } from "./lib";
 
 export interface Job {
   id: string;
@@ -92,11 +92,9 @@ export function view(l: Lever, a: Answer) {
 
 export default async function mount(root: HTMLElement) {
   const out = $(root, "[data-out]");
-  const ask = await kernel(root);
+  const loading = pendingResult(root, kernel(root), "Loading the scheduler for this morning…");
   const l: Lever = { ...initial };
-  const draw = () => {
-    out.innerHTML = view(l, ask<Answer>(request(l)));
-  };
+  let draw = loading.changed;
   range(root, "cases", (v) => `${v}`, (v) => {
     l.cases = v;
     draw();
@@ -109,5 +107,9 @@ export default async function mount(root: HTMLElement) {
     l.seed = 1 + Math.floor(Math.random() * 1e6);
     draw();
   });
+  const ask = await loading.ready;
+  draw = () => {
+    out.innerHTML = view(l, ask<Answer>(request(l)));
+  };
   draw();
 }

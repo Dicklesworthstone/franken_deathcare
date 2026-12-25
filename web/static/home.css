@@ -1057,6 +1057,10 @@ input[type="range"] {
   cursor: pointer;
   touch-action: pan-y;
 }
+input[type="range"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 input[type="range"]::-webkit-slider-runnable-track {
   height: 0.28rem;
   border-radius: 1rem;

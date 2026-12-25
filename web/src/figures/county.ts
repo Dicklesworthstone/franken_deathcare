@@ -1,7 +1,7 @@
 /** Put a funeral home in any US county: Census deaths and CDC seasons go in, and the project's queueing kernels size its cooler. */
 import { counties, latest, nearest, type Seasons } from "./_counties";
 import { countyLight, lightMap, lightMapSoon } from "./_glow";
-import { $, esc, fit, fmt, kernel, plural, range, seg, soon } from "./lib";
+import { $, esc, fit, fmt, kernel, pendingResult, plural, range, seg, soon } from "./lib";
 
 export interface Lever {
   /** Percent of the county's deaths this home cares for. */
@@ -116,16 +116,26 @@ export default async function mount(root: HTMLElement) {
   const input = $<HTMLInputElement>(root, "input[role=combobox]");
   const list = $(root, "[role=listbox]");
   const out = $(root, "[data-out]");
-  const [data, ask] = await Promise.all([counties(), kernel(root)]);
+  const loading = pendingResult(root, Promise.all([counties(), kernel(root)]), "Loading the county data and cooler model…");
+  const l: Lever = { ...lever };
+  let plan = loading.changed;
+  const set = (key: keyof Lever) => (v: number) => {
+    l[key] = v;
+    plan();
+  };
+  range(root, "share", (v) => `${v}%`, set("share"));
+  range(root, "days", (v) => plural(v, "day"), set("days"));
+  range(root, "sites", (v) => plural(v, "home"), set("sites"));
+  seg(root, "target", (v) => set("target")(Number(v)));
+
+  const [data, ask] = await loading.ready;
   const n = data.names.length;
   const label = Array.from({ length: n }, (_, i) => `${data.names[i]}, ${data.states[i]}`);
   const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const keys = label.map(fold);
   const rank = Array.from({ length: n }, (_, i) => i).sort((a, b) => latest(data, b) - latest(data, a));
   let chosen = Math.max(0, label.indexOf(START));
-  const l: Lever = { ...lever };
-
-  const plan = soon(() => {
+  plan = soon(() => {
     const season = data.seasons[data.states[chosen]!]!;
     const deaths = latest(data, chosen);
     out.innerHTML = view(l, label[chosen]!, deaths, season, ask<Plan>(request(l, deaths, season)));
@@ -273,14 +283,5 @@ export default async function mount(root: HTMLElement) {
   // Somewhere with enough deaths that the answer isn't always one bay.
   $(root, "[data-any]").addEventListener("click", () => choose(rank[Math.floor(Math.random() * 900)]!));
 
-  /* ---------- Levers ---------- */
-  const set = (key: "share" | "days" | "sites" | "target") => (v: number) => {
-    l[key] = v;
-    plan();
-  };
-  range(root, "share", (v) => `${v}%`, set("share"));
-  range(root, "days", (v) => plural(v, "day"), set("days"));
-  range(root, "sites", (v) => plural(v, "home"), set("sites"));
-  seg(root, "target", (v) => set("target")(Number(v)));
   choose(chosen);
 }

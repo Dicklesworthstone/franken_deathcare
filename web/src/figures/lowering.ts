@@ -13,7 +13,7 @@ export const machine: BenchView = {
     ["Pull in each strap", (s) => `${fmt(s.tension!)} N`],
   ],
   rest: { drop: 0.055, speed: 0, governorRpm: 0, tension: 722 },
-  controls: `<label class="range" data-range="hold"><span><b>Brake</b><output>On</output></span><input type="range" aria-label="Brake" min="0" max="100" step="1" value="100" style="--p:100%"></label><button type="button" class="btn sm" data-raise>Crank it back up</button>`,
+  controls: `<label class="range" data-range="hold"><span><b>Brake</b><output>On</output></span><input type="range" disabled aria-label="Brake" aria-valuetext="On" min="0" max="100" step="1" value="100" style="--p:100%"></label><button type="button" class="btn sm" data-raise>Crank it back up</button>`,
 };
 export const view = () => benchView(machine);
 
@@ -31,6 +31,9 @@ export default async function mount(root: HTMLElement) {
       told?.("hold", v / 100);
     },
   );
+  // A new simulated machine always starts at rest with the brake engaged,
+  // even if the browser restored a previous session's slider position.
+  hold.set(100);
   try {
     const s = await bench(root, machine, (state) => {
       const [drop, speed] = [state.drop!, state.speed!];

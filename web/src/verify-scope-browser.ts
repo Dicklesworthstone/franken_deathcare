@@ -242,11 +242,55 @@ try {
   await snap("wait-desktop", wait, 1290);
   console.log("Clock worker, skipped and repeated hours, latest edit and recovery verified");
 
-  // Hold the real module response while a reader selects a week with no first report.
+  // Hold the real module response while a reader changes the starting inputs.
   const enginePath = await page.getAttribute('meta[name="wasm-engine"]', "content");
   assert(enginePath?.startsWith("/assets/engine-"));
   const engineUrl = base + enginePath;
-  const download = Promise.withResolvers<void>();
+  const beforeEngine = async (route: string, change: () => Promise<void>) => {
+    const download = Promise.withResolvers<void>();
+    await page.route(engineUrl, async (request) => {
+      await download.promise;
+      await request.continue();
+    });
+    try {
+      await page.goto(base + route, { waitUntil: "domcontentloaded" });
+      await page.evaluate(() => document.fonts.ready);
+      await change();
+    } finally {
+      download.resolve();
+      await page.unroute(engineUrl);
+    }
+  };
+  const chooseWhileLoading = async (fig: Locator, name: string, key: "Home" | "End") => {
+    const field = fig.locator(`[data-range="${name}"] input:enabled`);
+    await field.waitFor({ state: "visible" });
+    await field.scrollIntoViewIfNeeded();
+    await field.focus();
+    assert(await field.evaluate((el) => el === document.activeElement));
+    await field.press(key);
+    assert.equal(await field.inputValue(), await field.getAttribute(key === "Home" ? "min" : "max"));
+    assert.equal(await fig.locator("[data-out]").getAttribute("aria-busy"), "true");
+  };
+  await beforeEngine("/company/#day", async () => {
+    await chooseWhileLoading(day, "cases", "Home");
+    assert.equal(await day.locator(".gantt").count(), 0);
+  });
+  await activate("day");
+  assert.equal(await day.locator(".lane.ready u").count(), 3);
+  assert.equal(await day.locator(".lane .cold, .lane .hot").count(), 3);
+  assert.equal(await day.locator("[data-out]").getAttribute("aria-busy"), null);
+  await beforeEngine("/atlas/#county", async () => {
+    for (const name of ["share", "days", "sites"]) await chooseWhileLoading(county, name, "End");
+    assert.equal(await plan.locator(".plan-from").count(), 0);
+  });
+  await activate("county");
+  await plan.locator(".plan-from").filter({ hasText: "assigns 40%" }).waitFor();
+  assert.equal(await plan.getAttribute("aria-busy"), null);
+  assert.equal(await values.first().textContent(), "5,397.2");
+  assert.equal(await values.last().textContent(), "248");
+  assert.equal(await plan.locator(".pool .on b").textContent(), "2,732");
+  console.log("Early schedule and county selections verified");
+
   const cast = page.locator('[data-fig="nowcast"]');
   const cutoff = cast.locator('[data-range="now"] input');
   const week = async (date: string, first: string, model: string, later: string) => {
@@ -261,12 +305,7 @@ try {
     assert.equal(await cast.locator(".cast-out .got dd").textContent(), first);
     assert.equal(await cast.locator(".cast-out .est dd").textContent(), model);
   };
-  await page.route(engineUrl, async (route) => {
-    await download.promise;
-    await route.continue();
-  });
-  try {
-    await page.goto(base + "/evidence/#nowcast", { waitUntil: "domcontentloaded" });
+  await beforeEngine("/evidence/#nowcast", async () => {
     await cast.locator(".controls:not([inert])").waitFor();
     await week("Jan 24, 2026", "23,534", "59,939", "64,790");
     await cast.locator(".cast-table summary").click();
@@ -275,10 +314,7 @@ try {
     await week("Jan 11, 2025", "No report", "Unavailable", "64,889");
     assert.equal(await cast.locator(".week .est").count(), 0);
     assert.match(await cast.locator(".score").innerText(), /Calculating/);
-  } finally {
-    download.resolve();
-    await page.unroute(engineUrl);
-  }
+  });
   await activate("nowcast");
   await week("Jan 11, 2025", "No report", "Unavailable", "64,889");
   assert.equal(await cast.locator(".cast-table[open]").count(), 1);

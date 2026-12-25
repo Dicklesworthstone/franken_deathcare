@@ -17,6 +17,16 @@ beforeAll(() => {
   built = checkSiteScope(out, paths);
 }, 300_000);
 
+test("each private slider starts with a readable value and waits for its input handler", () => {
+  const ranges = [...built.home.matchAll(/<label class="range" data-range="([^"]+)">.*?<output>([^<]*)<\/output><\/span>(<input [^>]+>)<\/label>/g)];
+  expect(ranges.map(([, name]) => name)).toEqual(expect.arrayContaining(["now", "cases", "share", "days", "sites"]));
+  expect(ranges.length).toBe((built.home.match(/data-range="/g) ?? []).length);
+  for (const [, , shown, tag] of ranges) {
+    expect(tag).toContain('type="range" disabled');
+    expect(tag).toContain(`aria-valuetext="${shown}"`);
+  }
+});
+
 test("the packaged shift changes capacity, observes refusal 120 and returns to its own 72 records", () => {
   const r = verifyExamples(out);
   expect(r).toMatchObject({
