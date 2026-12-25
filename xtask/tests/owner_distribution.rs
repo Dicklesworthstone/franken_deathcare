@@ -8,6 +8,16 @@ use xtask::e2e::{JsonValue, StepResult, parse_test_log, zero_timing_fields};
 #[test]
 fn owner_build_and_blocked_release_replay_identically() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let inputs = [
+        ("/company_sha256", "web/wasm/pkg/company.wasm"),
+        ("/cli_sha256", "web/wasm/pkg/fdcare.wasm"),
+        ("/engine_sha256", "web/wasm/pkg/engine.wasm"),
+        ("/works_sha256", "web/works/pkg/works.wasm"),
+    ]
+    .map(|(key, path)| {
+        let bytes = std::fs::read(repo.join(path)).unwrap();
+        (key, path, xtask::workspace::sha256_hex(&bytes))
+    });
     let logs = repo.join("target/test-logs").join(format!(
         "owner-distribution-{}-{}",
         std::process::id(),
@@ -49,6 +59,7 @@ fn owner_build_and_blocked_release_replay_identically() {
         assert_eq!(package.refusal_code, None);
         for (step, path, expected) in [
             (release, "/misplaced_targets_rejected", JsonValue::Int(3)),
+            (package, "/ledger_records", JsonValue::Int(72)),
             (package, "/downloads_checked", JsonValue::Int(6)),
             (package, "/changed_json_rejected", JsonValue::Int(5)),
             (
@@ -68,12 +79,42 @@ fn owner_build_and_blocked_release_replay_identically() {
                 "missing owner check for {path}"
             );
         }
+        for (key, file, sha) in &inputs {
+            assert!(package.evidence_paths.iter().any(|path| path == *file));
+            assert!(!release.evidence_paths.iter().any(|path| path == *file));
+            assert!(package.assertions.iter().any(|a| {
+                a.expect == a.observed
+                    && a.observed.as_object().is_some_and(|o| {
+                        o.get("json_path").and_then(JsonValue::as_str) == Some(*key)
+                            && o.get("value").and_then(JsonValue::as_str) == Some(sha.as_str())
+                    })
+            }));
+        }
+        assert!(package.assertions.iter().any(|a| {
+            a.expect == a.observed
+                && a.observed.as_object().is_some_and(|o| {
+                    o.get("json_path").and_then(JsonValue::as_str) == Some("/replay_output")
+                        && o.get("value").and_then(JsonValue::as_str).is_some_and(|s| {
+                            s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                })
+        }));
         for (step, flag) in [(release, "--refusal"), (package, "--package")] {
             assert_eq!(step.command, ["xtask", "owner-distribution", flag]);
             assert_eq!(step.world_id, "sim-owner-distribution-001");
             assert_eq!(step.seed, 183);
             assert_eq!(step.result, StepResult::Pass);
             assert!(step.evidence_paths.contains(&format!("{}.json", step.step)));
+            for file in [
+                "web/src/build.ts",
+                "web/src/distribution.ts",
+                "web/src/site-package.ts",
+                "web/src/verify-distribution.ts",
+                "web/src/client/practice.ts",
+                "web/src/client/wasi.ts",
+            ] {
+                assert!(step.evidence_paths.iter().any(|path| path == file));
+            }
             assert!(
                 step.evidence_paths
                     .iter()

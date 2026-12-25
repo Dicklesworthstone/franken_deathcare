@@ -354,9 +354,12 @@
   - `e2e:owner-distribution` checks the original M0 rulings, empty distribution registry and
     reviewed site entry points. The native and web checks reject target rows misplaced in
     the H.1 metadata header. The offline refusal step checks three such variants in memory
-    and verifies the original registry is unchanged. With Bun and the installed web dependencies on an owner machine it
-    requires 259 before packaging on the release path, then builds privately, checks the four
-    modules and replays the Sim ledger through the offline preview handler. The verifier
+    and verifies the original registry is unchanged. Each step names every input
+    to the distribution revision. The release path requires 259 without loading
+    any binary. The private build step compares all four modules served by the
+    offline preview handler with their hashes taken before execution. Its CLI
+    must count the same 72 records as the practice company and reproduce the
+    writer-specific replay output required by `web-demo-scope`. The verifier
     regenerates all six data downloads from the checkout, compares every byte, checks the
     tract network digest, and rejects a changed copy of each JSON file under a fresh name.
     The standalone

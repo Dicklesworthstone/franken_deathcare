@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { Practice } from "./client/practice";
 import {
-  assetHash, checkEntrypoints, checkLocalPolicy, digest, freshOutput, kernels, localOnly, refusal, webRoot,
+  assetHash, checkEntrypoints, checkLocalPolicy, digest, freshOutput, kernels, localOnly, refusal, webRoot, type Kernel,
 } from "./distribution";
 
 const mode = process.argv[2] ?? "--all";
@@ -124,24 +124,45 @@ async function packagedSite() {
     assert.equal((await get("/.owner-site.json")).status, 404);
     assert.equal((await get("/%2e%2e%2fpackage.json")).status, 404);
     assert.equal((await get("/", { host: "preview.invalid" })).status, 403);
-    const load = async (name: "company" | "fdcare") => {
+    const load = async (name: Kernel) => {
       const path = site.modules[name];
       const response = await get("/" + path);
       assert.equal(response.status, 200);
       const bytes = new Uint8Array(await response.arrayBuffer());
-      assert.equal(digest(bytes), site.files[path]);
-      return new WebAssembly.Module(bytes);
+      const sha256 = digest(bytes);
+      assert.equal(sha256, site.files[path]);
+      return { bytes, sha256 };
     };
-    const practice = new Practice(await load("company"), await load("fdcare"));
+    const company = await load("company");
+    const cli = await load("fdcare");
+    const engine = await load("engine");
+    const works = await load("works");
+    const practice = new Practice(new WebAssembly.Module(company.bytes), new WebAssembly.Module(cli.bytes));
     assert(practice.night.records > 0);
     const verify = practice.fdcare(["ledger", "verify", "--json"]);
     assert.equal(verify.code, 0);
     const ledger = JSON.parse(verify.out);
     assert.equal(ledger.status, "ok");
     assert.equal(ledger.world.kind, "sim");
+    assert.equal(ledger.world.instance, "W-night");
+    assert.equal(ledger.world.tenant, "operator-night");
+    const cells = ledger.data.cells as { record_count: string }[];
+    const records = cells.reduce((sum, cell) => sum + Number(cell.record_count), 0);
+    assert.equal(records, practice.night.records);
+    assert.equal(records, 72);
     const replay = practice.fdcare(["replay", practice.night.cert]);
     assert.equal(replay.code, 0);
     assert(replay.out.includes(practice.night.output));
+    const checkedReplay = practice.fdcare(["replay", practice.night.cert, "--json"]);
+    assert.equal(checkedReplay.code, 0);
+    const result = JSON.parse(checkedReplay.out);
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.world, ledger.world);
+    assert.equal(result.data.result, "match");
+    assert.equal(result.data.certificate, practice.night.cert);
+    assert.equal(result.data.anchor_is_current, true);
+    assert.equal(result.data.replayed_records, String(records));
+    assert.equal(result.data.output, practice.night.output);
     const hidden = "assets/worker-undeclared.js";
     writeFileSync(join(out, hidden), readFileSync(join(out, site.modules.engine)), { flag: "wx" });
     assert.throws(() => verifiedSite(webRoot, out), /Unrecognized executable/);
@@ -152,8 +173,9 @@ async function packagedSite() {
       downloads_checked: downloads.length, changed_json_rejected: rejected, downloads: checked,
       preview_transport: server ? "loopback-http" : "offline-handler",
       retained_outputs: true, renamed_module_rejected: true, modules: Object.keys(site.modules).sort().join(","),
-      site_sha256: digest(JSON.stringify(site)), ledger_records: practice.night.records,
-      replay_matches: true, replay_output: practice.night.output,
+      company_sha256: company.sha256, cli_sha256: cli.sha256, engine_sha256: engine.sha256, works_sha256: works.sha256,
+      site_sha256: digest(JSON.stringify(site)), ledger_records: records,
+      replay_matches: true, replay_output: result.data.output,
     };
   } finally {
     await server?.stop(true);

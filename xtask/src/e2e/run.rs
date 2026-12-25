@@ -696,9 +696,15 @@ fn execute_single_step(
         return Ok((record, reason));
     }
 
-    // Bind the practice replay to the actual writer before it can emit evidence.
-    let practice = (step.argv == ["xtask", "web-demo-scope"])
-        .then(|| crate::web_scope::practice_checks(repo_root));
+    // Bind each practice replay to the actual writer before it can emit evidence.
+    // The release refusal must be independent of the presence of any module.
+    let package_checks = if step.argv == ["xtask", "web-demo-scope"] {
+        Vec::from(crate::web_scope::practice_checks(repo_root))
+    } else if step.argv == ["xtask", "owner-distribution", "--package"] {
+        crate::owner_m0::package_checks(repo_root)
+    } else {
+        Vec::new()
+    };
 
     // 2. Spawn command inside network-denied & sealed-truth-isolated sandbox.
     let exec_out = run_isolated_command(
@@ -867,12 +873,7 @@ fn execute_single_step(
     }
 
     // JSON Pointer assertions.
-    for (ptr, expected_val) in step
-        .expect
-        .json_paths
-        .iter()
-        .chain(practice.iter().flatten())
-    {
+    for (ptr, expected_val) in step.expect.json_paths.iter().chain(&package_checks) {
         let resolved = parsed_json.as_ref().and_then(|root| ptr.resolve(root));
         let ok = resolved == Some(expected_val);
         let observed_val = match resolved {

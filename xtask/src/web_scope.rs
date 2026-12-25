@@ -6,8 +6,8 @@ use crate::web_replay::{ENGINE, Replay};
 use crate::workspace::sha256_hex;
 
 const RESULT: &str = "web-demo-scope.json";
-const COMPANY: &str = "web/wasm/pkg/company.wasm";
-const CLI: &str = "web/wasm/pkg/fdcare.wasm";
+pub(crate) const COMPANY: &str = "web/wasm/pkg/company.wasm";
+pub(crate) const CLI: &str = "web/wasm/pkg/fdcare.wasm";
 pub(crate) const NETWORK_SHA256: &str =
     "8c6ac5d5ef7f8bc9b475237b82e127be3238cd4bdbe966b5a7ff3b81327184c3";
 

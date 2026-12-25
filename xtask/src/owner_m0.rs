@@ -658,6 +658,25 @@ fn distribution_revision() -> String {
     Digest32::blake3(&hashes).to_hex()
 }
 
+// These two downloads accompany the writer and CLI. A package check compares
+// every response to a local input captured before the preview handler runs.
+const OTHER_MODULES: [(&str, &str); 2] = [
+    ("/engine_sha256", crate::web_replay::ENGINE.1),
+    ("/works_sha256", "web/works/pkg/works.wasm"),
+];
+
+pub(crate) fn package_checks(root: &Path) -> Vec<(crate::e2e::JsonPtr, crate::e2e::JsonValue)> {
+    use crate::e2e::{JsonPtr, JsonValue};
+    let mut checks = Vec::from(crate::web_scope::practice_checks(root));
+    for (key, path) in OTHER_MODULES {
+        let value = fs::read(root.join(path)).map_or(JsonValue::Null, |bytes| {
+            JsonValue::str(crate::workspace::sha256_hex(&bytes))
+        });
+        checks.push((JsonPtr::new(key).expect("module digest path"), value));
+    }
+    checks
+}
+
 pub(crate) fn distribution_script() -> crate::e2e::Script {
     use crate::e2e::{Expect, JsonValue, PathPat, RefusalCode, Script, Step};
     let action = |flag: &str, expected: Expect, checks: &[(&str, JsonValue)]| {
@@ -666,15 +685,27 @@ pub(crate) fn distribution_script() -> crate::e2e::Script {
             .and_then(|e| e.with_json_path("/revision", JsonValue::str(distribution_revision())))
             .and_then(|e| e.with_json_path("/registry_unchanged", JsonValue::Bool(true)))
             .expect("valid owner checks");
-        for ((path, bytes), field) in DISTRIBUTION_INPUTS.iter().zip([
+        // The probe reports three configuration digests. The revision also
+        // covers the build and verification sources, so list them all.
+        for &(path, _) in DISTRIBUTION_INPUTS {
+            expect = expect.with_evidence(PathPat::Exact(path.into()));
+        }
+        for ((_, bytes), field) in DISTRIBUTION_INPUTS.iter().zip([
             "/registry_sha256",
             "/package_sha256",
             "/config_sha256",
         ]) {
             expect = expect
                 .with_json_path(field, JsonValue::str(crate::workspace::sha256_hex(bytes)))
-                .expect("input identity")
-                .with_evidence(PathPat::Exact((*path).into()));
+                .expect("input identity");
+        }
+        if flag == "--package" {
+            for path in [crate::web_scope::COMPANY, crate::web_scope::CLI]
+                .into_iter()
+                .chain(OTHER_MODULES.map(|(_, path)| path))
+            {
+                expect = expect.with_evidence(PathPat::Exact(path.into()));
+            }
         }
         for (path, value) in checks {
             expect = expect
@@ -729,6 +760,7 @@ pub(crate) fn distribution_script() -> crate::e2e::Script {
                     ("/retained_outputs", JsonValue::Bool(true)),
                     ("/loopback_only", JsonValue::Bool(true)),
                     ("/preview_transport", JsonValue::str("offline-handler")),
+                    ("/ledger_records", JsonValue::Int(72)),
                     ("/replay_matches", JsonValue::Bool(true)),
                 ],
             ),
@@ -811,6 +843,65 @@ mod tests {
             .parent()
             .expect("xtask under workspace root")
             .to_path_buf()
+    }
+
+    #[test]
+    fn distribution_logs_name_every_revision_input_but_only_packaging_needs_modules() {
+        let script = distribution_script();
+        let [refusal, package] = script.steps.as_slice() else {
+            panic!("expected separate refusal and package steps");
+        };
+        for step in [refusal, package] {
+            for &(path, _) in DISTRIBUTION_INPUTS {
+                assert_eq!(
+                    step.expect
+                        .evidence
+                        .iter()
+                        .filter(|p| p.matches(path))
+                        .count(),
+                    1,
+                    "{}: {path}",
+                    step.name
+                );
+            }
+        }
+        for path in [
+            "web/wasm/pkg/company.wasm",
+            "web/wasm/pkg/fdcare.wasm",
+            "web/wasm/pkg/engine.wasm",
+            "web/works/pkg/works.wasm",
+        ] {
+            assert!(package.expect.evidence.iter().any(|p| p.matches(path)));
+            assert!(!refusal.expect.evidence.iter().any(|p| p.matches(path)));
+        }
+    }
+
+    #[test]
+    fn package_expectations_bind_all_four_modules_and_the_same_writer_as_the_demo() {
+        use crate::e2e::JsonValue;
+        let root = real_repo_root();
+        let checks = package_checks(&root);
+        assert_eq!(checks.len(), 5);
+        assert!(checks.starts_with(&crate::web_scope::practice_checks(&root)));
+        for (key, path) in [
+            ("/company_sha256", "web/wasm/pkg/company.wasm"),
+            ("/cli_sha256", "web/wasm/pkg/fdcare.wasm"),
+            ("/engine_sha256", "web/wasm/pkg/engine.wasm"),
+            ("/works_sha256", "web/works/pkg/works.wasm"),
+        ] {
+            let expected = JsonValue::str(crate::workspace::sha256_hex(
+                &fs::read(root.join(path)).unwrap(),
+            ));
+            assert!(
+                checks
+                    .iter()
+                    .any(|(p, v)| p.as_str() == key && *v == expected)
+            );
+        }
+        let missing = root.join("target/test-tmp/missing-owner-package");
+        let absent = package_checks(&missing);
+        assert_eq!(absent.len(), checks.len());
+        assert!(absent.iter().all(|(_, v)| *v == JsonValue::Null));
     }
 
     #[test]
