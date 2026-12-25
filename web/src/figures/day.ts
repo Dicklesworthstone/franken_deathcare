@@ -103,10 +103,12 @@ export default async function mount(root: HTMLElement) {
     l.best = on;
     draw();
   });
-  $(root, "[data-shuffle]").addEventListener("click", () => {
+  const shuffle = $<HTMLButtonElement>(root, "[data-shuffle]");
+  shuffle.addEventListener("click", () => {
     l.seed = 1 + Math.floor(Math.random() * 1e6);
     draw();
   });
+  shuffle.disabled = false;
   const ask = await loading.ready;
   draw = () => {
     out.innerHTML = view(l, ask<Answer>(request(l)));

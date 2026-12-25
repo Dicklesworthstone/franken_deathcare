@@ -1,6 +1,6 @@
 /** The holding clock: what a displayed temperature stands for, and whether it stops the clock. */
 import { BOUND_F, LIMIT_HOURS, displayTenths, holding, spanF, type Outcome, type Probe, type Reading } from "../model/holding";
-import { $, fmt, range, seg, toggle } from "./lib";
+import { $, $$, fmt, range, seg, toggle } from "./lib";
 
 export interface State {
   reading: Reading;
@@ -64,6 +64,7 @@ export default function mount(root: HTMLElement) {
     if (scale === "F") temp.set(position, 370, 432);
     else temp.set(position, 28, 62);
   });
+  for (const button of $$<HTMLButtonElement>(root, "[data-seg=scale] button")) button.disabled = false;
   range(root, "hours", (v) => `${v} h`, (v) => {
     s.hours = v;
     draw();

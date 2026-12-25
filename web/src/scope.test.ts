@@ -34,6 +34,28 @@ test("each private slider starts with a readable value and waits for its input h
   }
 });
 
+test("company and custody controls are read-only until the figure binds them", () => {
+  const page = (name: string) => readFileSync(join(out, name, "index.html"), "utf8");
+  const companyPage = page("company");
+  const custodyPage = page("custody");
+  for (const [name, chapter, count] of [
+    ["day", companyPage, 3], ["trade", companyPage, 10], ["desk", companyPage, 3],
+    ["schedules", custodyPage, 2], ["cooler", custodyPage, 7],
+  ] as const) {
+    for (const html of [built.home, chapter]) {
+      const figure = html.match(new RegExp(`<figure [^>]*data-fig="${name}"[^>]*>[\\s\\S]*?</figure>`))?.[0];
+      const controls = figure?.match(/<(?:button|input) [^>]*>/g) ?? [];
+      expect(controls).toHaveLength(count);
+      for (const control of controls) expect(control).toContain(" disabled");
+    }
+  }
+  expect(companyPage).toContain("Each case uses one slot");
+  expect(companyPage).toContain("Erlang A");
+  expect(companyPage).toContain("Average caller patience");
+  expect(custodyPage).toContain("Totals by 24-hour day");
+  expect(custodyPage).not.toContain("The daily report never changes");
+});
+
 test("a local wording receipt cannot clear a message or a release", () => {
   const { home } = built;
   const site = verifiedSite(webRoot, out);

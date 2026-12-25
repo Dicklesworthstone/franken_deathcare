@@ -141,12 +141,13 @@ export function seg(root: ParentNode, name: string, onPick: (v: string) => void)
 }
 
 export function toggle(root: ParentNode, name: string, onChange: (on: boolean) => void) {
-  const button = $(root, `[data-toggle="${name}"]`);
+  const button = $<HTMLButtonElement>(root, `[data-toggle="${name}"]`);
   button.addEventListener("click", () => {
     const on = button.getAttribute("aria-pressed") !== "true";
     button.setAttribute("aria-pressed", String(on));
     onChange(on);
   });
+  button.disabled = false;
 }
 
 /**

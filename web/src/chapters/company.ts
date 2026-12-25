@@ -85,7 +85,7 @@ export const render = () =>
       todo: "Shuffle the morning",
       kind: "rust",
       source: "crates/fdcare-world/src/ops/retort.rs",
-      body: `<div class="controls line">${range("cases", "Cases today", 3, 8, 1, dayInitial.cases, String(dayInitial.cases))}${toggle("best", "Use the exact schedule", true)}<button type="button" class="btn sm" data-shuffle>${icon("redo")}Another morning</button></div><div data-out aria-live="polite">${dayView(dayInitial, day)}</div>`,
+      body: `<div class="controls line">${range("cases", "Cases today", 3, 8, 1, dayInitial.cases, String(dayInitial.cases))}${toggle("best", "Use the exact schedule", true)}<button type="button" class="btn sm" data-shuffle disabled>${icon("redo")}Another morning</button></div><div data-out aria-live="polite">${dayView(dayInitial, day)}</div>`,
     }),
   }) +
   duo(
@@ -93,26 +93,26 @@ export const render = () =>
       id: "trade",
       layout: "half",
       title: "Think you can *beat the solver*?",
-      kicker: "Eight example cases, four slots. Maximize the sum of the listed savings for the four cases you keep.",
+      kicker: "Eight example cases, four in-house slots. Each case uses one slot and the partner can take all eight. Pick the four that save the most at these prices.",
       body: figure({
         name: "trade",
         todo: "Pick four to keep in house",
         kind: "rust",
         source: "crates/fdcare-world/src/ops/trade.rs",
-        body: `<div data-out aria-live="polite">${tradeView([], ask<Trade>(tradeRequest), false)}</div><div class="fig-do"><button type="button" class="btn go sm" data-solve>Show the solver’s answer</button><button type="button" class="btn sm" data-clear>Clear</button></div>`,
+        body: `<div data-out aria-live="polite">${tradeView([], ask<Trade>(tradeRequest), false)}</div><div class="fig-do"><button type="button" class="btn go sm" data-solve disabled>Show the solver’s answer</button><button type="button" class="btn sm" data-clear disabled>Clear</button></div>`,
       }),
     }),
     section({
       id: "desk",
       layout: "half",
       title: "How many people *answer at 2 am*?",
-      kicker: "Change call volume, service time and patience to estimate how many callers would hang up in this queue model.",
+      kicker: "The Erlang A model assumes a steady call rate. Try different average call lengths and patience levels. Each row rounds the estimated hang-ups to the nearest call in 50.",
       body: figure({
         name: "desk",
         todo: "Set the night",
         kind: "rust",
         source: "crates/fdcare-world/src/ops/queues.rs",
-        body: `<div class="controls stack">${range("calls", "Calls", 1, 20, 1, deskInitial.calls, `${deskInitial.calls} an hour`)}${range("minutes", "Time on each call", 4, 30, 1, deskInitial.minutes, `${deskInitial.minutes} min`)}${range("patience", "A caller will hold for", 1, 10, 1, deskInitial.patience, `${deskInitial.patience} min`)}</div><div data-out aria-live="polite">${deskView(deskInitial, ask<Desk>(deskRequest(deskInitial)))}</div>`,
+        body: `<div class="controls stack">${range("calls", "Calls", 1, 20, 1, deskInitial.calls, `${deskInitial.calls} an hour`)}${range("minutes", "Average call length", 4, 30, 1, deskInitial.minutes, `${deskInitial.minutes} min`)}${range("patience", "Average caller patience", 1, 10, 1, deskInitial.patience, `${deskInitial.patience} min`)}</div><div data-out aria-live="polite">${deskView(deskInitial, ask<Desk>(deskRequest(deskInitial)))}</div>`,
       }),
     }),
   ) +

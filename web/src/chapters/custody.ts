@@ -30,8 +30,8 @@ export const render = () =>
   chapterOpen(chapter) +
   section({
     id: "counts",
-    title: "The totals say *everything is fine*.",
-    kicker: "Four people pass through one cooler over three days. Leave somebody outside for thirty hours, or swap two wristbands. The daily report never changes.",
+    title: "What can *daily totals* miss?",
+    kicker: "Four people pass through one cooler over three days. Person 3 reaches refrigeration at hour 36. Change the intake time or swap two wristbands. A balanced count can hide either a missed deadline or a tag mismatch.",
     body: figure({
       name: "schedules",
       todo: "Make something go wrong",
@@ -51,7 +51,7 @@ export const render = () =>
       kind: "live",
       source: "crates/fdcare-world/src/custody.rs",
       note: "This example starts the Sim clock at intake. Switching units converts the same reading. Move the temperature slider to take a new reading.",
-      body: `<div data-out aria-live="polite">${coolerView(coolerInitial)}</div><div class="controls grid">${range("temp", "Display", 28, 62, 1, coolerInitial.reading.tenths, shown(coolerInitial.reading))}${range("hours", "Hours since intake", 0, 36, 1, coolerInitial.hours, `${coolerInitial.hours} h`)}${seg("scale", "Unit", [["C", "°C"], ["F", "°F"]], "C")}<div class="toggles">${toggle("reading", "Someone read it", true)}${toggle("fresh", "Read recently", true)}${toggle("calibrated", "Sensor calibrated", true)}</div></div>`,
+      body: `<div data-out aria-live="polite">${coolerView(coolerInitial)}</div><div class="controls grid">${range("temp", "Display", 28, 62, 1, coolerInitial.reading.tenths, shown(coolerInitial.reading))}${range("hours", "Hours since intake", 0, 36, 1, coolerInitial.hours, `${coolerInitial.hours} h`)}${seg("scale", "Unit", [["C", "°C"], ["F", "°F"]], "C", true)}<div class="toggles">${toggle("reading", "Someone read it", true)}${toggle("fresh", "Read recently", true)}${toggle("calibrated", "Sensor calibrated", true)}</div></div>`,
     }),
   }) +
   section({
