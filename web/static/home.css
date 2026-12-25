@@ -599,12 +599,25 @@
     opacity: 0;
     transform: translateY(1.4rem);
   }
+  /* While an entrance rises, the browser will not hold the page still on it, nor on anything in it: a moving
+     transform suspends scroll anchoring. Scrolling up, the entrance at the top of the screen is the one the browser
+     holds on, and the part of a chapter not laid out yet above it (.skim) then came in at its own height and moved the
+     screen: on a phone slowed four times, opened at /money/ and scrolled up, the page jumped by up to a screen
+     (layout shifts summing to 0.9 to 3.8). Left out of anchoring for the 0.9 s it rises, it moves as before and the
+     page holds on what is still. */
   .js .reveal.seen {
     opacity: 1;
     transform: none;
     transition:
       opacity 0.8s var(--ease),
       transform 0.9s var(--ease);
+    animation: entering 0.9s;
+  }
+}
+@keyframes entering {
+  from,
+  to {
+    overflow-anchor: none;
   }
 }
 
