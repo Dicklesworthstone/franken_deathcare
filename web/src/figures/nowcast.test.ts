@@ -37,6 +37,7 @@ test("the built initial figure reports the same week, denominators and scores as
   const built = render();
   const initial = view(archived, 107, ask<Answer>(request(archived, 107)), score(archived, ask));
   expect(built).toContain(`<div data-out>${initial}</div>`);
+  expect(built).toContain('<div class="controls line" inert><button type="button" class="play" data-play');
   expect(built).toContain('min="52" max="141" step="1" value="107"');
   expect(built).toContain("60 of 102 cutoffs qualify");
   expect(built).toContain("90 cutoffs include 48 scored weeks");
@@ -46,6 +47,26 @@ test("the built initial figure reports the same week, denominators and scores as
   expect(cast.carried!).toBeLessThan(cast.estimated!);
   expect(built).toContain("after trying several lags");
 }, 60_000);
+
+test("the archive follows the requested cutoff before the model is ready or if it cannot load", () => {
+  for (const phase of ["loading", "unavailable"] as const) {
+    const missing = view(archived, 53, phase);
+    expect(missing).toContain('aria-label="Reporting week ending Jan 11, 2025. Deaths for the week ending Jan 4, 2025. First report No report.');
+    expect(missing).toContain("<caption>Reporting cutoff Jan 11, 2025</caption>");
+    expect(missing).toContain('data-week="52" data-report="missing"');
+    expect(missing).toContain("<dt>Later count</dt><dd>64,889</dd>");
+    const last = view(archived, 141, phase);
+    expect(last).toContain("<dt>First report</dt><dd>23,578</dd>");
+    expect(last).toContain("<dt>Later count</dt><dd>Unsettled</dd>");
+    const control = carry(request(archived, 141))!;
+    expect(last).toContain(`<dt>Six-week carry</dt><dd>${control.count.toLocaleString("en-US")}</dd>`);
+    for (const html of [missing, last]) {
+      expect(html).toContain(phase === "loading" ? "Calculating estimates" : "The model could not load");
+      expect(html).toContain("<dt>Model</dt><dd>Unavailable</dd>");
+      expect(html).not.toMatch(/<i class="est"|mean absolute percentage error|NaN|Infinity|undefined/i);
+    }
+  }
+});
 
 test("neither later releases nor outcomes can change any as-of request or WebAssembly reply", () => {
   for (let t = 40; t <= archived.rows.length; t++) {

@@ -23,7 +23,7 @@ try {
   const issues: string[] = [];
   page.on("pageerror", (e) => issues.push(e.message));
   page.on("console", (m) => {
-    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|clock|wait/i.test(m.text())) issues.push(m.text());
+    if (m.type() === "error" && /shift|lab|audit|terminal|twin|worker|county|clock|wait|nowcast/i.test(m.text())) issues.push(m.text());
   });
   await page.route("**/*", (r) => new URL(r.request().url()).origin === base ? r.continue() : r.abort());
   const activate = async (name: string) => {
@@ -241,6 +241,55 @@ try {
   await reading("48 h", 2);
   await snap("wait-desktop", wait, 1290);
   console.log("Clock worker, skipped and repeated hours, latest edit and recovery verified");
+
+  // Hold the real module response while a reader selects a week with no first report.
+  const enginePath = await page.getAttribute('meta[name="wasm-engine"]', "content");
+  assert(enginePath?.startsWith("/assets/engine-"));
+  const engineUrl = base + enginePath;
+  const download = Promise.withResolvers<void>();
+  const cast = page.locator('[data-fig="nowcast"]');
+  const cutoff = cast.locator('[data-range="now"] input');
+  const week = async (date: string, first: string, model: string, later: string) => {
+    await cast.locator("caption").filter({ hasText: "Reporting cutoff " + date }).waitFor({ state: "attached" });
+    assert.equal(await cutoff.getAttribute("aria-valuetext"), date);
+    assert.equal(await cast.locator('[data-range="now"] output').textContent(), date);
+    const label = await cast.locator(".cast-plot").getAttribute("aria-label");
+    assert(label && label.startsWith(`Reporting week ending ${date}.`));
+    assert(label.includes(`First report ${first}. Model ${model}. Later count ${later}.`));
+    const cells = await cast.locator(".cast-table tbody tr:last-child td").allTextContents();
+    assert.deepEqual(cells.slice(1), [first, model, later]);
+    assert.equal(await cast.locator(".cast-out .got dd").textContent(), first);
+    assert.equal(await cast.locator(".cast-out .est dd").textContent(), model);
+  };
+  await page.route(engineUrl, async (route) => {
+    await download.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(base + "/evidence/#nowcast", { waitUntil: "domcontentloaded" });
+    await cast.locator(".controls:not([inert])").waitFor();
+    await week("Jan 24, 2026", "23,534", "59,939", "64,790");
+    await cast.locator(".cast-table summary").click();
+    await cutoff.press("Home");
+    await cutoff.press("ArrowRight");
+    await week("Jan 11, 2025", "No report", "Unavailable", "64,889");
+    assert.equal(await cast.locator(".week .est").count(), 0);
+    assert.match(await cast.locator(".score").innerText(), /Calculating/);
+  } finally {
+    download.resolve();
+    await page.unroute(engineUrl);
+  }
+  await activate("nowcast");
+  await week("Jan 11, 2025", "No report", "Unavailable", "64,889");
+  assert.equal(await cast.locator(".cast-table[open]").count(), 1);
+  assert.match(await cast.locator(".score").innerText(), /60 matched weeks/);
+  await cast.locator(".cast-table summary").click();
+  await snap("nowcast-missing", cast, 375);
+  await cutoff.press("End");
+  await week("Sep 19, 2026", "23,578", "60,139", "Unsettled");
+  await snap("nowcast-last", cast, 1290);
+  console.log("Historical reports verified before and after the model loaded");
+
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   await snap("home", page.locator(".hero-copy"), 1360);
   await snap("home-mobile", page.locator(".hero-copy"), 375);

@@ -164,9 +164,10 @@ export const comparisons = (s: Score) => [
 const label = (value: Count, missing: string) => value === "suppressed" ? "Suppressed" : value == null ? missing : count.format(value);
 const status = (value: Count) => value == null ? "missing" : value === "suppressed" ? "suppressed" : value === 0 ? "zero" : "observed";
 
-/** The score is retrospective across all eligible dates. The chart itself follows the slider. */
-export function view(d: Reports, now: number, a: Answer, s: Score) {
-  const model = new Map(weeks(d, a).map((w) => [w.week, w.estimate]));
+/** The archive and carry need no model. Only show estimates and scores together, for a completed run. */
+export function view(d: Reports, now: number, ...run: [answer: Answer, score: Score] | [state: "loading" | "unavailable"]) {
+  const [answer, score] = run;
+  const model = new Map(typeof answer === "string" ? [] : weeks(d, answer).map((w) => [w.week, w.estimate]));
   const points = windowAt(now).map((w) => {
     const { value, issue } = published(d, w, now);
     const estimate = typeof value === "number" ? model.get(w) ?? null : null;
@@ -202,15 +203,18 @@ export function view(d: Reports, now: number, a: Answer, s: Score) {
     : last.target === 0 ? "A settled zero has no percentage error."
     : last.estimate == null ? "The model has no estimate for this week."
     : `The model missed by <b>${percent(error(last.estimate, last.target))}</b> this week.`;
-  const scores = comparisons(s).map(({ key, value, label }) =>
-    `<p class="${key}"><i style="--w:${Math.min(100, (value ?? 0) * 100)}%"></i><b>${percent(value)}</b><span>${label}</span></p>`).join("");
+  const scores = score
+    ? `<p>${score.n ? `Mean absolute percentage error · ${score.n} matched weeks` : "No matched weeks to score"}</p>` +
+      comparisons(score).map(({ key, value, label }) =>
+        `<p class="${key}"><i style="--w:${Math.min(100, (value ?? 0) * 100)}%"></i><b>${percent(value)}</b><span>${label}</span></p>`).join("")
+    : `<p role="status">${answer === "loading" ? "Calculating estimates and errors…" : "The model could not load. You can still browse the archived counts."}</p>`;
   return `<div class="cast"><div class="cast-chart">
 <div class="cast-plot" role="img" aria-label="${summary} Weekly values are in the table below.">
 <div class="cast-grid" aria-hidden="true">${[1, 2, 3, 4].map((i) => `<i style="bottom:${25 * i}%"><span>${i * top / 4000}k</span></i>`).join("")}</div>
 ${bars}${path ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${path}"/></svg>` : ""}
 </div>
 <div class="cast-axis" aria-hidden="true">${points.filter((_, i) => i % 5 === 2).map(({ w }) => `<span style="left:${x(w)}%">${shortDate.format(saturday(d, w))}</span>`).join("")}</div>
-<p class="cast-key"><span class="got">Reported by cutoff</span><span class="est">Model at cutoff</span><span class="true">Later settled count</span></p>
+<p class="cast-key"><span class="got">Reported by cutoff</span>${score ? '<span class="est">Model at cutoff</span>' : ""}<span class="true">Later settled count</span></p>
 <p class="cast-guide">A dash means no report. S means suppressed. A reported zero appears as 0.</p>
 <details class="cast-table"><summary>Weekly values and issue weeks</summary>
 <table><caption>Reporting cutoff ${reportDay(d, now)}</caption><thead><tr><th>Week ending</th><th>Latest issue week</th><th>Report</th><th>Model</th><th>Later count</th></tr></thead><tbody>${rows}</tbody></table></details>
@@ -220,7 +224,7 @@ ${bars}${path ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidd
 <div class="carry"><dt>Six-week carry</dt><dd>${label(baseline?.count ?? null, "Unavailable")}</dd></div>
 <div class="true"><dt>Later count</dt><dd>${last.settled}</dd></div></dl>
 <p class="cast-off">${detail}${baseline ? ` The carry uses the week ending ${reportDay(d, baseline.week)}.` : ""}</p>
-<div class="score"><p>${s.n ? `Mean absolute percentage error · ${s.n} matched weeks` : "No matched weeks to score"}</p>${scores}</div>
+<div class="score">${scores}</div>
 </div></div>`;
 }
 
@@ -229,26 +233,23 @@ export default async function mount(root: HTMLElement) {
   if (d.rows.length <= SLIDER_FROM) return;
   const out = $(root, "[data-out]");
   const play = $<HTMLButtonElement>(root, "[data-play]");
-  const ask = await kernel(root);
-  // One answer of the engine for each scored week, a tenth of a second or more on a phone: the page arrived with this
-  // score drawn, so it is worked out again a slice a frame while the reader scrolls on. Those answers leave the
-  // figure's clock alone, which shows how long the week drawn took, as it did when they came all at once.
-  const s = await spread(scoring(d, await engine()));
-  let now = startReport(d);
+  // Install the controls before loading the engine. A restored, dragged or
+  // playing slider is the single source of the cutoff, even during scoring.
+  let render = (now: number) => view(d, now, "loading");
   let playing = false;
   let owed = 0;
-  const draw = soon(() => {
+  function paint() {
     const table = out.querySelector<HTMLDetailsElement>(".cast-table");
     const position = table?.open ? table.scrollLeft : null;
-    out.innerHTML = view(d, now, ask<Answer>(request(d, now)), s);
+    out.innerHTML = render(slider.value);
     if (position !== null) {
       const next = $<HTMLDetailsElement>(out, ".cast-table");
       next.open = true;
       next.scrollLeft = position;
     }
-  });
-  const slider = range(root, "now", (v) => reportDay(d, v), (v) => {
-    now = v;
+  }
+  const draw = soon(paint);
+  const slider = range(root, "now", (v) => reportDay(d, v), () => {
     press(false);
     draw();
   });
@@ -258,9 +259,8 @@ export default async function mount(root: HTMLElement) {
     play.setAttribute("aria-label", on ? "Pause" : "Play the historical weeks");
   }
   play.addEventListener("click", () => {
-    if (now >= d.rows.length) {
-      now = SLIDER_FROM;
-      slider.set(now);
+    if (slider.value >= d.rows.length) {
+      slider.set(SLIDER_FROM);
       draw();
     }
     press(!playing);
@@ -271,10 +271,23 @@ export default async function mount(root: HTMLElement) {
     owed += dt;
     if (owed < 0.16) return;
     owed = 0;
-    now++;
-    slider.set(now);
+    slider.set(slider.value + 1);
     draw();
-    if (now >= d.rows.length) press(false);
+    if (slider.value >= d.rows.length) press(false);
   });
-  draw();
+  if (slider.value !== startReport(d)) paint();
+  $(root, ".controls").inert = false;
+
+  const ask = await kernel(root).catch((error) => {
+    console.warn("National replay model unavailable", error);
+    return null;
+  });
+  if (ask) {
+    // Recompute in slices. Only the selected week's calculation drives the clock.
+    const scores = await spread(scoring(d, await engine()));
+    render = (now) => view(d, now, ask<Answer>(request(d, now)), scores);
+  } else {
+    render = (now) => view(d, now, "unavailable");
+  }
+  paint();
 }

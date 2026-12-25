@@ -48,7 +48,7 @@ function methods() {
 }
 
 const controls = reports.rows.length > SLIDER_FROM
-  ? `<div class="controls line"><button type="button" class="play" data-play aria-pressed="false" aria-label="Play the historical weeks">${icon("play")}${icon("pause")}</button>${range("now", "Reporting week ending", SLIDER_FROM, reports.rows.length, 1, start, reportDay(reports, start))}</div>`
+  ? `<div class="controls line" inert><button type="button" class="play" data-play aria-pressed="false" aria-label="Play the historical weeks">${icon("play")}${icon("pause")}</button>${range("now", "Reporting week ending", SLIDER_FROM, reports.rows.length, 1, start, reportDay(reports, start))}</div>`
   : start ? `<p>Reporting week ending ${reportDay(reports, start)}</p>` : "";
 
 export const render = () =>
