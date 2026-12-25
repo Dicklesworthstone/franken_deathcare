@@ -19,7 +19,14 @@ fn verb_behavior_passes_and_replays_byte_identically() {
         .expect("xtask lives directly under workspace root")
         .to_path_buf();
     let steps = find_script(NAME).expect("registered").steps.len();
-    let opts = RunOptions::default();
+    // The compiled xtask, as `xtask m0-verb-behavior` runs on its own. Without it the harness looks for xtask
+    // beside this test's deps directory; under a separate `build.build-dir` the test is not in one, so every
+    // `xtask` step, nested `check-envelopes` included, ran in this process: run that way, the five scenarios
+    // with a `check-envelopes` step failed, and all of them passed in the direct run.
+    let opts = RunOptions {
+        xtask_bin: Some(PathBuf::from(env!("CARGO_BIN_EXE_xtask"))),
+        ..RunOptions::default()
+    };
     let first = run_named(&root, NAME, &opts).unwrap_or_else(|e| panic!("e2e:{NAME} failed: {e}"));
     // The report is larger than the log inlines; show what each failed scenario missed.
     let missed: Vec<String> = first
