@@ -69,6 +69,11 @@
       through dependent publication. A committed operation binds the ordered write bodies, cells, kinds,
       dependencies, times, metadata, scopes, budget lease and read cells. The sequencer adds a reserved
       `fdcare:op-owner:v1:` scope for world and tenant, including the named world where the store supplies it.
+      `RegisterLedgerEngine::reader` uses `LedgerReader::for_tenant` to check the store identity
+      before reading a named partition. Register snapshots and replay check each visible journal
+      owner against that same binding, including in stores without a named partition. An owner
+      that differs, occurs twice or precedes another scope refuses 231. A different world kind
+      refuses 244. A later owner mismatch cannot invalidate the earlier authenticated cut.
       The existing FMT-OPJ-1 encoding is unchanged. A legacy entry without that scope cannot grant a retry.
       Exact retransmission or a refresh of the same complete read vector returns the original verified
       receipt and historical heads without another posting. Different terms, mixed cuts, an occupied

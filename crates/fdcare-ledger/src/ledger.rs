@@ -2462,6 +2462,23 @@ pub struct PlannedWriteMeta {
 }
 
 impl PlannedOpEnvelope {
+    // Historical entries can predate the owner scope. When present, it
+    // must be unique, last, and bind the reader or writer's own partition.
+    fn check_owner(&self, owner: &InvariantScopeId) -> Result<(), LedgerRefusal> {
+        let scopes = &self.entry.scopes;
+        for (position, scope) in scopes.iter().enumerate() {
+            if scope.0.starts_with(PARTITION_SCOPE)
+                && (scope != owner || position + 1 != scopes.len())
+            {
+                return Err(operation_conflict(format!(
+                    "operation partition mismatch at CELL-OPJ#{}",
+                    self.entry.seq
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, LedgerRefusal> {
         let entry_bytes = self.entry.to_canonical_bytes()?;
         let mut out = Vec::with_capacity(entry_bytes.len() + 128);
@@ -5607,6 +5624,46 @@ pub struct OpjRecoveryReport {
 
 const PARTITION_SCOPE: &str = "fdcare:op-owner:v1:";
 
+fn partition_world<'s, S: Store>(
+    store: &'s S,
+    kind: WorldKind,
+    tenant: &TenantId,
+) -> Result<Option<&'s WorldRef>, LedgerRefusal> {
+    let Some((world, partition_tenant)) = store.journal_partition() else {
+        return Ok(None);
+    };
+    if world.kind() != kind {
+        return Err(LedgerRefusal::CrossWorldMerge {
+            target: world.kind(),
+            source: kind,
+        });
+    }
+    if partition_tenant != tenant {
+        return Err(operation_conflict(
+            "tenant differs from the store partition",
+        ));
+    }
+    Ok(Some(world))
+}
+
+fn operation_owner<S: Store>(
+    store: &S,
+    kind: WorldKind,
+    tenant: &TenantId,
+) -> Result<InvariantScopeId, LedgerRefusal> {
+    let mut binding = b"FDCARE-OPERATION-PARTITION-V1\0".to_vec();
+    kind.encode_canonical(&mut binding);
+    tenant.encode_canonical(&mut binding);
+    if let Some(world) = partition_world(store, kind, tenant)? {
+        world.encode_canonical(&mut binding);
+    }
+    // The existing invariant scope commits identity without changing FMT-OPJ-1.
+    InvariantScopeId::new(format!(
+        "{PARTITION_SCOPE}{}",
+        Digest32::blake3(&binding).to_hex()
+    ))
+}
+
 fn operation_conflict(detail: impl Into<String>) -> LedgerRefusal {
     LedgerRefusal::StaleBasis {
         cell: CellId::OperationJournal,
@@ -5896,31 +5953,6 @@ impl CommitSequencer {
         &self.tenant
     }
 
-    fn partition_scope<S: Store>(&self, store: &S) -> Result<InvariantScopeId, LedgerRefusal> {
-        let mut binding = b"FDCARE-OPERATION-PARTITION-V1\0".to_vec();
-        self.world.encode_canonical(&mut binding);
-        self.tenant.encode_canonical(&mut binding);
-        if let Some((world, tenant)) = store.journal_partition() {
-            if world.kind() != self.world {
-                return Err(LedgerRefusal::CrossWorldMerge {
-                    target: world.kind(),
-                    source: self.world,
-                });
-            }
-            if tenant != &self.tenant {
-                return Err(operation_conflict(
-                    "sequencer tenant differs from the store partition",
-                ));
-            }
-            world.encode_canonical(&mut binding);
-        }
-        // An existing invariant scope commits identity without changing FMT-OPJ-1.
-        InvariantScopeId::new(format!(
-            "{PARTITION_SCOPE}{}",
-            Digest32::blake3(&binding).to_hex()
-        ))
-    }
-
     fn resolve_cell_epoch<S: Store>(&self, store: &S, cell: CellId) -> Result<u64, LedgerRefusal> {
         let epoch = match self.cell_epochs.get(&cell) {
             Some(&epoch) => epoch,
@@ -5940,6 +5972,7 @@ impl CommitSequencer {
         cells: &[CellId],
         sink: &mut dyn TraceSink,
     ) -> Result<Vec<(CellId, u64, Digest32)>, LedgerRefusal> {
+        partition_world(store, self.world, &self.tenant)?;
         let mut out = Vec::with_capacity(cells.len());
         for &cell in cells {
             let ep = self.resolve_cell_epoch(store, cell)?;
@@ -6013,7 +6046,7 @@ impl CommitSequencer {
         ) -> Result<Option<u16>, E>,
     ) -> Result<SequencedCommitReceipt, E> {
         guard_action_authority(store, self.world, CellId::OperationJournal, sink)?;
-        let owner = self.partition_scope(store)?;
+        let owner = operation_owner(store, self.world, &self.tenant)?;
         self.validate_terms(store, &req)?;
         req.scopes.push(owner.clone());
 
@@ -6669,7 +6702,7 @@ impl CommitSequencer {
         sink: &mut dyn TraceSink,
     ) -> Result<OpjRecoveryReport, LedgerRefusal> {
         guard_action_authority(store, self.world, CellId::OperationJournal, sink)?;
-        let owner = self.partition_scope(store)?;
+        let owner = operation_owner(store, self.world, &self.tenant)?;
         LedgerWriter::with_writer(
             store,
             self.world,
@@ -6749,16 +6782,7 @@ impl CommitSequencer {
             )?;
             let envelope = PlannedOpEnvelope::from_journal_record(opj_rec, &env_bytes)?;
             let seq = opj_rec.seq;
-            let scopes = &envelope.entry.scopes;
-            for (position, scope) in scopes.iter().enumerate() {
-                if scope.0.starts_with(PARTITION_SCOPE)
-                    && (scope != owner || position + 1 != scopes.len())
-                {
-                    return Err(operation_conflict(format!(
-                        "operation partition mismatch at CELL-OPJ#{seq}"
-                    )));
-                }
-            }
+            envelope.check_owner(owner)?;
             if by_operation.contains_key(&envelope.entry.op) {
                 return Err(inconsistent_decision(
                     seq,
@@ -7034,10 +7058,17 @@ impl CommitSequencer {
 // Dependency-Closed LedgerReader (INV-LEDGER-6, refusal 232 DanglingReference)
 // ============================================================================
 
+#[derive(Clone, Copy)]
+enum JournalRead {
+    Heads,
+    RecordsThrough(u64),
+}
+
 /// Read-only view enforcing committed-only, dependency-closed reads at [`Anchor`]s.
 #[derive(Clone, Debug)]
 pub struct LedgerReader {
     world: WorldKind,
+    tenant: Option<TenantId>,
     cell_epochs: BTreeMap<CellId, u64>,
 }
 
@@ -7047,7 +7078,18 @@ impl LedgerReader {
     pub fn new(world: WorldKind) -> Self {
         Self {
             world,
+            tenant: None,
             cell_epochs: BTreeMap::new(),
+        }
+    }
+
+    /// Require the given tenant on a register read. A named store also
+    /// binds the world instance. Check only decisions visible at the cut.
+    #[must_use]
+    pub fn for_tenant(world: WorldKind, tenant: TenantId) -> Self {
+        Self {
+            tenant: Some(tenant),
+            ..Self::new(world)
         }
     }
 
@@ -7058,10 +7100,67 @@ impl LedgerReader {
     }
 
     fn resolve_epoch<S: Store>(&self, store: &S, cell: CellId) -> Result<u64, LedgerRefusal> {
+        if let Some(tenant) = &self.tenant {
+            partition_world(store, self.world, tenant)?;
+        }
         if let Some(&ep) = self.cell_epochs.get(&cell) {
             return Ok(ep);
         }
         Ok(store.active_epoch(self.world, cell)?.unwrap_or(0))
+    }
+
+    fn verified_prefix<S: Store>(
+        &self,
+        store: &mut S,
+        cell: CellId,
+        epoch: u64,
+        read: JournalRead,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(VerifyReport, Vec<(LedgerRecord, Digest32)>), LedgerRefusal> {
+        let (report, records) =
+            verify_committed_prefix_internal(store, self.world, cell, epoch, sink)?;
+        if cell == CellId::OperationJournal
+            && let Some(tenant) = &self.tenant
+        {
+            let owner = operation_owner(store, self.world, tenant)?;
+            for (record, _) in &records {
+                if matches!(read, JournalRead::RecordsThrough(seq) if record.seq > seq) {
+                    break;
+                }
+                let body = crate::cas::read_cas_verified(store, self.world, cell, record.body)?;
+                match read {
+                    // A damaged decision must remain locatable by its authenticated
+                    // head. No record or projection can be returned on that basis.
+                    JournalRead::Heads => {
+                        if let Ok(plan) = PlannedOpEnvelope::decode_canonical(&body) {
+                            plan.check_owner(&owner)?;
+                        }
+                    }
+                    JournalRead::RecordsThrough(_) => {
+                        PlannedOpEnvelope::from_journal_record(record, &body)?
+                            .check_owner(&owner)?;
+                    }
+                }
+            }
+        }
+        Ok((report, records))
+    }
+
+    // A selection of register heads or raw records can omit the journal.
+    // A tenant-bound reader must still check who made the decisions.
+    fn check_omitted_journal<S: Store>(
+        &self,
+        store: &mut S,
+        cells: &[CellId],
+        read: JournalRead,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(), LedgerRefusal> {
+        if self.tenant.is_some() && !cells.contains(&CellId::OperationJournal) {
+            let cell = CellId::OperationJournal;
+            let epoch = self.resolve_epoch(store, cell)?;
+            self.verified_prefix(store, cell, epoch, read, sink)?;
+        }
+        Ok(())
     }
 
     /// Snapshot current verified committed heads for `cells` into a canonical [`Anchor`].
@@ -7071,10 +7170,11 @@ impl LedgerReader {
         cells: &[CellId],
         sink: &mut dyn TraceSink,
     ) -> Result<Anchor, LedgerRefusal> {
+        self.check_omitted_journal(store, cells, JournalRead::Heads, sink)?;
         let mut entries = Vec::with_capacity(cells.len());
         for &cell in cells {
             let ep = self.resolve_epoch(store, cell)?;
-            let report = verify_cell(store, self.world, cell, ep, sink)?;
+            let (report, _) = self.verified_prefix(store, cell, ep, JournalRead::Heads, sink)?;
             if let Some(head) = report.head {
                 entries.push((cell, head.seq, head.digest));
             }
@@ -7107,13 +7207,14 @@ impl LedgerReader {
         cells: &[CellId],
         sink: &mut dyn TraceSink,
     ) -> Result<(Anchor, Option<i128>), LedgerRefusal> {
+        self.check_omitted_journal(store, cells, JournalRead::Heads, sink)?;
         let mut entries = Vec::new();
         let mut available_us = None;
         let mut required = BTreeMap::<CellId, u64>::new();
         for cell in cells.iter().copied().collect::<BTreeSet<_>>() {
             let epoch = self.resolve_epoch(store, cell)?;
             let (report, records) =
-                verify_committed_prefix_internal(store, self.world, cell, epoch, sink)?;
+                self.verified_prefix(store, cell, epoch, JournalRead::Heads, sink)?;
             if let Some(head) = report.head {
                 entries.push((cell, head.seq, head.digest));
             }
@@ -7147,8 +7248,10 @@ impl LedgerReader {
         cell: CellId,
         sink: &mut dyn TraceSink,
     ) -> Result<Vec<LedgerRecord>, LedgerRefusal> {
+        let read = JournalRead::RecordsThrough(u64::MAX);
+        self.check_omitted_journal(store, &[cell], read, sink)?;
         let ep = self.resolve_epoch(store, cell)?;
-        let (_, records) = verify_committed_prefix_internal(store, self.world, cell, ep, sink)?;
+        let (_, records) = self.verified_prefix(store, cell, ep, read, sink)?;
         Ok(records.into_iter().map(|(rec, _)| rec).collect())
     }
 
@@ -7178,8 +7281,13 @@ impl LedgerReader {
         };
 
         let cell_epoch = self.resolve_epoch(store, cell)?;
-        let (_, all_records) =
-            verify_committed_prefix_internal(store, self.world, cell, cell_epoch, sink)?;
+        let (_, all_records) = self.verified_prefix(
+            store,
+            cell,
+            cell_epoch,
+            JournalRead::RecordsThrough(target_seq),
+            sink,
+        )?;
 
         let target_idx =
             usize::try_from(target_seq).map_err(|_| LedgerRefusal::DanglingReference {
@@ -7236,8 +7344,12 @@ impl LedgerReader {
                     verified_dep_heads.entry(dep_cell)
                 {
                     let dep_epoch = self.resolve_epoch(store, dep_cell)?;
-                    let (_, dep_records) = verify_committed_prefix_internal(
-                        store, self.world, dep_cell, dep_epoch, sink,
+                    let (_, dep_records) = self.verified_prefix(
+                        store,
+                        dep_cell,
+                        dep_epoch,
+                        JournalRead::RecordsThrough(anchor_dep_seq),
+                        sink,
                     )?;
                     let dep_hwm_idx = usize::try_from(anchor_dep_seq).map_err(|_| {
                         LedgerRefusal::DanglingReference {
@@ -7300,6 +7412,74 @@ mod tests {
 
     fn test_time(us: i64) -> RecordTime {
         RecordTime::new(us, "sim_virtual_clock", 0).expect("valid RecordTime")
+    }
+
+    #[test]
+    fn journal_reads_distinguish_legacy_refusals_misplaced_owners_and_unreadable_plans() {
+        let world = WorldKind::Sim;
+        let cell = CellId::OperationJournal;
+        let tenant = TenantId::mint("funding-sim").unwrap();
+        let owner = operation_owner(&InMemoryFaultStore::default(), world, &tenant).unwrap();
+        let scope = InvariantScopeId::new("register:trust").unwrap();
+        let reader = LedgerReader::for_tenant(world, tenant).with_cell_epoch(cell, 1);
+        for (scopes, truncated, error) in [
+            (vec![scope.clone()], false, None),
+            (vec![scope.clone(), owner.clone()], false, None),
+            (vec![owner.clone(), scope], false, Some(231)),
+            (vec![owner.clone(), owner.clone()], false, Some(231)),
+            (vec![owner], true, Some(235)),
+        ] {
+            let plan = PlannedOpEnvelope {
+                entry: OperationJournalEntry {
+                    op: OperationId::from_label("refused-credit"),
+                    seq: 0,
+                    reads: vec![(CellId::Trust, SEQ_EMPTY_CELL, GENESIS_PREV)],
+                    scopes,
+                    writes: vec![(CellId::Trust, compute_cas_digest(b"proposed-credit"))],
+                    lease: None,
+                    decision: CommitDecision::Refused(140),
+                },
+                write_specs: vec![],
+            };
+            let mut body_bytes = plan.to_canonical_bytes().unwrap();
+            if truncated {
+                body_bytes.truncate(6);
+            }
+            let mut store = InMemoryFaultStore::default();
+            let mut sink = NoopTraceSink;
+            let mut writer = LedgerWriter::open(&mut store, world, cell, 1, &mut sink).unwrap();
+            let posted = writer
+                .append(
+                    &mut store,
+                    AppendRequest {
+                        world,
+                        kind: RecordKind::ClaimCommit,
+                        body_bytes,
+                        deps: vec![],
+                        recorded: test_time(1),
+                        metadata: MetadataContract::non_personal(),
+                        expected_seq: Some(0),
+                    },
+                    &mut sink,
+                )
+                .unwrap();
+            writer.close(&mut store).unwrap();
+            store.simulate_restart();
+            store.clear_op_log();
+            let anchor = Anchor(vec![(cell, 0, posted.digest)]);
+            let heads = reader.snapshot_anchor(&mut store, &[cell], &mut sink);
+            let records = reader.read_at_anchor(&mut store, cell, &anchor, &mut sink);
+            if error == Some(231) {
+                assert_eq!(heads.unwrap_err().code(), 231);
+            } else {
+                assert_eq!(heads.unwrap(), anchor);
+            }
+            match error {
+                None => assert_eq!(records.unwrap(), [posted.record]),
+                Some(code) => assert_eq!(records.unwrap_err().code(), code),
+            }
+            assert!(store.op_log().is_empty());
+        }
     }
 
     fn custody_req(body: &[u8]) -> AppendRequest {

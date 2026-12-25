@@ -355,7 +355,7 @@ impl FilesystemStore {
         let _read_locks = self.lock_cells_for_read(&cells)?;
         self.projection_read = true;
         let result = (|| {
-            let reader = LedgerReader::new(world);
+            let reader = LedgerReader::for_tenant(world, self.identity.tenant().clone());
             let anchor = reader.snapshot_anchor(self, &cells, sink)?;
             let mut kernel = FiveRegisterReplayKernel::for_world(world);
             let result = replay_at_anchor(self, world, &anchor, &reader, &mut [&mut kernel], sink)?;

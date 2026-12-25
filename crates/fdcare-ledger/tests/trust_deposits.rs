@@ -13,7 +13,8 @@ use fdcare_ledger::ledger::{
     SequencedOperationRequest,
 };
 use fdcare_ledger::registers::{
-    FIVE_REGISTER_CELLS, RegisterLedgerEngine, cell_id_for_register, metadata_for_register_payload,
+    FIVE_REGISTER_CELLS, FiveRegisterReplayKernel, RegisterLedgerEngine, cell_id_for_register,
+    metadata_for_register_payload,
 };
 use fdcare_world::registers::{
     ContractEvent, NoopRegisterTraceSink, RegisterPayload as P, SpaceEvent, TrustEvent,
@@ -274,6 +275,119 @@ fn care_opening_is_a_single_sim_posting_and_cannot_be_reissued() {
         .expect_err("same opening under another operation");
     assert_eq!((err.code(), err.exit_code()), (140, 3));
     assert_eq!(snapshot(&mut s), before);
+}
+
+#[test]
+fn a_care_opening_is_sim_only_at_intake_and_on_cold_replay() {
+    let events = [
+        P::Trust(terms()),
+        P::Trust(
+            terms()
+                .opening_care_principal(usd(41_200_000), at(1))
+                .unwrap(),
+        ),
+    ];
+    let id = OperationId::from_label("sim-observation");
+    let mut s = store();
+    let mut shadow = RegisterLedgerEngine::new(WorldKind::Shadow, tenant(), 1);
+    let empty = shadow.snapshot_anchor(&mut s, &mut NoopTraceSink).unwrap();
+    s.clear_op_log();
+    let err = shadow
+        .commit_batch(&mut s, id, &events, recorded(), &mut NoopTraceSink)
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), (140, 3));
+    assert!(s.op_log().is_empty());
+    assert_eq!(
+        shadow.snapshot_anchor(&mut s, &mut NoopTraceSink).unwrap(),
+        empty
+    );
+
+    engine()
+        .commit_batch(&mut s, id, &events, recorded(), &mut NoopTraceSink)
+        .unwrap();
+    s.simulate_restart();
+    let (anchor, projected) = snapshot(&mut s);
+    assert_eq!(projected, fold(&events));
+    assert_eq!(
+        projected.trusts[&TrustId::mint(1)].principal_minor,
+        41_200_000
+    );
+    let before = segments(&s);
+    for mut kernel in [
+        FiveRegisterReplayKernel::new(),
+        FiveRegisterReplayKernel::for_world(WorldKind::Shadow),
+    ] {
+        fdcare_ledger::replay::replay_at_anchor(
+            &mut s,
+            SIM,
+            &anchor,
+            &engine().reader(),
+            &mut [&mut kernel],
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        assert_eq!(kernel.staged_count(), events.len());
+        let err = kernel.rebuild_projection().unwrap_err();
+        assert_eq!((err.code(), err.exit_code()), (140, 3));
+    }
+    assert_eq!(segments(&s), before);
+    assert_eq!(snapshot(&mut s), (anchor, projected));
+}
+
+#[test]
+fn a_foreign_tenant_cannot_read_a_committed_sale_or_its_credit() {
+    let mut s = store();
+    let mut batch = sources(9);
+    batch.push(deposit(Some(1), 1250));
+    engine()
+        .commit_batch(
+            &mut s,
+            OperationId::from_label("scoped-sale"),
+            &batch,
+            recorded(),
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+    s.simulate_restart();
+    let (anchor, projected) = snapshot(&mut s);
+    assert_eq!(projected, fold(&batch));
+    let before = segments(&s);
+    s.clear_op_log();
+    // This store has no named partition. The authenticated journal is the only
+    // evidence that the reader and the recorded decision have different owners.
+    let other = RegisterLedgerEngine::new(SIM, TenantId::mint("other-fund").unwrap(), 1);
+    let reader = other.reader();
+    let mut sink = NoopTraceSink;
+    for err in [
+        other.snapshot_anchor(&mut s, &mut sink).unwrap_err(),
+        other.verify_all_cells(&mut s, &mut sink).unwrap_err(),
+        reader
+            .snapshot_anchor(&mut s, &[CellId::Space], &mut sink)
+            .unwrap_err(),
+        reader
+            .snapshot_closed_anchor(&mut s, &[CellId::Trust], &mut sink)
+            .unwrap_err(),
+        reader
+            .read_committed_records(&mut s, CellId::Contract, &mut sink)
+            .unwrap_err(),
+        reader
+            .read_at_anchor(&mut s, CellId::Trust, &anchor, &mut sink)
+            .unwrap_err(),
+        reader
+            .read_at_anchor(&mut s, CellId::OperationJournal, &anchor, &mut sink)
+            .unwrap_err(),
+    ] {
+        assert_eq!((err.code(), err.exit_code()), (231, 6));
+        assert!(!err.to_string().contains("other-fund"));
+        assert!(!err.to_string().contains("sim-funding"));
+    }
+    let err = other
+        .verify_bit_identical_replay(&mut s, &anchor, &mut sink)
+        .unwrap_err();
+    assert_eq!((err.code(), err.exit_code()), (231, 6));
+    assert!(s.op_log().is_empty());
+    assert_eq!(segments(&s), before);
+    assert_eq!(snapshot(&mut s), (anchor, projected));
 }
 
 fn planted(s: &mut InMemoryFaultStore, p: &P, omit: Option<CellId>) {

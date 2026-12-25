@@ -1065,8 +1065,8 @@ impl RegisterLedgerEngine {
 
     #[must_use]
     pub fn reader(&self) -> LedgerReader {
-        let mut reader =
-            LedgerReader::new(self.world).with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
+        let mut reader = LedgerReader::for_tenant(self.world, self.sequencer.tenant().clone())
+            .with_cell_epoch(CellId::OperationJournal, self.opj_epoch);
         for (&cell, &ep) in &self.cell_epochs {
             reader = reader.with_cell_epoch(cell, ep);
         }
@@ -1093,13 +1093,8 @@ impl RegisterLedgerEngine {
         store: &mut S,
         sink: &mut dyn TraceSink,
     ) -> Result<BTreeMap<RegisterCellKind, Option<CommittedHead>>, LedgerRefusal> {
-        let _ = verify_cell(
-            store,
-            self.world,
-            CellId::OperationJournal,
-            self.opj_epoch,
-            sink,
-        )?;
+        self.reader()
+            .snapshot_anchor(store, &[CellId::OperationJournal], sink)?;
         let mut heads = BTreeMap::new();
         for kind in RegisterCellKind::ALL_FIVE {
             let cell = cell_id_for_register(kind);

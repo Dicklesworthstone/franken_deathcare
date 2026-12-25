@@ -1540,6 +1540,35 @@ fn an_operation_cannot_draw_authority_from_another_world_or_tenant() {
         (WorldKind::Sim, "different-tenant", 231),
     ] {
         let mut wrong = RegisterLedgerEngine::new(world, TenantId::mint(tenant).unwrap(), 1);
+        assert_eq!(
+            wrong
+                .snapshot_anchor(&mut store, &mut NoopTraceSink)
+                .unwrap_err()
+                .code(),
+            code
+        );
+        assert_eq!(
+            wrong
+                .verify_all_cells(&mut store, &mut NoopTraceSink)
+                .unwrap_err()
+                .code(),
+            code
+        );
+        assert_eq!(
+            wrong
+                .replay_at_anchor(&mut store, &first.closed_anchor, &mut NoopTraceSink)
+                .unwrap_err()
+                .code(),
+            code
+        );
+        assert_eq!(
+            wrong
+                .reader()
+                .read_committed_records(&mut store, CellId::Case, &mut NoopTraceSink)
+                .unwrap_err()
+                .code(),
+            code
+        );
         assert_eq!(send(&mut wrong, &mut store).unwrap_err().code(), code);
         assert_eq!(
             wrong
@@ -1561,6 +1590,136 @@ fn an_operation_cannot_draw_authority_from_another_world_or_tenant() {
         assert_eq!(independent.journal_entry.seq, 0);
         assert_eq!(send(&mut engine, &mut other).unwrap(), independent);
     }
+}
+
+#[test]
+fn a_later_care_opening_from_another_instance_cannot_replace_the_verified_prefix() {
+    use fdcare_core::ids::{EditionId, TrustId};
+    use fdcare_core::money::{FaUnitRef, Money, PositiveMoney};
+    use fdcare_ledger::registers::metadata_for_register_payload;
+    use fdcare_world::registers::{TrustEvent, TrustKindTag};
+
+    let (base, mut target) = provision("opening-owner");
+    let sibling = identity("sibling-sim", "tenant-test");
+    let mut source = FilesystemStore::create(&base, sibling.clone(), keys()).unwrap();
+    let mut sink = NoopTraceSink;
+    let start = |store: &mut FilesystemStore| {
+        register_engine()
+            .commit_batch(
+                store,
+                OperationId::from_label("prefix"),
+                &register_terms(2),
+                register_time(),
+                &mut NoopTraceSink,
+            )
+            .unwrap()
+    };
+    let first = start(&mut target);
+    let other = start(&mut source);
+    assert_eq!(first.published_records.len(), 2);
+    assert!(
+        first
+            .published_records
+            .iter()
+            .map(|r| r.digest)
+            .eq(other.published_records.iter().map(|r| r.digest))
+    );
+    assert_ne!(first.opj_record.digest, other.opj_record.digest);
+    let prior = target.register_projection(&mut sink).unwrap();
+    let account = TrustId::mint(42);
+    let t = DcInstant::from_micros(1_000_000);
+    let establish = TrustEvent::EstablishTrust {
+        trust: account,
+        kind: TrustKindTag::PerpetualCare,
+        site: SiteId::mint(3),
+        edition: EditionId::mint("ED-US-TX-2026-V1").unwrap(),
+        trustee_role: RoleId::mint("care_trustee").unwrap(),
+        currency: FaUnitRef::usd(),
+        at: t,
+    };
+    let opening = establish
+        .opening_care_principal(
+            PositiveMoney::new(Money::from_minor(FaUnitRef::usd(), 1250)).unwrap(),
+            t,
+        )
+        .unwrap();
+    let events = [
+        RegisterPayload::Trust(establish),
+        RegisterPayload::Trust(opening),
+    ];
+    let credit = register_engine()
+        .commit_batch(
+            &mut source,
+            OperationId::from_label("opening"),
+            &events,
+            register_time(),
+            &mut sink,
+        )
+        .unwrap();
+
+    // Append the sibling's exact decision body and publications through
+    // the target's own writer. Both sets of heads authenticate. Only the
+    // journal's owner distinguishes these two Sim instances.
+    let records = std::iter::once((&credit.opj_record, MetadataContract::non_personal())).chain(
+        credit
+            .published_records
+            .iter()
+            .zip(events.iter().map(metadata_for_register_payload)),
+    );
+    for (committed, metadata) in records {
+        let record = &committed.record;
+        let world = WorldKind::Sim;
+        let body_bytes = read_cas_verified(&source, world, record.cell, record.body).unwrap();
+        let mut writer = LedgerWriter::open(&mut target, world, record.cell, 1, &mut sink).unwrap();
+        let posted = writer
+            .append(
+                &mut target,
+                AppendRequest {
+                    world,
+                    kind: record.kind,
+                    body_bytes,
+                    deps: record.deps.clone(),
+                    recorded: record.recorded.clone(),
+                    metadata,
+                    expected_seq: Some(record.seq),
+                },
+                &mut sink,
+            )
+            .unwrap();
+        writer.close(&mut target).unwrap();
+        assert_eq!(posted.record.body, record.body);
+    }
+    drop((source, target));
+    let before = snapshot(&base);
+    let mut source = FilesystemStore::open_read_only(&base, sibling, keys()).unwrap();
+    let source_view = source.register_projection(&mut sink).unwrap();
+    assert_eq!(source_view.state.trusts[&account].principal_minor, 1250);
+    let mut target = FilesystemStore::open_read_only(&base, test_identity(), keys()).unwrap();
+    let mut cells = vec![CellId::OperationJournal];
+    cells.extend_from_slice(&FIVE_REGISTER_CELLS);
+    let current = LedgerReader::new(WorldKind::Sim)
+        .snapshot_closed_anchor(&mut target, &cells, &mut sink)
+        .unwrap();
+    assert_eq!(
+        current.hwm(CellId::Trust),
+        source_view.high_water_mark.hwm(CellId::Trust)
+    );
+    assert_eq!(current.hwm(CellId::OperationJournal).unwrap().0, 1);
+    for err in [
+        target.register_projection(&mut sink).unwrap_err(),
+        register_engine()
+            .replay_at_anchor(&mut target, &current, &mut sink)
+            .unwrap_err(),
+    ] {
+        assert_eq!((err.code(), err.exit_code()), (231, 6));
+        assert!(err.to_string().contains("CELL-OPJ#1"));
+    }
+    let (_, earlier) = register_engine()
+        .verify_bit_identical_replay(&mut target, &prior.high_water_mark, &mut sink)
+        .unwrap();
+    assert_eq!(earlier.state, prior.state);
+    assert!(earlier.state.trusts.is_empty());
+    assert_eq!(snapshot(&base), before);
 }
 
 #[test]
