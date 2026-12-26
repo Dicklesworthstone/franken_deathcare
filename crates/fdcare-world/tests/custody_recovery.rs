@@ -336,7 +336,7 @@ fn restore_gap_evidence_cannot_resurrect_consumed_released_or_interred_units() {
     for id in 1..=3 {
         fixture.intake(id, location(1, false));
     }
-    fixture.record(CustodyEvent::SplitUnit {
+    let division = CustodyEvent::SplitUnit {
         event_id: LineageEventId::mint(100),
         parent: RemainsUnitId::mint(1),
         children: vec![SplitChildSpec {
@@ -346,7 +346,15 @@ fn restore_gap_evidence_cannot_resurrect_consumed_released_or_interred_units() {
         }],
         act_ref: Digest32::blake3(b"synthetic-division-act"),
         at: time(1),
+    };
+    fixture.refused(division.clone(), 124);
+    fixture.record(CustodyEvent::RecordStage2Identity {
+        unit: RemainsUnitId::mint(1),
+        tag: tag(1),
+        act_ref: Digest32::blake3(b"synthetic-parent-scan"),
+        at: time(1),
     });
+    fixture.record(division);
     for id in [2, 3] {
         fixture.record(CustodyEvent::RecordStage2Identity {
             unit: RemainsUnitId::mint(id),

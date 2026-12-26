@@ -240,6 +240,8 @@ fn split_cannot_mint_more_refrigerated_units_than_available_bays() {
 
     // The same event ID remains usable after a real capacity increase.
     scenario.capacity(2, 2);
+    scenario.refused(split(), 124);
+    scenario.verify(tag(1), 2);
     scenario.record(split());
     assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 2);
     assert!(matches!(
@@ -325,6 +327,8 @@ fn ambient_lineage_does_not_take_bays_from_a_full_cooler() {
     scenario.capacity(1, 0);
     scenario.intake(4, true);
     scenario.intake(1, false);
+    scenario.refused(split(), 124);
+    scenario.verify(tag(1), 2);
     scenario.record(split());
     assert_eq!(scenario.state.refrigerated_occupancy(SiteId::mint(1)), 1);
     scenario.replay_matches();

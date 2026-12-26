@@ -568,8 +568,10 @@
   reductions remain admissible after a capacity loss. A container change clears stage-2 verification,
   including when its tag is retained, and refuses while a bilateral handoff remains open.
   Replacement times cannot go backward (120). A scan performed before the latest
-  replacement cannot verify that container (124). Release and interment require a
-  recorded scan at or before the disposition instant (124). At equal instants the
+  replacement cannot verify that container (124). Release, interment and division require
+  a recorded scan on the current unit and container at or before the act (124).
+  Division checks its parent after validating the inputs and cooler space, before
+  consuming the parent or creating children. No child inherits that scan. At equal instants the
   scan must come first in replay. Repeat scans retain the earliest qualifying
   instant and the first act reference at that instant. The custody digest binds
   this evidence, the replacement time and container ID. The public scan indicator

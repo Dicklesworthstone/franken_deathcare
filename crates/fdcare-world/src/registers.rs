@@ -3184,6 +3184,9 @@ impl WorldRegisterProjection {
                     }
                 }
                 self.check_cooler_capacity_for_replacement(location, 1, children.len())?;
+                // Division is irreversible (INV-CUST-4). Check the parent at
+                // the effective split time, before consuming it or creating children.
+                parent_unit.require_stage2_at(*at)?;
                 // Consume parent, mint child units, record acyclic DAG edges.
                 if let Some(p) = self.units.get_mut(parent) {
                     p.transition(CustodyState::Consumed { by: *event_id }, *at);

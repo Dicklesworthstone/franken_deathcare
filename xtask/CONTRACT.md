@@ -309,6 +309,12 @@
     After recording the scan in the replay projection, it checks that release and
     interment one microsecond earlier both refuse without mutation. A release to
     the bound recipient at the exact scan instant must then succeed.
+    In a separate replay with room for both children, division must refuse
+    without a scan and one microsecond before it. At the scan instant the
+    parent is consumed and two unverified children retain their own tags and
+    destinations. In each of the twelve append-only trials a split alone
+    and a split followed by its scan must both leave the ledger unchanged.
+    The same operation with the scan first must commit both records.
     The 128 step rejects an objection resolution one microsecond before opening and a
     release one microsecond before effective resolution. It checks that the same unit
     can be released at the resolution instant after the resolution is recorded.

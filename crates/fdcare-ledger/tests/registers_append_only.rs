@@ -579,6 +579,7 @@ fn proptest_registers_append_only() {
     let mut total_committed_ops = 0u64;
     let mut total_refused_ops = 0u64;
     let mut unrelated_right_probes = 0;
+    let mut split_probes = 0u64;
     let mut combined_trial_hasher = Blake3::new();
     combined_trial_hasher.update(b"PROPTEST-REGISTERS-APPEND-ONLY-V1\0");
     combined_trial_hasher.update(schema_receipt.schema_digest.as_bytes());
@@ -621,6 +622,38 @@ fn proptest_registers_append_only() {
                 {
                     *source_right = None;
                 }
+            }
+            if let RegisterPayload::Custody(CustodyEvent::SplitUnit { parent, at, .. }) = &payload {
+                // The generator never verifies a parent on intake or derivation.
+                // Retry the very same split after a separate scan at that instant.
+                assert!(expect_ok);
+                let err = engine_a
+                    .commit_event(&mut store_a, op, &payload, rec_time.clone(), &mut sink)
+                    .expect_err("unverified parent cannot be divided");
+                assert_eq!((err.code(), err.exit_code()), (124, 3));
+                assert_eq!(snapshot_all_prefixes(&engine_a, &mut store_a), prev_prefixes);
+
+                let scan = RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+                    unit: *parent,
+                    tag: tag(seed, parent.as_u64()),
+                    act_ref: digest_u64(b"parent-scan", seed, step),
+                    at: *at,
+                });
+                let scan_op = OperationId::from_seed_and_step(seed, OPS_PER_SEED + step);
+                let receipt = engine_a
+                    .commit_event(&mut store_a, scan_op, &scan, rec_time.clone(), &mut sink)
+                    .expect("the parent must be scannable before division");
+                assert_eq!(receipt.published_records.len(), 1);
+                let scanned = snapshot_all_prefixes(&engine_a, &mut store_a);
+                for cell in FIVE_REGISTER_CELLS {
+                    let before = &prev_prefixes[&cell];
+                    let after = &scanned[&cell];
+                    assert!(after.starts_with(before));
+                    assert_eq!(after.len(), before.len() + usize::from(cell == CellId::Custody));
+                }
+                prev_prefixes = scanned;
+                accepted_seq.push((scan_op, scan, rec_time.clone()));
+                split_probes += 1;
             }
             let res = engine_a.commit_event(&mut store_a, op, &payload, rec_time.clone(), &mut sink);
             let next_prefixes = snapshot_all_prefixes(&engine_a, &mut store_a);
@@ -770,10 +803,15 @@ fn proptest_registers_append_only() {
     }
 
     assert!(unrelated_right_probes > 0);
+    assert!(split_probes > 0);
+    assert_eq!(
+        total_committed_ops + total_refused_ops,
+        PROPTEST_SEEDS * OPS_PER_SEED
+    );
     let suite_digest = Digest32::from_bytes(combined_trial_hasher.finalize().0);
     writeln!(
         log_writer,
-        "{{\"schema_version\":1,\"record\":\"summary\",\"test\":\"proptest:registers-append-only\",\"seeds\":{PROPTEST_SEEDS},\"ops_per_seed\":{OPS_PER_SEED},\"total_committed_ops\":{total_committed_ops},\"total_refused_ops\":{total_refused_ops},\"schema_digest\":\"{}\",\"suite_digest\":\"{}\",\"result\":\"pass\"}}",
+        "{{\"schema_version\":1,\"record\":\"summary\",\"test\":\"proptest:registers-append-only\",\"seeds\":{PROPTEST_SEEDS},\"ops_per_seed\":{OPS_PER_SEED},\"total_committed_ops\":{total_committed_ops},\"total_refused_ops\":{total_refused_ops},\"extra_stage2_scans\":{split_probes},\"unverified_split_refusals\":{split_probes},\"unrelated_right_refusals\":{unrelated_right_probes},\"schema_digest\":\"{}\",\"suite_digest\":\"{}\",\"result\":\"pass\"}}",
         schema_receipt.schema_digest.to_hex(),
         suite_digest.to_hex(),
     )

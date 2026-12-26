@@ -5573,6 +5573,10 @@ pub fn wp13_m0_e2e_script() -> Script {
                     .with_json_path("/early_release_code", JsonValue::Int(124))
                     .and_then(|e| e.with_json_path("/early_interment_code", JsonValue::Int(124)))
                     .and_then(|e| e.with_json_path("/released_at_scan", JsonValue::Bool(true)))
+                    .and_then(|e| e.with_json_path("/unverified_split_code", JsonValue::Int(124)))
+                    .and_then(|e| e.with_json_path("/early_split_code", JsonValue::Int(124)))
+                    .and_then(|e| e.with_json_path("/split_at_scan", JsonValue::Bool(true)))
+                    .and_then(|e| e.with_json_path("/unverified_children", JsonValue::Int(2)))
                     .expect("WP-13 stage-2 timing"),
             ),
             bare_step(

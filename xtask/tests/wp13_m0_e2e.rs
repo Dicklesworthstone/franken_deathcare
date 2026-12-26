@@ -425,6 +425,10 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
             "/signed_terminal_due_us",
             JsonValue::str((intake + 25 * hour).to_string()),
         ),
+        (12, "/unverified_split_code", JsonValue::Int(124)),
+        (12, "/early_split_code", JsonValue::Int(124)),
+        (12, "/split_at_scan", JsonValue::Bool(true)),
+        (12, "/unverified_children", JsonValue::Int(2)),
     ] {
         assert!(
             steps[index].assertions.iter().any(|a| a.ok

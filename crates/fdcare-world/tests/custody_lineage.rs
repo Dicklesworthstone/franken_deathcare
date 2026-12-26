@@ -890,6 +890,73 @@ fn moves_and_handoffs_require_the_current_container_even_when_the_tag_is_retaine
 }
 
 #[test]
+fn division_requires_its_own_parent_scan_on_the_current_container_by_the_exact_instant() {
+    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
+    let parent = RemainsUnitId::mint(1);
+    let at = time(9);
+    let early = DcInstant::from_micros(at.as_micros() - 1);
+    let children = [3, 4].map(|id| SplitChildSpec {
+        unit: RemainsUnitId::mint(id),
+        tag: tag(id),
+        destination_digest: Digest32::blake3(&id.to_le_bytes()),
+    });
+    let split = |at| CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(41),
+        parent,
+        children: children.to_vec(),
+        act_ref: Digest32::blake3(b"sim-authorized-division"),
+        at,
+    };
+    base.verify(2, 6);
+    base.record(observed(1, 1, time(7)));
+    base.record(CustodyEvent::RecordAuthorization {
+        unit: parent,
+        provider_case: case(1),
+        scope_digest: destination(),
+        at: time(8),
+    });
+    base.refused(split(at), 124);
+    base.refused(recheck(1, 2, 1, at), 121);
+    base.refused(split(at), 124);
+    base.record(recheck(1, 1, 2, at));
+    base.refused(split(early), 124);
+    // A second, later check must not displace the first qualifying one.
+    base.record(recheck(1, 1, 3, time(10)));
+    let mut repacked = base.fork();
+    repacked.record(CustodyEvent::ChangeContainer {
+        event_id: LineageEventId::mint(40),
+        unit: parent,
+        from_container: None,
+        to_container: 42,
+        expected_tag: tag(1),
+        new_tag: tag(1),
+        act_ref: Digest32::blake3(b"new-container"),
+        at,
+    });
+    repacked.refused(split(at), 124);
+    repacked.refused(recheck(1, 1, 4, early), 124);
+    repacked.record(recheck(1, 1, 5, at));
+    for mut scenario in [base, repacked] {
+        scenario.record(split(at));
+        assert!(matches!(
+            scenario.state.units[&parent].custody,
+            CustodyState::Consumed { by } if by == LineageEventId::mint(41)
+        ));
+        for child in children {
+            let unit = &scenario.state.units[&child.unit];
+            assert_eq!(unit.destination_digest, Some(child.destination_digest));
+            assert!(!unit.stage2_verified);
+            assert!(scenario.state.lineage_reaches(parent, child.unit));
+            scenario.refused(
+                release_to(child.unit.as_u64(), 10, child.destination_digest),
+                124,
+            );
+        }
+        scenario.replay_matches();
+    }
+}
+
+#[test]
 fn lineage_waits_for_each_input_and_starts_a_fresh_identity_clock() {
     let base = two_inputs(case(1), RemainsForm::Cremated, None);
     let at = time(5);
@@ -924,6 +991,10 @@ fn lineage_waits_for_each_input_and_starts_a_fresh_identity_clock() {
         held.refused(premature.clone(), 128);
         let mut scenario = base.fork();
         scenario.refused(premature, 754);
+        if matches!(timely, CustodyEvent::SplitUnit { .. }) {
+            scenario.refused(timely.clone(), 124);
+            scenario.record(identity_scan(2, at));
+        }
         scenario.record(timely);
         assert_eq!(scenario.state.units[&RemainsUnitId::mint(3)].origin_at, at);
         scenario.refused(identity_scan(3, early), 124);
@@ -1370,7 +1441,7 @@ fn transformed_split_children_cannot_swap_recipients_after_fresh_scans() {
     let mut scenario = Scenario::default();
     scenario.open_case(case(1));
     scenario.record(intake(1, case(1), RemainsForm::Part, None, 0));
-    scenario.record(CustodyEvent::SplitUnit {
+    let division = CustodyEvent::SplitUnit {
         event_id: LineageEventId::mint(10),
         parent: RemainsUnitId::mint(1),
         children: [(2, a), (3, b)]
@@ -1382,7 +1453,10 @@ fn transformed_split_children_cannot_swap_recipients_after_fresh_scans() {
             .to_vec(),
         act_ref: Digest32::blake3(b"synthetic-division"),
         at: time(1),
-    });
+    };
+    scenario.refused(division.clone(), 124);
+    scenario.verify(1, 1);
+    scenario.record(division);
     for input in [2, 3] {
         scenario.verify(input, 2);
     }

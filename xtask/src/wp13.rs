@@ -4687,6 +4687,60 @@ fn step_neg_refusal_124(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
         act_ref: sim_digest(b"wp13-s2-124", seed, unit_id),
         at: scanned,
     };
+    // Give this fork room for two children in place of one parent. The
+    // original two-bay projection still drives the release and burial checks.
+    let mut division = proj.clone();
+    let site = SiteId::mint(WP13_SITE_ID);
+    let capacity = CustodyEvent::RegisterCoolerCapacity {
+        site,
+        rated_bays: 3,
+        at: before,
+    };
+    if replay_custody_event(&mut division, capacity).is_err() {
+        return unexpected_refusal(124, "division capacity setup failed");
+    }
+    let event_id = LineageEventId::mint(13_124);
+    let children = [131_241, 131_242].map(|id| SplitChildSpec {
+        unit: RemainsUnitId::mint(id),
+        tag: sim_tag_digest(seed, id),
+        destination_digest: sim_digest(b"wp13-dest-124", seed, id),
+    });
+    let split = |at| CustodyEvent::SplitUnit {
+        event_id,
+        parent: u2,
+        children: children.to_vec(),
+        act_ref: sim_digest(b"wp13-divide-124", seed, unit_id),
+        at,
+    };
+    let Some(unverified) = unchanged_custody_refusal(&mut division, split(scanned), 124) else {
+        return unexpected_refusal(124, "division without a scan");
+    };
+    if replay_custody_event(&mut division, scan.clone()).is_err() {
+        return unexpected_refusal(124, "division scan failed");
+    }
+    let Some(early_split) = unchanged_custody_refusal(&mut division, split(before), 124) else {
+        return unexpected_refusal(124, "division before the recorded scan");
+    };
+    let split_at_scan = replay_custody_event(&mut division, split(scanned)).is_ok()
+        && matches!(
+            division.units.get(&u2).map(|u| &u.custody),
+            Some(CustodyState::Consumed { by }) if *by == event_id
+        )
+        && division.refrigerated_occupancy(site) == 3;
+    let unverified_children = children
+        .iter()
+        .filter(|child| {
+            division.lineage_reaches(u2, child.unit)
+                && division.units.get(&child.unit).is_some_and(|unit| {
+                    unit.tag == child.tag
+                        && unit.destination_digest == Some(child.destination_digest)
+                        && !unit.stage2_verified
+                })
+        })
+        .count();
+    if !split_at_scan || unverified_children != children.len() {
+        return unexpected_refusal(124, "division at the scan instant lost custody or identity");
+    }
     if replay_custody_event(&mut proj, scan).is_err() {
         return unexpected_refusal(124, "stage-2 setup failed");
     }
@@ -4724,6 +4778,10 @@ fn step_neg_refusal_124(args: &[String], world_dir: &Path, seed: u64) -> (i32, S
                 JsonFieldVal::U64(u64::from(burial.code())),
             ),
             ("released_at_scan", JsonFieldVal::Bool(retried)),
+            ("unverified_split_code", JsonFieldVal::U64(u64::from(unverified.code()))),
+            ("early_split_code", JsonFieldVal::U64(u64::from(early_split.code()))),
+            ("split_at_scan", JsonFieldVal::Bool(split_at_scan)),
+            ("unverified_children", JsonFieldVal::U64(unverified_children as u64)),
         ],
     )
 }
@@ -5946,6 +6004,45 @@ fn step_refuse_340(
 // Bounded Append-Only Proptest & Crash-Republish Helpers (BD-049 Done-When)
 // ============================================================================
 
+/// Check both append orders at a single instant, reusing one operation
+/// and one lineage event. Only the scan-first batch may publish records.
+fn check_division_order(
+    engine: &mut RegisterLedgerEngine,
+    store: &mut InMemoryFaultStore,
+    op: OperationId,
+    split: RegisterPayload,
+    scan: RegisterPayload,
+    recorded: RecordTime,
+) -> Result<(), String> {
+    let mut sink = NoopTraceSink;
+    let anchor = engine
+        .snapshot_anchor(store, &mut sink)
+        .map_err(|e| e.to_string())?;
+    let mut batch = [split, scan];
+    for attempt in [&batch[..1], &batch[..]] {
+        match engine.commit_batch(store, op, attempt, recorded.clone(), &mut sink) {
+            Err(e) if (e.code(), e.exit_code()) == (124, 3) => {}
+            Err(e) => return Err(format!("expected 124 before the scan, got {e}")),
+            Ok(_) => return Err("divided an unverified parent".to_owned()),
+        }
+        if engine
+            .snapshot_anchor(store, &mut sink)
+            .map_err(|e| e.to_string())?
+            != anchor
+        {
+            return Err("refused division changed the ledger".to_owned());
+        }
+    }
+    batch.swap(0, 1);
+    let receipt = engine
+        .commit_batch(store, op, &batch, recorded, &mut sink)
+        .map_err(|e| e.to_string())?;
+    if receipt.published_records.len() != batch.len() {
+        return Err("failed to publish both scan and division".to_owned());
+    }
+    Ok(())
+}
+
 fn run_bounded_append_only_sweep(seed_base: u64, tenant: &TenantId) -> Result<u64, String> {
     const TRIALS: u64 = 12;
     const OPS_PER_TRIAL: u64 = 12;
@@ -6130,7 +6227,22 @@ fn run_bounded_append_only_sweep(seed_base: u64, tenant: &TenantId) -> Result<u6
             };
 
             let op = OperationId::from_seed_and_step(t_seed, step);
-            let res = engine.commit_event(&mut store, op, &payload, rec_time, &mut lsink);
+            let res = if let RegisterPayload::Custody(CustodyEvent::SplitUnit { parent, .. }) =
+                &payload
+            {
+                let scan = RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+                    unit: *parent,
+                    tag: tag1,
+                    act_ref: sim_digest(b"pt-parent-check", t_seed, step),
+                    at,
+                });
+                check_division_order(&mut engine, &mut store, op, payload, scan, rec_time)
+            } else {
+                engine
+                    .commit_event(&mut store, op, &payload, rec_time, &mut lsink)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            };
             if expect_ok {
                 res.map_err(|e| format!("proptest trial {trial} step {step} failed: {e}"))?;
             } else if res.is_ok() {
@@ -6940,6 +7052,10 @@ mod tests {
         assert_eq!(json_u64(&checks, "early_release_code"), Some(124));
         assert_eq!(json_u64(&checks, "early_interment_code"), Some(124));
         assert_eq!(json_bool(&checks, "released_at_scan"), Some(true));
+        assert_eq!(json_u64(&checks, "unverified_split_code"), Some(124));
+        assert_eq!(json_u64(&checks, "early_split_code"), Some(124));
+        assert_eq!(json_bool(&checks, "split_at_scan"), Some(true));
+        assert_eq!(json_u64(&checks, "unverified_children"), Some(2));
 
         let (c128, out128, err128) = execute_wp13_subcommand_in_sandbox(
             &["neg-refusal-128".to_owned()],

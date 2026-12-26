@@ -250,28 +250,42 @@ fn lineage_dag_acyclic() {
     )
     .expect("transform u1 -> u2");
 
+    let split = RegisterPayload::Custody(CustodyEvent::SplitUnit {
+        event_id: LineageEventId::mint(3),
+        parent: u2,
+        children: vec![
+            SplitChildSpec {
+                unit: u3,
+                tag: tag(3),
+                destination_digest: digest(b"urn-a"),
+            },
+            SplitChildSpec {
+                unit: u4,
+                tag: tag(4),
+                destination_digest: digest(b"urn-b"),
+            },
+        ],
+        act_ref: digest(b"act-split-1"),
+        at: t_h(3),
+    });
+    let before = proj.clone();
+    let missing = proj
+        .apply_payload(&split, &mut sink)
+        .expect_err("transformation does not verify its output for division");
+    assert_eq!((missing.code(), missing.exit_code()), (124, 3));
+    assert_eq!(proj, before);
     proj.apply_payload(
-        &RegisterPayload::Custody(CustodyEvent::SplitUnit {
-            event_id: LineageEventId::mint(3),
-            parent: u2,
-            children: vec![
-                SplitChildSpec {
-                    unit: u3,
-                    tag: tag(3),
-                    destination_digest: digest(b"urn-a"),
-                },
-                SplitChildSpec {
-                    unit: u4,
-                    tag: tag(4),
-                    destination_digest: digest(b"urn-b"),
-                },
-            ],
-            act_ref: digest(b"act-split-1"),
+        &RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+            unit: u2,
+            tag: tag(2),
+            act_ref: digest(b"act-parent-stage2"),
             at: t_h(3),
         }),
         &mut sink,
     )
-    .expect("split u2 -> u3, u4");
+    .expect("verify u2 before division");
+    proj.apply_payload(&split, &mut sink)
+        .expect("split u2 -> u3, u4");
 
     assert!(proj.lineage_reaches(u1, u3));
     assert!(proj.lineage_reaches(u1, u4));
