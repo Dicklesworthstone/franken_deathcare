@@ -108,6 +108,14 @@ const js = `<script>${[
   // the page above it changes height (overflow-anchor): elsewhere a chapter above would jump the page as it came in.
   `{const n=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0];`,
   `if(window.CSS&&CSS.supports("content-visibility","auto")&&CSS.supports("overflow-anchor","auto")&&(!n||n.type==="navigate"))R.classList.add("skim")}`,
+  // A reload or a return puts the page back where the reader was, and the browser glides there too (site.css). On a
+  // phone, reloaded at the waiting chapter, the page showed its top and then glided 38,000 px down through all the
+  // chapters above, starting once the page had loaded or seconds later, and in 8 reloads of 8 it ended at the top or
+  // hundreds of pixels away. Put back at once (.returned), it was in place in all 8 before the page was parsed. Links
+  // need a press or a key to follow, and the page glides again from the first one.
+  `{const n=performance.getEntriesByType&&performance.getEntriesByType("navigation")[0];if(n&&n.type!=="navigate"){`,
+  `R.classList.add("returned");const g=()=>R.classList.remove("returned");`,
+  `for(const k of["pointerdown","keydown"])addEventListener(k,g,{capture:true,once:true})}}`,
   // A link to a place in the page followed from elsewhere (/#custody, as the address reads after the chapter menu is
   // used) opens the page there. The browser moves there itself as soon as it has the place, gliding (site.css): on a
   // phone slowed four times the top of the site showed for three seconds, then the page glided 24,000 px down to the
