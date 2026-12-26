@@ -37,10 +37,19 @@ fn doctor_reports_a_same_uid_sealer_as_separation_absent_never_healthy() {
     let root = repo_root();
     let sealer = resolve_or_build_fdcare_sealer_bin(&root).expect("fdcare-sealer binary");
     let fdcare = resolve_or_build_fdcare_bin(&root).expect("fdcare binary");
-    // Unix socket paths are short (104 B on macOS); keep the sandbox name compact.
-    let dir = root
-        .join("target/test-tmp")
-        .join(format!("osp-{}", std::process::id()));
+    // Unix socket paths must stay below `sun_path` (104 bytes on macOS, 108 on Linux): under the checkout's
+    // target/test-tmp when that is short, else under /tmp, as the sealer lanes and the sealer crate's own socket tests
+    // do. On a build worker the checkout's path made c.sock 111 bytes long, and serve never bound it.
+    let name = format!("osp-{}", std::process::id());
+    let local = root.join("target/test-tmp");
+    let dir = if local.as_os_str().len() + name.len() + "/c.sock/".len() < 100 {
+        local
+    } else {
+        PathBuf::from("/tmp")
+    }
+    .join(name);
+    // Under /tmp a directory outlives its run; a socket left by an earlier run with this pid would pass for a bound one.
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let client = dir.join("c.sock");
     let admin = dir.join("a.sock");
