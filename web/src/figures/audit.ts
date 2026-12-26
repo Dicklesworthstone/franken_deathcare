@@ -106,7 +106,12 @@ export default function mount(root: HTMLElement) {
     const started = ++revision;
     ready = false;
     controls();
+    // A read lasts a frame or a few. On a phone the answer is as tall as its words, and the one line of the read took
+    // it from 228 px to 95 and back on every press of a byte, the page below jumping 132 px up and down. The read keeps
+    // the answer's height.
+    const held = out.firstElementChild?.getBoundingClientRect().height;
     out.innerHTML = `<div class="finding idle"><p class="v-head">Reading the custody ledger…</p></div>`;
+    if (held) (out.firstElementChild as HTMLElement).style.minHeight = `${held}px`;
     try {
       const next = await load();
       if (started === revision) show(next);
