@@ -200,6 +200,84 @@ pub struct Dispatch {
     pub named: Vec<String>,
     /// Digests of `fdcare`'s data before and after it ran, where it could take them.
     pub state: [Option<String>; 2],
+    /// The page it was asked for and answered, when its trace line says.
+    pub page: Option<Page>,
+}
+
+/// What a paged read was asked and answered, from its trace line: the `--limit` asked, whether a
+/// cursor came with it, the size of the page it answered and whether it offered another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Page {
+    pub limit_asked: Option<u64>,
+    pub cursor: bool,
+    pub limit: Option<u64>,
+    pub more: bool,
+}
+
+/// The paging controls a run has to include (pages of 1 to `MAX_PAGE_LIMIT` rows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PageControl {
+    /// A page of the largest size a read supports, answered.
+    Largest,
+    /// A page asked for with a cursor, answered.
+    Continuation,
+    /// A limit over the largest page, refused as a usage error with no page.
+    OverBudget,
+    /// A cursor carried where it does not belong (moved, another partition, another filter),
+    /// refused as a usage error with no page.
+    RefusedContinuation,
+}
+
+impl PageControl {
+    pub const ALL: [Self; 4] = [
+        Self::Largest,
+        Self::Continuation,
+        Self::OverBudget,
+        Self::RefusedContinuation,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Largest => "largest_page",
+            Self::Continuation => "continuation",
+            Self::OverBudget => "over_budget",
+            Self::RefusedContinuation => "refused_continuation",
+        }
+    }
+}
+
+/// Which paging control a dispatch was, if any. A help page is none, and so is a degraded answer.
+#[must_use]
+pub fn page_control(run: &Dispatch) -> Option<PageControl> {
+    let page = run.page.filter(|_| !run.help)?;
+    let largest = u64::from(fdcare_claim::envelope::MAX_PAGE_LIMIT);
+    let usage = run.refusal.as_deref() == Some("FDCARE-REF-346") && page.limit.is_none();
+    match (run.exit, page.limit) {
+        (0, Some(limit)) if limit == largest => Some(PageControl::Largest),
+        (0, Some(_)) if page.cursor => Some(PageControl::Continuation),
+        _ if usage && page.limit_asked.is_some_and(|asked| asked > largest) => {
+            Some(PageControl::OverBudget)
+        }
+        _ if usage && page.cursor => Some(PageControl::RefusedContinuation),
+        _ => None,
+    }
+}
+
+/// Each paging control with the dispatches that were it, in run order; a control no dispatch was
+/// has an empty list.
+#[must_use]
+pub fn paging(seen: &[Dispatch]) -> BTreeMap<PageControl, Vec<&Dispatch>> {
+    let mut out: BTreeMap<PageControl, Vec<&Dispatch>> = PageControl::ALL
+        .into_iter()
+        .map(|control| (control, Vec::new()))
+        .collect();
+    for run in seen {
+        if let Some(control) = page_control(run) {
+            out.entry(control).or_default().push(run);
+        }
+    }
+    out
 }
 
 /// Pair each `cli_result` line with the `cli_dispatch` line of the same process. Lines of other
@@ -254,6 +332,21 @@ pub fn dispatches(lines: &[String], checked: bool, step: &str) -> Result<Vec<Dis
                         })
                         .ok_or_else(|| format!("{step}: a result has no list of named verbs"))?,
                     state: [text("state_before"), text("state_after")],
+                    page: field("page").and_then(JsonValue::as_object).map(|page| {
+                        let number = |key: &str| {
+                            page.get(key)
+                                .and_then(JsonValue::as_i128)
+                                .and_then(|n| u64::try_from(n).ok())
+                        };
+                        let flag =
+                            |key: &str| page.get(key).and_then(JsonValue::as_bool) == Some(true);
+                        Page {
+                            limit_asked: number("limit_asked"),
+                            cursor: flag("cursor"),
+                            limit: number("limit"),
+                            more: flag("more"),
+                        }
+                    }),
                 });
             }
             _ => {}
@@ -740,7 +833,46 @@ pub fn timings(active: &[ActiveVerb], seen: &[Dispatch]) -> Vec<Timing> {
     out
 }
 
-fn timing_report(timings: &[Timing]) -> JsonValue {
+/// How many dispatches were each paging control, and of which verbs.
+fn paging_report(paged: &BTreeMap<PageControl, Vec<&Dispatch>>) -> JsonValue {
+    JsonValue::Object(
+        paged
+            .iter()
+            .map(|(control, runs)| {
+                let verbs: BTreeSet<&str> = runs.iter().map(|run| run.verb.as_str()).collect();
+                (
+                    control.as_str().to_owned(),
+                    object([
+                        ("runs", count(runs.len())),
+                        ("verbs", texts(verbs.into_iter())),
+                    ]),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The machine the timings come from: its name as `uname -n` gives it and how many threads it can run.
+fn machine() -> JsonValue {
+    let name = std::process::Command::new("uname")
+        .arg("-n")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|name| !name.is_empty());
+    let threads = thread::available_parallelism().map_or(0, std::num::NonZero::get);
+    object([
+        ("name", name.map_or(JsonValue::Null, JsonValue::Str)),
+        ("threads", count(threads)),
+    ])
+}
+
+fn timing_report(
+    timings: &[Timing],
+    paged: &BTreeMap<PageControl, Vec<&Dispatch>>,
+    machine: &JsonValue,
+) -> JsonValue {
     let runs = |micros: &[u64]| {
         let slowest = micros.iter().max();
         object([
@@ -760,8 +892,22 @@ fn timing_report(timings: &[Timing]) -> JsonValue {
             ("largest_bytes", JsonValue::Int(i128::from(timing.largest))),
         ])
     });
+    // The paging controls, timed and sized the same way: the largest page and a continuation
+    // answered, and the over-budget limit and a refused continuation, which have to be refused fast.
+    let controls = paged.iter().map(|(control, dispatched)| {
+        let micros: Vec<u64> = dispatched.iter().map(|run| run.micros).collect();
+        let largest = dispatched.iter().map(|run| run.bytes).max().unwrap_or(0);
+        (
+            control.as_str().to_owned(),
+            object([
+                ("measured", runs(&micros)),
+                ("largest_bytes", JsonValue::Int(i128::from(largest))),
+            ]),
+        )
+    });
     object([
         ("build", JsonValue::str("unoptimized")),
+        ("machine", machine.clone()),
         (
             "over_limit",
             texts(
@@ -772,6 +918,7 @@ fn timing_report(timings: &[Timing]) -> JsonValue {
             ),
         ),
         ("timing", JsonValue::Array(rows.collect())),
+        ("paging", JsonValue::Object(controls.collect())),
     ])
 }
 
@@ -902,6 +1049,12 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     }
     let coverage = reduce(&active, &seen, &program(fdcare)?)?;
     let (unproven, operator_open) = coverage.open();
+    let paged = paging(&seen);
+    let unpaged: Vec<&str> = paged
+        .iter()
+        .filter(|(_, runs)| runs.is_empty())
+        .map(|(control, _)| control.as_str())
+        .collect();
     let ok = failed.is_empty()
         && unproven.is_empty()
         && coverage.dangling.is_empty()
@@ -909,7 +1062,8 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
         && coverage.writes.is_empty()
         && coverage.unmeasured.is_empty()
         && coverage.retry_breaks.is_empty()
-        && misnamed.is_empty();
+        && misnamed.is_empty()
+        && unpaged.is_empty();
     let rows = coverage.verbs.iter().map(|verb| {
         object([
             ("verb", JsonValue::str(&verb.verb)),
@@ -983,6 +1137,8 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
             "doc_commands_unregistered",
             texts(misnamed.iter().map(String::as_str)),
         ),
+        ("paging", paging_report(&paged)),
+        ("paging_missing", texts(unpaged.iter().copied())),
         ("verbs", JsonValue::Array(rows.collect())),
     ]);
     let mut stdout = format!("{}\n", report.to_canonical_json());
@@ -990,7 +1146,8 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     if timed {
         let timings = timings(&active, &seen);
         slow = timings.iter().any(Timing::over_limit);
-        stdout = format!("{stdout}{}\n", timing_report(&timings).to_canonical_json());
+        let report = timing_report(&timings, &paged, &machine());
+        stdout = format!("{stdout}{}\n", report.to_canonical_json());
     }
     // The binary differs between machines, and the replay runs the same one: its digest is in the report.
     Ok((
@@ -1041,6 +1198,7 @@ pub fn e2e_script() -> Script {
         .and_then(|expect| {
             expect.with_json_path("/doc_commands_unregistered", JsonValue::Array(Vec::new()))
         })
+        .and_then(|expect| expect.with_json_path("/paging_missing", JsonValue::Array(Vec::new())))
         .and_then(|expect| expect.with_json_path("/ok", JsonValue::Bool(true)))
         .expect("verb behavior expectation");
     Script {
@@ -1094,6 +1252,7 @@ mod tests {
             micros: 20,
             named: Vec::new(),
             state: [None, None],
+            page: None,
         }
     }
 
@@ -1366,6 +1525,107 @@ mod tests {
         assert!(dispatches(&silent, true, "s/one").is_err());
         let odd = [trace[0].clone(), trace[1].replace(r#"["world list"]"#, "[1]")];
         assert!(dispatches(&odd, true, "s/one").is_err());
+    }
+
+    /// The trace's page facts name the four paging controls a run has to include, and nothing else.
+    #[test]
+    fn page_facts_name_the_four_paging_controls() {
+        let paged = |exit: i32, refusal: Option<&str>, page: Page| Dispatch {
+            exit,
+            refusal: refusal.map(str::to_owned),
+            page: Some(page),
+            ..answer("data status", "a", "1")
+        };
+        let asked = |limit_asked, cursor, limit| Page {
+            limit_asked,
+            cursor,
+            limit,
+            more: false,
+        };
+        let usage = Some("FDCARE-REF-346");
+        let cases = [
+            (
+                paged(0, None, asked(Some(1000), false, Some(1000))),
+                Some(PageControl::Largest),
+            ),
+            // The largest page asked for with a cursor is still the largest page.
+            (
+                paged(0, None, asked(Some(1000), true, Some(1000))),
+                Some(PageControl::Largest),
+            ),
+            (
+                paged(0, None, asked(Some(2), true, Some(2))),
+                Some(PageControl::Continuation),
+            ),
+            (paged(0, None, asked(None, false, Some(50))), None),
+            (
+                paged(2, usage, asked(Some(1001), false, None)),
+                Some(PageControl::OverBudget),
+            ),
+            (paged(2, usage, asked(Some(0), false, None)), None),
+            (
+                paged(2, usage, asked(Some(2), true, None)),
+                Some(PageControl::RefusedContinuation),
+            ),
+            // Another refusal of a continuation is not the cursor's.
+            (
+                paged(5, Some("FDCARE-REF-248"), asked(Some(2), true, None)),
+                None,
+            ),
+            // A degraded answer of the largest size is no control, and neither is a help page or
+            // a line without page facts.
+            (paged(4, None, asked(Some(1000), false, Some(1000))), None),
+            (
+                Dispatch {
+                    help: true,
+                    ..paged(0, None, asked(Some(1000), false, Some(1000)))
+                },
+                None,
+            ),
+            (answer("data status", "a", "1"), None),
+        ];
+        for (run, want) in &cases {
+            assert_eq!(page_control(run), *want, "{run:?}");
+        }
+        let seen: Vec<Dispatch> = cases.iter().map(|(run, _)| run.clone()).collect();
+        assert_eq!(
+            paging(&seen).values().map(Vec::len).collect::<Vec<_>>(),
+            [2, 1, 1, 1]
+        );
+        // A run without an over-budget limit misses that control, and only that one.
+        let without: Vec<Dispatch> = seen
+            .into_iter()
+            .filter(|run| page_control(run) != Some(PageControl::OverBudget))
+            .collect();
+        let missing = |seen: &[Dispatch]| -> Vec<&'static str> {
+            paging(seen)
+                .iter()
+                .filter(|(_, runs)| runs.is_empty())
+                .map(|(control, _)| control.as_str())
+                .collect()
+        };
+        assert_eq!(missing(&without), ["over_budget"]);
+        // The trace line carries the facts. A line without them has none, and a run of such lines
+        // misses every control.
+        let facts = r#","page":{"limit_asked":1000,"cursor":true,"limit":1000,"more":true}"#;
+        let trace = [
+            r#"{"event":"cli_dispatch","verb":"data status","exit":0,"code":null}"#.to_owned(),
+            format!(
+                r#"{{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":0,"data_digest":"1","bytes":1,"micros":1,"named":[]{facts}}}"#
+            ),
+        ];
+        let read = dispatches(&trace, true, "s/one").unwrap();
+        let page = Page {
+            limit_asked: Some(1000),
+            cursor: true,
+            limit: Some(1000),
+            more: true,
+        };
+        assert_eq!(read[0].page, Some(page));
+        let bare = [trace[0].clone(), trace[1].replace(facts, "")];
+        let read = dispatches(&bare, true, "s/one").unwrap();
+        assert_eq!(read[0].page, None);
+        assert_eq!(missing(&read).len(), 4);
     }
 
     /// A refusal is held to the codes its row declares, the list robot-docs gives an agent, and an

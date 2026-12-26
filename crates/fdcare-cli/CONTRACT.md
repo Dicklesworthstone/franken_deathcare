@@ -153,7 +153,11 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   the trees that `FDCARE_STORE_ROOT`, `FDCARE_INGEST_ROOT`, `FDCARE_ATLAS_ROOT`, `FDCARE_LAW_SNAPSHOT_ROOT` and
   `FDCARE_WORLD_CATALOG` name, by path, kind, content and link target (not mode or time), outside the measured
   microseconds; null when a file cannot be read or the roots hold more than 64 MiB or 20 000 entries. The session
-  file of `world open` and a `--out` file lie outside them.
+  file of `world open` and a `--out` file lie outside them. `page` holds `limit_asked`, the `--limit` asked as a
+  number (null without one or when it is not a number), `cursor`, whether a `--cursor` was given, and from the
+  answer's page `limit` (null without a page) and `more`, whether it offers a further page. These are counts and
+  flags, never argument values, and they let a harness tell the largest page, a continuation, a limit over the
+  budget and a refused continuation apart.
 - **Does not own:** Domain kernels (`fdcare-law`, `fdcare-world`, `fdcare-gym`), runtime internals (`fdcare-runtime`),
   sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP server crate
   (`fdcare-mcp`, M2 — absent at M0 per `GATE-SCOPE-01`).

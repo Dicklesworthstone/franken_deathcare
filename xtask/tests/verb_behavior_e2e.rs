@@ -108,6 +108,32 @@ fn verb_behavior_passes_and_replays_byte_identically() {
         number("prepare_retries")
     );
     assert!(number("doc_commands") > 0, "doc_commands = 0");
+    // The largest page, a continuation, a limit over the budget and a cursor carried elsewhere (a
+    // changed filter among them) all ran: m0-linked-reads takes each of its saved reads through them.
+    assert_eq!(field("paging_missing"), Some(JsonValue::Array(Vec::new())));
+    let paging = field("paging").expect("the report counts the paging controls");
+    for control in [
+        "largest_page",
+        "continuation",
+        "over_budget",
+        "refused_continuation",
+    ] {
+        let verbs = paging
+            .as_object()
+            .and_then(|o| o.get(control))
+            .and_then(JsonValue::as_object)
+            .and_then(|o| o.get("verbs"))
+            .and_then(JsonValue::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for verb in ["data status", "demand vintage list"] {
+            assert!(
+                verbs.contains(&JsonValue::str(verb)),
+                "{control} has no `{verb}`: {}",
+                paging.to_canonical_json()
+            );
+        }
+    }
     let replay = replay_named(&root, NAME, &opts)
         .unwrap_or_else(|e| panic!("e2e:{NAME} replay failed: {e}"));
     assert!(

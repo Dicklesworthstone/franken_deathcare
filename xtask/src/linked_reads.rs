@@ -1153,6 +1153,36 @@ fn saved(reader: &Reader) -> Result<Output, String> {
             same_ledger(&page, &own)?;
             refused(store, store, argv, LATER, &[changed], 346)?;
         }
+        // The largest page a read supports answers. One row more is refused as a usage error
+        // before anything is read, not answered with a smaller page.
+        let sized = |limit: &str| -> Vec<String> {
+            start
+                .iter()
+                .copied()
+                .chain(["--limit", limit])
+                .map(str::to_owned)
+                .collect()
+        };
+        reader.read("main", &sized("1000"), OBSERVED, 0)?;
+        refused("over budget", "main", &sized("1001"), OBSERVED, &[], 346)?;
+        // A continuation carried into another filter is refused, and the same filter without the
+        // cursor answers: the refusal is the cursor's, not the filter's.
+        if let Some((flag, other)) = refilter(verb) {
+            let mut refiltered = argv.clone();
+            let value = refiltered
+                .iter()
+                .position(|arg| arg == flag)
+                .ok_or_else(|| format!("`{verb}` continues without its {flag}"))?
+                + 1;
+            refiltered[value] = other.to_owned();
+            refused("changed filter", "main", &refiltered, LATER, &[], 346)?;
+            let mut fresh = refiltered;
+            fresh.drain(at - 1..=at);
+            let own = reader.ask("main", &fresh, LATER, &[])?;
+            ensure(own.envelope.refusal().is_none(), || {
+                format!("`{verb}` refuses the other filter itself: {}", own.raw)
+            })?;
+        }
         if verb == "demand vintage list" {
             let config = [("FDCARE_DEMAND_CONFIG", archive.as_str())];
             refused("tape to archive", "main", &argv, LATER, &config, 346)?;
@@ -1170,6 +1200,16 @@ fn saved(reader: &Reader) -> Result<Output, String> {
             outcomes.join(",")
         ),
     ))
+}
+
+/// Another value of the filter a continuation carries, for the saved reads that carry one. Each is
+/// a value the read accepts on its own, so a refusal can only come from the cursor.
+fn refilter(verb: &str) -> Option<(&'static str, &'static str)> {
+    match verb {
+        "data status" => Some(("--source", "statcan-13-10-0768")),
+        "demand vintage list" => Some(("--source", OCCURRENCE.lane())),
+        _ => None,
+    }
 }
 
 /// The same cursor one row back, still inside the list.
@@ -1672,7 +1712,7 @@ pub fn e2e_script() -> Script {
             ),
             phase("clocks", &[("/reads_refused_early", int(4))]),
             phase("dense", &[("/rows", int(45))]),
-            phase("saved", &[("/cases", int(22))]),
+            phase("saved", &[("/cases", int(28))]),
             phase("stale", &[("/late_score", int(234))]),
             phase("boundary", &[("/removed", int(24))]),
             phase(

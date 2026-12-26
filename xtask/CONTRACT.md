@@ -479,7 +479,7 @@
     status to histories, the last revision and rights, from Tape status to captures, and from forecast lanes to the due
     queue and the ledger, whose scored row names the forecast that `forecast score` is asked about. Rows are compared
     in order with the tables, and the followed lists at three page sizes. The same reads meet a clock one
-    microsecond short, the second at which a release stops being current, a shifted cursor, another tenant, world or ledger, changed terms, a later suppression, a stale
+    microsecond short, the second at which a release stops being current, a shifted cursor, another tenant, world or ledger, a cursor carried into another `--source`, a `--limit` of 1001 beside the largest page of 1000, changed terms, a later suppression, a stale
     or missing source and a configured archive. The scored forecast is settled by the seed, through the library call
     behind the operator's command; `forecast resolve` itself is only seen to refuse `318`, because its permitted path
     needs an operator's own host.
@@ -536,8 +536,13 @@
     such as `fdcare atlas`). Arguments begin at the first word that is not lowercase letters, digits and
     hyphens. `doc_commands` counts the commands; any other is listed under `doc_commands_unregistered` and fails
     the run. A failed scenario's reason, with each failed
-    step's last words, goes to standard error. `--timing` adds a line with the slowest
-    first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's
+    step's last words, goes to standard error. Each traced process also says what page it was asked and answered
+    (`page`, see `fdcare-cli`'s contract), and `paging` counts, with their verbs, the four paging controls: a page of
+    the largest size (1000) answered, a continuation answered, a `--limit` over 1000 refused with `346` and no
+    page, and a cursor carried where it does not belong (moved, another partition or a changed filter) refused the
+    same way. A control no dispatch was is listed under `paging_missing` and fails the run. `--timing` adds a line
+    with the machine (`uname -n` and its thread count), the slowest first and repeated run of each verb and its
+    largest answer, the same for each paging control, and exits 8 when a run exceeds the row's
     `default_timeout_s`. That is a few runs of an unoptimized build on one machine, not a throughput figure.
   - `sci` (`xtask/src/sci.rs`, BD-006, `KAT-DC-19`, `sci-fixture`, `e2e:sci-rollforward`): SCI's published FY2025
     amounts in a synthetic carrier document, retained, rolled forward and replayed by the `fdcare-ingest` binary. Its

@@ -386,13 +386,42 @@ fn result_event(
         });
         line.push_str(&format!(
             ",\"program\":{program},\"args_digest\":\"{}\",\"data_digest\":{data},\
-             \"state_before\":{before},\"state_after\":{after},\"named\":{}",
+             \"state_before\":{before},\"state_after\":{after},\"named\":{},\"page\":{}",
             digest(&asked.join("\u{1f}")),
             named_verbs(frame),
+            page_facts(&asked, frame),
         ));
     }
     line.push('}');
     line
+}
+
+/// What a paged read was asked and what it answered: the `--limit` asked as a number (null when
+/// there was none, or it was not a number), whether a `--cursor` came with it, the page size the
+/// answer applied and whether the answer offers a further page (null and false without a page). A
+/// harness can tell the largest page, a continuation, a limit over the budget and a refused
+/// continuation apart from these without the arguments themselves.
+fn page_facts(asked: &[&str], frame: Option<&JsonObject>) -> String {
+    let limit_asked = asked.iter().enumerate().find_map(|(at, arg)| {
+        if *arg == "--limit" {
+            asked.get(at + 1).copied()
+        } else {
+            arg.strip_prefix("--limit=")
+        }
+    });
+    let cursor = asked
+        .iter()
+        .any(|arg| *arg == "--cursor" || arg.starts_with("--cursor="));
+    let number = |n: Option<u64>| n.map_or_else(|| "null".to_owned(), |n| n.to_string());
+    let page = frame.and_then(|frame| frame.get("page")?.as_object());
+    let more = page
+        .and_then(|page| page.get("next_cursor")?.as_str())
+        .is_some();
+    format!(
+        "{{\"limit_asked\":{},\"cursor\":{cursor},\"limit\":{},\"more\":{more}}}",
+        number(limit_asked.and_then(|raw| raw.parse().ok())),
+        number(page.and_then(|page| page.get("limit")?.as_u64())),
+    )
 }
 
 /// The verbs an answer offers as next commands, then its refusal's fix, as a JSON list. They are
@@ -2936,6 +2965,59 @@ mod tests {
         }
     }
 
+    /// The end of a keyed trace line for an answer without a page, asked without a limit or cursor.
+    const NO_PAGE: &str = ",\"page\":{\"limit_asked\":null,\"cursor\":false,\"limit\":null,\"more\":false}}";
+
+    /// A harness tells the largest page, a continuation, a limit over the budget and a refused
+    /// continuation apart from these four facts, without the arguments.
+    #[test]
+    fn a_keyed_trace_has_the_page_asked_and_answered() {
+        let paged = CliResult {
+            exit_code: 0,
+            stdout: concat!(
+                "{\"data\":{},\"page\":{\"limit\":1000,\"cursor\":\"c1:7\",",
+                "\"next_cursor\":\"c1:1007\",\"truncated\":true}}"
+            )
+            .to_owned(),
+            stderr: String::new(),
+            trace_event: String::new(),
+        };
+        let refused = CliResult {
+            exit_code: 2,
+            stdout: "{\"data\":{},\"refusal\":{\"code\":\"FDCARE-REF-346\"}}".to_owned(),
+            stderr: String::new(),
+            trace_event: String::new(),
+        };
+        let facts = |argv: &[&str], result: &CliResult| {
+            let args: Vec<String> = argv.iter().map(|arg| (*arg).to_owned()).collect();
+            let line = result_event(&args, result, std::time::Duration::from_micros(5), "one", None);
+            let at = line.find(",\"page\":").unwrap_or_else(|| panic!("no page facts: {line}"));
+            line[at + 8..line.len() - 1].to_owned()
+        };
+        let continued = ["data", "status", "--limit", "1000", "--cursor", "c1:7", "--json"];
+        assert_eq!(
+            facts(&continued, &paged),
+            "{\"limit_asked\":1000,\"cursor\":true,\"limit\":1000,\"more\":true}"
+        );
+        // A refusal has no page, whatever was asked.
+        assert_eq!(
+            facts(&["data", "status", "--limit=1001"], &refused),
+            "{\"limit_asked\":1001,\"cursor\":false,\"limit\":null,\"more\":false}"
+        );
+        assert_eq!(
+            facts(&["data", "status", "--cursor=c1:7", "--limit", "many"], &refused),
+            "{\"limit_asked\":null,\"cursor\":true,\"limit\":null,\"more\":false}"
+        );
+        // A flag that only starts like `--limit` is not it, and a cursor flag counts without its value.
+        assert_eq!(
+            facts(&["ask", "list", "--limits", "3", "--cursor"], &refused),
+            "{\"limit_asked\":null,\"cursor\":true,\"limit\":null,\"more\":false}"
+        );
+        let args = continued.map(str::to_owned);
+        let plain = result_event(&args, &paged, std::time::Duration::from_micros(5), "", None);
+        assert!(!plain.contains("page"), "{plain}");
+    }
+
     /// A case id is short enough to be found from a plain digest, so the log only has keyed ones.
     #[test]
     fn a_trace_has_digests_of_input_and_answer_only_under_a_key() {
@@ -2961,7 +3043,7 @@ mod tests {
         );
         let keyed = line("one", &args);
         assert!(keyed.contains("\"args_digest\":\"") && keyed.contains("\"data_digest\":\""));
-        assert!(keyed.ends_with(",\"named\":[]}"), "{keyed}");
+        assert!(keyed.ends_with(&format!(",\"named\":[]{NO_PAGE}")), "{keyed}");
         // The next commands an answer offers, then its fix, by verb and in that order.
         let offered = CliResult {
             exit_code: 2,
@@ -2981,7 +3063,7 @@ mod tests {
             "one",
             None,
         );
-        assert!(named.ends_with(",\"named\":[\"case board\",\"world list\"]}"), "{named}");
+        assert!(named.ends_with(&format!(",\"named\":[\"case board\",\"world list\"]{NO_PAGE}")), "{named}");
         assert!(!line("", &args).contains("named"));
         let plain = Digest32::blake3("case\u{1f}show\u{1f}C-1-3".as_bytes()).to_hex();
         assert!(!keyed.contains(&plain) && !keyed.contains("C-1-3"));
@@ -3016,7 +3098,7 @@ mod tests {
         let (a, b) = ("a".repeat(64), "b".repeat(64));
         let both = [Some(a.clone()), Some(b.clone())];
         let line = result_event(&args, &result, took, "one", Some(&both));
-        let fields = format!(",\"state_before\":\"{a}\",\"state_after\":\"{b}\",\"named\":[]}}");
+        let fields = format!(",\"state_before\":\"{a}\",\"state_after\":\"{b}\",\"named\":[]{NO_PAGE}");
         assert!(line.ends_with(&fields), "{line}");
         let unread = result_event(&args, &result, took, "one", Some(&[Some(a.clone()), None]));
         let half = format!("\"state_before\":\"{a}\",\"state_after\":null,");
