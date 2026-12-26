@@ -480,6 +480,20 @@ fn digest_file(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// What a run measured, as one digest: the verb registry's bytes, the `fdcare` it ran and the scenarios it ran
+/// in their order. The report prints it as `inputs_digest`, and `e2e:m0-verb-behavior` records it in its log
+/// with the build of `xtask` that printed it.
+fn inputs_digest(verbs: &str, fdcare: &str, scenarios: &[&str]) -> String {
+    Digest32::blake3(
+        format!(
+            "fdcare:verb-behavior-inputs:v1:{verbs}:{fdcare}:{}",
+            scenarios.join(",")
+        )
+        .as_bytes(),
+    )
+    .to_hex()
+}
+
 fn texts<'a>(items: impl Iterator<Item = &'a str>) -> JsonValue {
     JsonValue::Array(items.map(JsonValue::str).collect())
 }
@@ -718,12 +732,15 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
             ),
         ])
     });
+    let verbs_digest = Digest32::blake3(raw.as_bytes()).to_hex();
     let report = object([
         ("ok", JsonValue::Bool(ok)),
         ("provenance", JsonValue::str("Sim")),
+        ("verbs_digest", JsonValue::str(&verbs_digest)),
+        ("fdcare_blake3", JsonValue::str(&build)),
         (
-            "verbs_digest",
-            JsonValue::str(Digest32::blake3(raw.as_bytes()).to_hex()),
+            "inputs_digest",
+            JsonValue::str(inputs_digest(&verbs_digest, &build, &SCENARIOS)),
         ),
         ("active", count(active.len())),
         ("proven", count(coverage.proven())),
@@ -759,7 +776,7 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
         slow = timings.iter().any(Timing::over_limit);
         stdout = format!("{stdout}{}\n", timing_report(&timings).to_canonical_json());
     }
-    // The binary differs between machines, so its digest stays out of the replayed output.
+    // The binary differs between machines, and the replay runs the same one: its digest is in the report.
     Ok((
         i32::from(!ok || slow) * 8,
         stdout,
@@ -812,11 +829,15 @@ pub fn e2e_script() -> Script {
         description: "Every active M0 verb answers through the compiled fdcare: the command scenarios run with one binary, and each verb needs a checked, unrefused answer that changes with its input; a verb whose permitted path is the operator's must refuse and is listed as open; every next command or fix an answer names is an active verb; and every refusal is one its row declares".to_owned(),
         world_id: "sim-m0-verb-behavior-001".to_owned(),
         seed: 1105,
-        steps: vec![Step::new(
-            "every-active-verb-answers",
-            vec!["xtask".into(), "m0-verb-behavior".into()],
-            expect,
-        )],
+        // The log records the build of xtask that ran and the inputs it measured (`compiled_xtask_and_inputs`).
+        steps: vec![
+            Step::new(
+                "every-active-verb-answers",
+                vec!["xtask".into(), "m0-verb-behavior".into()],
+                expect,
+            )
+            .with_provenance(),
+        ],
         expected_failed_steps: 0,
         golden_log_relpath: None,
     }
@@ -1204,5 +1225,27 @@ mod tests {
         for name in SCENARIOS {
             assert!(find_script(name).is_ok(), "{name}");
         }
+    }
+
+    #[test]
+    fn the_inputs_digest_follows_the_registry_the_program_and_the_scenarios() {
+        let (verbs, fdcare) = ("a".repeat(64), "b".repeat(64));
+        let base = inputs_digest(&verbs, &fdcare, &SCENARIOS);
+        assert!(base.len() == 64 && base.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(base, inputs_digest(&verbs, &fdcare, &SCENARIOS));
+        assert_ne!(base, inputs_digest(&"c".repeat(64), &fdcare, &SCENARIOS));
+        assert_ne!(base, inputs_digest(&verbs, &"c".repeat(64), &SCENARIOS));
+        // One scenario fewer, or the same ones in another order, is another run.
+        assert_ne!(base, inputs_digest(&verbs, &fdcare, &SCENARIOS[1..]));
+        let mut turned = SCENARIOS;
+        turned.swap(0, 1);
+        assert_ne!(base, inputs_digest(&verbs, &fdcare, &turned));
+    }
+
+    #[test]
+    fn the_e2e_step_records_its_build_and_inputs() {
+        let script = e2e_script();
+        assert_eq!(script.steps.len(), 1);
+        assert!(script.steps[0].provenance);
     }
 }

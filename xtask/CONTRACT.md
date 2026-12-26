@@ -518,7 +518,10 @@
     as next commands and as its refusal's fix; one that no active row has is listed under `dangling` and fails the
     run, since it could only be refused again (`a2664e5` found 119). A refusal whose code the verb's registry row
     does not declare (robot-docs gives an agent that list), and an exit that is neither one of the row's answers
-    nor a refusal, are listed under `strays` and fail the run. A failed scenario's reason, with each failed
+    nor a refusal, are listed under `strays` and fail the run. The report names the `fdcare` it ran
+    (`fdcare_blake3`) and prints `inputs_digest`, a BLAKE3 over the verb registry's digest, that program's and
+    the scenarios in their order; `e2e:m0-verb-behavior` records it in its log with the digest of the `xtask`
+    that printed it (`compiled_xtask_and_inputs`). A failed scenario's reason, with each failed
     step's last words, goes to standard error. `--timing` adds a line with the slowest
     first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's
     `default_timeout_s`. That is a few runs of an unoptimized build on one machine, not a throughput figure.
