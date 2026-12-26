@@ -516,7 +516,9 @@
     root can provision, so here it has to refuse `318` and is reported as `operator_open` until the operator runs
     `fdcare-cli`'s ignored test `forecast_resolve_operator`. Each traced answer also says which verbs it offers
     as next commands and as its refusal's fix; one that no active row has is listed under `dangling` and fails the
-    run, since it could only be refused again (`a2664e5` found 119). A failed scenario's reason, with each failed
+    run, since it could only be refused again (`a2664e5` found 119). A refusal whose code the verb's registry row
+    does not declare (robot-docs gives an agent that list), and an exit that is neither one of the row's answers
+    nor a refusal, are listed under `strays` and fail the run. A failed scenario's reason, with each failed
     step's last words, goes to standard error. `--timing` adds a line with the slowest
     first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's
     `default_timeout_s`. That is a few runs of an unoptimized build on one machine, not a throughput figure.

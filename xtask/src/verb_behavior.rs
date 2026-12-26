@@ -107,6 +107,8 @@ pub struct ActiveVerb {
     pub name: String,
     /// Exits with which this verb may answer: `0`, and `4` where degraded data is an answer.
     pub exits: Vec<i32>,
+    /// The refusal codes the row declares, which robot-docs lists as the ones the verb may give.
+    pub refusals: Vec<u16>,
     /// It has an argument or a flag other than `--json` and `--world`.
     pub takes_input: bool,
     /// The row's `default_timeout_s`.
@@ -151,6 +153,10 @@ pub fn active_verbs(raw: &str) -> Result<Vec<ActiveVerb>, String> {
                 .filter_map(TomlValue::as_u8)
                 .map(i32::from)
                 .collect(),
+            refusals: list("refusals")?
+                .iter()
+                .map(|code| code.as_u16().ok_or("a verb row has a refusal that is not a code"))
+                .collect::<Result<_, _>>()?,
             takes_input: !list("args")?.is_empty()
                 || list("flags")?
                     .iter()
@@ -302,6 +308,9 @@ pub struct Coverage {
     pub unmatched: BTreeSet<String>,
     /// `verb -> named` for each next command or fix an answer named that no active row has.
     pub dangling: BTreeSet<String>,
+    /// `verb -> FDCARE-REF-…` for each refusal its registry row does not declare, and
+    /// `verb -> exit N without a refusal` for an exit that is neither an answer nor a refusal.
+    pub strays: BTreeSet<String>,
 }
 
 impl Coverage {
@@ -367,11 +376,30 @@ pub fn reduce(active: &[ActiveVerb], seen: &[Dispatch], program: &str) -> Result
     }
     let mut names = BTreeSet::new();
     let mut verbs = Vec::with_capacity(active.len());
+    let mut strays = BTreeSet::new();
     for verb in active {
         if !names.insert(verb.name.as_str()) {
             return Err(format!("`{}` is listed twice", verb.name));
         }
         let runs = by_verb.remove(verb.name.as_str()).unwrap_or_default();
+        // An agent reads a verb's refusals from robot-docs, which lists the row's: any other is a surprise.
+        for run in runs.iter().filter(|run| !run.help) {
+            match &run.refusal {
+                Some(code) => {
+                    let declared = code
+                        .strip_prefix("FDCARE-REF-")
+                        .and_then(|n| n.parse::<u16>().ok())
+                        .is_some_and(|n| verb.refusals.contains(&n));
+                    if !declared {
+                        strays.insert(format!("{} -> {code}", verb.name));
+                    }
+                }
+                None if !verb.exits.contains(&run.exit) => {
+                    strays.insert(format!("{} -> exit {} without a refusal", verb.name, run.exit));
+                }
+                None => {}
+            }
+        }
         let answered: Vec<_> = runs
             .iter()
             .filter(|run| !run.help && run.refusal.is_none() && verb.exits.contains(&run.exit))
@@ -433,6 +461,7 @@ pub fn reduce(active: &[ActiveVerb], seen: &[Dispatch], program: &str) -> Result
         verbs,
         unmatched: by_verb.into_keys().map(str::to_owned).collect(),
         dangling,
+        strays,
     })
 }
 
@@ -671,7 +700,10 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     }
     let coverage = reduce(&active, &seen, &program(fdcare)?)?;
     let (unproven, operator_open) = coverage.open();
-    let ok = failed.is_empty() && unproven.is_empty() && coverage.dangling.is_empty();
+    let ok = failed.is_empty()
+        && unproven.is_empty()
+        && coverage.dangling.is_empty()
+        && coverage.strays.is_empty();
     let rows = coverage.verbs.iter().map(|verb| {
         object([
             ("verb", JsonValue::str(&verb.verb)),
@@ -717,6 +749,7 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
             "dangling",
             texts(coverage.dangling.iter().map(String::as_str)),
         ),
+        ("strays", texts(coverage.strays.iter().map(String::as_str))),
         ("verbs", JsonValue::Array(rows.collect())),
     ]);
     let mut stdout = format!("{}\n", report.to_canonical_json());
@@ -771,11 +804,12 @@ pub fn e2e_script() -> Script {
         })
         .and_then(|expect| expect.with_json_path("/failed_scenarios", JsonValue::Array(Vec::new())))
         .and_then(|expect| expect.with_json_path("/dangling", JsonValue::Array(Vec::new())))
+        .and_then(|expect| expect.with_json_path("/strays", JsonValue::Array(Vec::new())))
         .and_then(|expect| expect.with_json_path("/ok", JsonValue::Bool(true)))
         .expect("verb behavior expectation");
     Script {
         name: "m0-verb-behavior".to_owned(),
-        description: "Every active M0 verb answers through the compiled fdcare: the command scenarios run with one binary, and each verb needs a checked, unrefused answer that changes with its input; a verb whose permitted path is the operator's must refuse and is listed as open; and every next command or fix an answer names is an active verb".to_owned(),
+        description: "Every active M0 verb answers through the compiled fdcare: the command scenarios run with one binary, and each verb needs a checked, unrefused answer that changes with its input; a verb whose permitted path is the operator's must refuse and is listed as open; every next command or fix an answer names is an active verb; and every refusal is one its row declares".to_owned(),
         world_id: "sim-m0-verb-behavior-001".to_owned(),
         seed: 1105,
         steps: vec![Step::new(
@@ -798,6 +832,7 @@ mod tests {
         ActiveVerb {
             name: name.to_owned(),
             exits: vec![0, 4],
+            refusals: vec![325, 346, 524],
             takes_input,
             limit_s: 5,
         }
@@ -1091,6 +1126,56 @@ mod tests {
         assert!(dispatches(&odd, true, "s/one").is_err());
     }
 
+    /// A refusal is held to the codes its row declares, the list robot-docs gives an agent, and an
+    /// exit that is neither one of the row's answers nor a refusal is reported too.
+    #[test]
+    fn a_refusal_its_row_does_not_declare_is_reported() {
+        let active = [verb("units show", true)];
+        let refusing = |input: &str, exit: i32, code: Option<&str>| Dispatch {
+            exit,
+            refusal: code.map(str::to_owned),
+            answer: None,
+            ..answer("units show", input, input)
+        };
+        let strays = |seen: &[Dispatch]| reduce(&active, seen, PROGRAM).unwrap().strays;
+        let degraded = Dispatch { exit: 4, ..answer("units show", "e", "3") };
+        let help = Dispatch { help: true, exit: 1, ..answer("units show", "f", "4") };
+        let declared = [
+            answer("units show", "a", "1"),
+            answer("units show", "b", "2"),
+            refusing("c", 2, Some("FDCARE-REF-346")),
+            refusing("d", 7, Some("FDCARE-REF-325")),
+            degraded,
+            help,
+        ];
+        assert!(strays(&declared).is_empty());
+        let off = [
+            answer("units show", "a", "1"),
+            answer("units show", "b", "2"),
+            refusing("c", 5, Some("FDCARE-REF-310")),
+            refusing("d", 5, Some("FDCARE-REF-310")),
+            refusing("e", 1, None),
+            refusing("f", 2, Some("REF-346")),
+        ];
+        assert_eq!(
+            strays(&off),
+            BTreeSet::from([
+                "units show -> FDCARE-REF-310".to_owned(),
+                "units show -> REF-346".to_owned(),
+                "units show -> exit 1 without a refusal".to_owned(),
+            ])
+        );
+        // A stray takes nothing from the verb's own verdict, and the run still fails on it.
+        assert_eq!(reduce(&active, &off, PROGRAM).unwrap().proven(), 1);
+        // The code comes from the dispatch line, beside an exit other than 0.
+        let trace = [
+            r#"{"event":"cli_dispatch","verb":"units show","exit":5,"code":"FDCARE-REF-310"}"#.to_owned(),
+            r#"{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":5,"data_digest":null,"bytes":1,"micros":1,"named":[]}"#.to_owned(),
+        ];
+        let seen = dispatches(&trace, true, "s/one").unwrap();
+        assert_eq!(strays(&seen), BTreeSet::from(["units show -> FDCARE-REF-310".to_owned()]));
+    }
+
     /// The denominator is the registry's own; `check-scope` compares it with the scope tables.
     #[test]
     fn the_registry_gives_every_active_row_once() {
@@ -1100,12 +1185,18 @@ mod tests {
         let names: BTreeSet<_> = active.iter().map(|verb| verb.name.as_str()).collect();
         assert_eq!(names.len(), active.len());
         assert!(active.iter().all(|verb| verb.exits.contains(&0)));
+        // Every row declares the refusals any verb can meet: Real closed, a usage error, a refused binary.
+        assert!(active.iter().all(|verb| [325, 346, 524].iter().all(|code| verb.refusals.contains(code))));
         let of = |name: &str| active.iter().find(|verb| verb.name == name).unwrap();
         assert!(of("units show").takes_input);
         assert!(!of("scope status").takes_input);
         assert!(OPERATOR_ONLY.iter().all(|name| names.contains(name)));
         let row = raw.split("[[verb]]").nth(1).unwrap();
         assert!(active_verbs(&format!("{raw}\n[[verb]]{row}")).is_err());
+        // A refusal that is not a code is an error, not a row that declares nothing.
+        let odd = raw.replacen("refusals = [", "refusals = [\"346\", ", 1);
+        assert_ne!(odd, raw);
+        assert!(active_verbs(&odd).is_err());
     }
 
     #[test]
