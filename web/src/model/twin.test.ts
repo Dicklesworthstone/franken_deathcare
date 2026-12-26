@@ -70,6 +70,29 @@ test("a circle loses the same people either way", () => {
     expect(twin.loseCircle(lat, lon, km)).toBe(twin.apply({ kind: "circle", lat, lon, km }).out);
 });
 
+test("outage circles match a full great-circle scan down to the last cell", () => {
+  const rad = Math.PI / 180;
+  const earth = 6371.0088;
+  const y = twin.cellLat[0]! / meta.grid, x = twin.cellLon[0]! / meta.grid;
+  // Independent haversine distances, with one cell a millimetre inside
+  // and then outside the circle. A coarse search alone would admit both.
+  for (const [lat, lon, km] of [
+    [y, x, 0], [y + 1, x, earth * rad + 0.000001], [y + 1, x, earth * rad - 0.000001],
+    [39.5, -119.8, 5 * 1.609344], [40.7, -74, 40 * 1.609344], [61.2, -149.9, 150 * 1.609344],
+    [52, 179.9, 1500], [90, 0, 3000], [-90, 0, 21_000],
+  ] as const) {
+    const expected = new Uint8Array(twin.cellLat.length);
+    for (let j = 0; j < expected.length; j++) {
+      const a = twin.cellLat[j]! / meta.grid, b = twin.cellLon[j]! / meta.grid;
+      const h = Math.sin((a - lat) * rad / 2) ** 2 + Math.cos(a * rad) * Math.cos(lat * rad) * Math.sin((b - lon) * rad / 2) ** 2;
+      if (2 * earth * Math.asin(Math.sqrt(h)) <= km) expected[j] = 1;
+    }
+    const lost = twin.loseCircle(lat, lon, km);
+    expect(twin.apply({ kind: "circle", lat, lon, km }).out).toBe(lost);
+    expect(twin.closed).toEqual(expected);
+  }
+});
+
 test("the tracts the plan places add up to the plan", () => {
   twin.apply({ kind: "cold", threshold: 3, day: 22 });
   const plan = twin.recover(25);

@@ -106,6 +106,7 @@ export class Twin {
   readonly #cellSnow: Int32Array;
   readonly #tractAt: Float64Array;
   readonly #cellAt: Float64Array;
+  #cellsByZ?: Uint32Array;
   /** Every listing cell within ten miles of a tract, nearest first: cells[first[i] .. first[i + 1]]. */
   readonly #first: Int32Array;
   readonly #cells: Uint16Array;
@@ -261,10 +262,27 @@ export class Twin {
   #cellsWithin(lat: number, lon: number, km: number) {
     const c = vectors([lat], [lon], 1);
     const s = this.#cellAt;
+    // A sweep tests thousands of centers. On the unit sphere the change in
+    // z cannot exceed the chord, which cannot exceed the arc. Allow a metre
+    // of slack in both filters and leave the boundary to the arc test below.
+    // This also works across the date line and at the poles.
+    const order = this.#cellsByZ ??= Uint32Array.from({ length: this.closed.length }, (_, j) => j)
+      .sort((a, b) => s[a * 3 + 2]! - s[b * 3 + 2]!);
+    const reach = (km * 1000 + 1) / EARTH;
+    const low = c[2]! - reach, high = c[2]! + reach;
+    let left = 0, right = order.length;
+    while (left < right) {
+      const mid = (left + right) >>> 1;
+      if (s[order[mid]! * 3 + 2]! < low) left = mid + 1;
+      else right = mid;
+    }
     const out: number[] = [];
-    for (let j = 0; j < this.closed.length; j++) {
-      const d = Math.sqrt((c[0]! - s[j * 3]!) ** 2 + (c[1]! - s[j * 3 + 1]!) ** 2 + (c[2]! - s[j * 3 + 2]!) ** 2);
-      if (2 * EARTH * Math.asin(Math.min(1, d / 2)) <= km * 1000) out.push(j);
+    for (let i = left; i < order.length; i++) {
+      const j = order[i]!;
+      if (s[j * 3 + 2]! > high) break;
+      const d2 = (c[0]! - s[j * 3]!) ** 2 + (c[1]! - s[j * 3 + 1]!) ** 2 + (c[2]! - s[j * 3 + 2]!) ** 2;
+      if (d2 > reach * reach) continue;
+      if (2 * EARTH * Math.asin(Math.min(1, Math.sqrt(d2) / 2)) <= km * 1000) out.push(j);
     }
     return out;
   }
