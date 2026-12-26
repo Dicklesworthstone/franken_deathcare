@@ -125,6 +125,10 @@ html {
   html {
     scroll-behavior: smooth;
   }
+  /* Put back by a reload or a return, the page jumps to where the reader was until the first press or key (build.ts). */
+  html.returned {
+    scroll-behavior: auto;
+  }
 }
 body {
   margin: 0;
