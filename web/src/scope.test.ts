@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { checkFinder, checkPage, checkRoutes, checkSiteScope } from "./check-scope";
+import { checkCountyRows, checkFinder, checkPage, checkRoutes, checkSiteScope } from "./check-scope";
 import { webRoot } from "./distribution";
 import { verifiedSite } from "./site-package";
 import { compareNetworks } from "./proximity";
@@ -188,6 +188,31 @@ test("the packaged shift changes capacity, observes refusal 120 and returns to i
   });
   expect(r.alternate_outside).not.toBe(r.tract_outside);
 }, 300_000);
+
+test("the county inventory binds each closure and cooler to the same retained row", () => {
+  const { counties, network: { centers } } = built;
+  checkCountyRows(counties, centers);
+  expect(() => checkSiteScope(out, paths.filter((p) => !p.startsWith("data/counties.")))).toThrow("Missing counties.json");
+  const co = counties.names.findIndex((name, i) => name === "Washington County" && counties.states[i] === "CO");
+  const or = counties.names.findIndex((name, i) => name === "Washington County" && counties.states[i] === "OR");
+  expect(co).toBeGreaterThanOrEqual(0);
+  expect(or).toBeGreaterThanOrEqual(0);
+  const swap = <T>(values: T[], a = co, b = or) => values.with(a, values[b]!).with(b, values[a]!);
+  const mismatch = "County data mismatch at FIPS 08121";
+  expect(() => checkCountyRows({ ...counties, states: swap(counties.states) }, centers)).toThrow(mismatch);
+  for (const key of ["pop", "x", "y"] as const) {
+    expect(() => checkCountyRows({ ...counties, [key]: swap(counties[key]) }, centers)).toThrow(mismatch);
+  }
+  expect(() => checkCountyRows({ ...counties, names: swap(counties.names, co, co + 1) }, centers)).toThrow(mismatch);
+  const deaths = swap(counties.deaths, co * 5 + 4, or * 5 + 4);
+  expect(() => checkCountyRows({ ...counties, deaths }, centers)).toThrow(mismatch);
+  expect(() => checkCountyRows({ ...counties, deaths: deaths.slice(1) }, centers)).toThrow("five years");
+  expect(() => checkCountyRows({ ...counties, seasons: {} }, centers)).toThrow("seasonal inputs");
+  expect(() => checkCountyRows({ ...counties, height: counties.height + 0.01 }, centers)).toThrow("map height");
+  expect(() => checkCountyRows(counties, [swap(centers[0]), centers[1]])).toThrow(mismatch);
+  expect(() => checkCountyRows(counties, [centers[0], swap(centers[1])])).toThrow(mismatch);
+  expect(() => checkCountyRows(counties, [centers[0].slice(1), centers[1]])).toThrow("Incomplete county column");
+});
 
 test("the initial winter preview names its date and never takes input before handlers bind", () => {
   for (const page of [built.home, readFileSync(join(out, "twin/index.html"), "utf8")]) {

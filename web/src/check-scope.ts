@@ -3,11 +3,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assetHash, kernels, moduleName, webRoot } from "./distribution";
+import type { census } from "./data";
+import { assetHash, digest, kernels, moduleName, webRoot } from "./distribution";
 import { dataName } from "./site-package";
+import type { Counties } from "./figures/_counties";
 import type { Entry } from "./figures/_find";
 import type { TwinFile } from "./figures/_twin";
 import { escape, origin } from "./layout";
+import { project } from "./model/twin";
 import { compareNetworks, studyDate } from "./proximity";
 import { chaptersByScope, overview, scopeAt, scopes, searchEntry } from "./scope";
 
@@ -160,6 +163,43 @@ export function checkPage(id: string, html: string) {
   return card;
 }
 
+/** The packed network identifies each county by row number. Read the
+ * edition used by tools/twin.py afresh so even a consistent reordering in
+ * the download generator cannot assign listings to another county. */
+export function checkCountyRows(data: Counties, centers: TwinFile["centers"]) {
+  const source = readFileSync(join(webRoot, "data/counties.json"));
+  assert.equal(digest(source), "b3a8c51ecb3edad2b5f3c8c7227c12fea66aff05a0b201e709cd144759955db7",
+    "County edition changed. Check the packed network's county indices before updating it.");
+  const { fields, counties } = JSON.parse(source.toString("utf8")) as typeof census;
+  const n = counties.length;
+  assert.equal(centers.length, 2);
+  for (const column of [data.names, data.states, data.pop, data.x, data.y, ...centers]) {
+    assert.equal(column.length, n, "Incomplete county column");
+  }
+  assert.equal(data.deaths.length, 5 * n, "Expected five years per county");
+  const seasons = JSON.parse(readFileSync(join(webRoot, "data/deaths.json"), "utf8")).seasons;
+  assert.deepEqual(data.seasons, seasons, "Wrong seasonal inputs for the cooler");
+  // The atlas uses d3-geo. Recompute its normalized dot positions with
+  // the tract map's own Albers projection, including Alaska and Hawaii.
+  const points = counties.map((row) => project(Number(row[fields.indexOf("lon")]), Number(row[fields.indexOf("lat")])));
+  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const width = Math.max(...xs) - left;
+  const unit = (d: number) => Math.round(d / width * 1e4) / 1e4;
+  assert.equal(data.height, unit(Math.max(...ys) - top), "Wrong county map height");
+  for (const [i, row] of counties.entries()) {
+    const field = (key: string) => row[fields.indexOf(key)];
+    assert.deepEqual([
+      data.names[i], data.states[i], data.pop[i], data.x[i], data.y[i], centers[0][i], centers[1][i],
+      ...data.deaths.slice(i * 5, i * 5 + 5),
+    ], [
+      field("name"), field("state"), field("pop2025"), unit(xs[i]! - left), unit(ys[i]! - top),
+      Math.round(Number(field("lat")) * 100), Math.round(Number(field("lon")) * 100),
+      field("deaths2021"), field("deaths2022"), field("deaths2023"), field("deaths2024"), field("deaths2025"),
+    ], `County data mismatch at FIPS ${field("fips")}`);
+  }
+}
+
 export function checkSiteScope(out: string, paths: string[]) {
   const files = new Set(paths);
   const read = (path: string) => {
@@ -198,6 +238,8 @@ export function checkSiteScope(out: string, paths: string[]) {
   checkFinder(entries, home);
   const index = data("twin.json");
   const network = parse<TwinFile>(index);
+  const counties = parse<Counties>(data("counties.json"));
+  checkCountyRows(counties, network.centers);
   const packed = data("twin.bin");
   assert.equal(network.data, packed.path);
   const comparison = compareNetworks(packed.bytes, network.meta);
@@ -218,5 +260,5 @@ export function checkSiteScope(out: string, paths: string[]) {
       assert(markup?.includes(values), `${id} reports another network's results for ${name}`);
     }
   }
-  return { comparison, network, packed: packed.bytes, home, entries };
+  return { comparison, network, packed: packed.bytes, home, entries, counties };
 }

@@ -11,7 +11,7 @@ import { Practice, type Entry } from "./client/practice";
 import { checkLocalPolicy, digest, freshOutput, webRoot } from "./distribution";
 import { verifiedSite } from "./site-package";
 import { finding } from "./figures/audit";
-import { latest, type Counties } from "./figures/_counties";
+import { countySearch, latest, type Counties } from "./figures/_counties";
 import { lever, request as sizing, view as cooler, type Plan } from "./figures/county";
 import { countiesUrl } from "./site-data";
 import { initial, request, type Answer } from "./figures/day";
@@ -80,6 +80,12 @@ export function verifyExamples(out: string) {
   assert.equal(digest(bytes), site.files[countyFile]);
   const counties: Counties = JSON.parse(bytes.toString("utf8"));
   assert.equal(counties.names.length, 3144);
+  const order = counties.names.map((_, i) => i).sort((a, b) => latest(counties, b) - latest(counties, a));
+  const find = countySearch(counties, order);
+  for (const [i, name] of counties.names.entries()) {
+    const place = `${name}, ${counties.states[i]}`;
+    assert.equal(find(place)[0], i, `The county picker selects another row for ${place}`);
+  }
   function estimate(place: string, calls: number) {
     const i = counties.names.findIndex((name, i) => `${name}, ${counties.states[i]}` === place);
     assert(i >= 0, place);
@@ -108,6 +114,8 @@ export function verifyExamples(out: string) {
   const bristol = estimate("Bristol city, VA", 25.6);
   const rankin = estimate("Rankin County, MS", 116.24);
   assert.deepEqual([kalawao.bays, mcpherson.bays, bristol.bays, rankin.pooledBays], [0, 1, 4, 16]);
+  const colorado = estimate("Washington County, CO", 4.48);
+  assert.deepEqual([colorado.bays, colorado.pooledBays], [2, 3]);
   const planner = () => engine<Answer>(request(initial));
   const schedule = planner();
   assert.equal(schedule.cycles.length, initial.cases);
@@ -165,6 +173,14 @@ export function verifyExamples(out: string) {
   assert.deepEqual(ledger(), changed);
 
   const twin = new Twin(gunzipSync(packed), network.meta);
+  // Exercise both namesakes before establishing the winter state that
+  // must survive a company restart.
+  for (const [place, outside] of [["Washington County, CO", 2_735], ["Washington County, OR", 78_658]] as const) {
+    const county = find(place)[0];
+    assert(county !== undefined, place);
+    assert.equal(twin.loseCounty(county), outside, place);
+    assert.equal(twin.apply({ kind: "county", county }).out, outside, place);
+  }
   const { event, extra, tract, fine } = comparison;
   assert.equal(twin.apply(event).out, tract.outside);
   assert.equal(twin.recover(extra).cut, tract.best);
