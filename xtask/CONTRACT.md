@@ -642,6 +642,13 @@
     step JSONL lines), `replay_command` (argv-only `["xtask", "e2e", "<name>", "--world", "<world_id>", "--seed", "<seed>"]`).
   - `index` record (`record: "index"`, written to `target/test-logs/INDEX.jsonl` by `xtask e2e --all`):
     `schema_version` (`1`), `name`, `test`, `world_id`, `seed`, `steps`, `passed`, `failed`, `log_path`, `log_digest`.
+  - `xtask e2e --replay <name>` resolves one registered script (also `e2e:<name>`) before opening its log.
+    An unknown name returns 346 and the registered names. Optional `--world` and `--seed` must match the recorded
+    run. Before creating a sandbox, replay checks the digest, canonical replay command, test, world, seed,
+    ordered step names and argv, step results, totals and failed assertions. Inconsistent logs return 526
+    (exit 8). The usual Sim, argv and golden checks still apply.
+  - When the new run has a different timing-zeroed digest, replay reports both digests and writes the new
+    result to `<name>.replay-<new-digest>.jsonl`. A retry still compares against the original `<name>.jsonl`.
   - A failed run also prints, for each failed step, its name, the first assertion it missed and the end of its
     stderr. The log keeps digests only. Output with personal or sealed text is not repeated.
 - **Formats read/emitted:** `franken-stack.lock` (`FMT-STACK-1`), App. H.1–H.17 `registries/*.toml` (`FMT-ALLOW-1`,

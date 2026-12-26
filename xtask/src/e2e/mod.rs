@@ -39,7 +39,7 @@ pub use script::{
 /// Supported forms:
 /// - `xtask e2e <name> [--world <world_id>] [--seed <seed>] [--log-dir <dir>]`
 /// - `xtask e2e --all [--log-dir <dir>]`
-/// - `xtask e2e --replay <name> [--log-dir <dir>]`
+/// - `xtask e2e --replay <name> [--world <sim-id>] [--seed <u64>] [--log-dir <dir>]`
 /// - `xtask e2e --list`
 pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
@@ -47,7 +47,7 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
         return if args.is_empty() { 2 } else { 0 };
     }
 
-    if args[0] == "--list" {
+    if args[0] == "--list" && args.len() == 1 {
         for script in registered_scripts() {
             println!(
                 "{}  (world={}, seed={}, steps={})  {}",
@@ -74,6 +74,10 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
                 i += 1;
             }
             "--replay" => {
+                if replay_target.is_some() {
+                    eprintln!("xtask e2e accepts one --replay target");
+                    return 2;
+                }
                 let Some(name) = args.get(i + 1) else {
                     eprintln!("xtask e2e --replay requires a script name");
                     return 2;
@@ -125,6 +129,10 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
         }
     }
 
+    if replay_target.is_some() && (mode_all || script_name.is_some()) {
+        eprintln!("xtask e2e --replay takes one name and cannot be combined with another run");
+        return 2;
+    }
     if mode_all {
         return match run_all(repo_root, &opts) {
             Ok(all) => {
@@ -226,7 +234,7 @@ fn print_e2e_usage() {
     eprintln!(
         "Usage: xtask e2e <name> [--world <sim-id>] [--seed <u64>] [--log-dir <dir>]\n\
                 xtask e2e --all [--log-dir <dir>]\n\
-                xtask e2e --replay <name> [--log-dir <dir>]\n\
+                xtask e2e --replay <name> [--world <sim-id>] [--seed <u64>] [--log-dir <dir>]\n\
                 xtask e2e --list"
     );
 }
@@ -716,6 +724,77 @@ mod tests {
         assert_eq!(replayed.original_digest, first.summary.log_digest);
         assert_eq!(replayed.replayed_digest, first.summary.log_digest);
         assert_eq!(replayed.outcome.effective_exit_code, 0);
+    }
+
+    #[test]
+    fn replay_checks_each_record_before_creating_a_sandbox() {
+        let root = repo_root();
+        let source = TempLogDir::new("replay-source");
+        let run = run_named(&root, "harness-selftest", &opts_with_dir(source.path())).unwrap();
+        assert_eq!(run.effective_exit_code, 0);
+        let reject = |steps: &[StepRecord], mut summary: SummaryRecord| {
+            // The digest and the order of the indices are valid independently
+            // of the disagreement between the step, invocation and summary.
+            summary.log_digest = compute_log_digest(steps).to_hex();
+            let text = render_test_log(steps, &summary);
+            parse_test_log(&text).expect("structurally valid v1 log");
+            let dir = TempLogDir::new("replay-input");
+            let path = dir.path().join("harness-selftest.jsonl");
+            fs::write(&path, &text).unwrap();
+            let err = replay_named(&root, "harness-selftest", &opts_with_dir(dir.path()))
+                .expect_err("inconsistent record must stop replay");
+            assert_eq!(
+                (err.refusal_code(), err.exit_code()),
+                (Some("FDCARE-REF-526"), 8)
+            );
+            assert_eq!(fs::read_to_string(path).unwrap(), text);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        };
+        let change = |edit: fn(&mut StepRecord)| {
+            let mut steps = run.steps.clone();
+            edit(&mut steps[1]);
+            reject(&steps, run.summary.clone());
+        };
+        change(|s| s.test.push_str("-other"));
+        change(|s| s.world_id.push_str("-other"));
+        change(|s| s.seed += 1);
+        change(|s| s.step.push_str("-other"));
+        change(|s| s.command.push("--extra".into()));
+        change(|s| s.result = StepResult::Pass);
+        change(|s| s.assertions.clear());
+        let mut reordered = run.steps.clone();
+        reordered.swap(0, 2);
+        reordered[0].step_index = 0;
+        reordered[2].step_index = 2;
+        reject(&reordered, run.summary.clone());
+        let mut shortened = run.summary.clone();
+        shortened.steps -= 1;
+        shortened.passed -= 1;
+        reject(&run.steps[..2], shortened);
+        let mut swapped = run.summary.clone();
+        swapped.failed_assertions[0].step_index = 0;
+        reject(&run.steps, swapped);
+    }
+
+    #[test]
+    fn replay_honors_recorded_overrides_without_relaxing_the_golden() {
+        let root = repo_root();
+        let tmp = TempLogDir::new("replay-overrides");
+        let opts = opts_with_dir(tmp.path());
+        let custom = RunOptions {
+            world_id_override: Some("sim-replay-008".into()),
+            seed_override: Some(91),
+            ..opts.clone()
+        };
+        let run = run_named(&root, "harness-selftest", &custom).unwrap();
+        assert!(!run.golden_verified);
+        for requested in [&opts, &custom] {
+            let replay = replay_named(&root, "e2e:harness-selftest", requested).unwrap();
+            assert!(replay.matched);
+            assert_eq!(replay.outcome.summary, run.summary);
+            assert!(!replay.outcome.golden_verified);
+            assert_ne!(replay.outcome.effective_exit_code, 0);
+        }
     }
 
     #[test]

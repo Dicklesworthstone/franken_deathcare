@@ -17,8 +17,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use xtask::e2e::{
-    Expect, IndexRecord, LogRecord, RunOptions, Script, Step, StepResult, parse_test_log,
-    registered_script_names, run_all, run_script, zero_timing_fields,
+    Expect, IndexRecord, LogRecord, RunOptions, Script, Step, StepResult, SummaryRecord,
+    compute_log_digest, parse_test_log, registered_script_names, render_test_log, run_all,
+    run_script, zero_timing_fields,
 };
 
 static IT_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -229,6 +230,161 @@ fn cli_e2e_replay_matches_original_digest() {
     );
     let stdout = String::from_utf8_lossy(&replay.stdout);
     assert!(stdout.contains("ok: replay e2e:harness-selftest"));
+}
+
+fn run_e2e(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(xtask_bin())
+        .current_dir(repo_root())
+        .arg("e2e")
+        .args(args)
+        .arg("--log-dir")
+        .arg(dir)
+        .output()
+        .expect("run xtask e2e")
+}
+
+#[test]
+fn cli_e2e_replay_rejects_a_misfiled_run_and_inconsistent_summaries() {
+    let source = TempDir::new("replay-source");
+    let first = run_e2e(source.path(), &["harness-selftest"]);
+    assert!(first.status.success());
+    let raw = fs::read_to_string(source.path().join("harness-selftest.jsonl")).unwrap();
+    let (steps, summary) = parse_test_log(&raw).unwrap();
+
+    let rejected = |name: &str, log: &str, options: &[&str], exit: i32| {
+        let input = TempDir::new("replay-check");
+        let path = input.path().join(format!("{name}.jsonl"));
+        fs::write(&path, log).unwrap();
+        let mut args = vec!["--replay", name];
+        args.extend_from_slice(options);
+        let out = run_e2e(input.path(), &args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(exit), "{err}");
+        if exit == 8 {
+            assert!(err.contains("FDCARE-REF-526 replay error"), "{err}");
+        } else if exit == 7 {
+            assert!(err.contains("FDCARE-REF-325"), "{err}");
+        }
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("ok: replay"));
+        assert_eq!(fs::read_to_string(path).unwrap(), log);
+        assert_eq!(fs::read_dir(input.path()).unwrap().count(), 1);
+    };
+    rejected("wp-13-m0", &raw, &[], 8);
+    let change = |edit: fn(&mut SummaryRecord)| {
+        let mut other = summary.clone();
+        edit(&mut other);
+        rejected("harness-selftest", &render_test_log(&steps, &other), &[], 8);
+    };
+    change(|s| s.test = "e2e:wp-13-m0".into());
+    change(|s| s.world_id = "sim-other".into());
+    change(|s| s.seed += 1);
+    change(|s| s.replay_command[2] = "wp-13-m0".into());
+    change(|s| s.replay_command[4] = "sim-other".into());
+    change(|s| s.replay_command[6] = "43".into());
+    change(|s| s.replay_command[6] = "042".into());
+    change(|s| s.replay_command.push("--all".into()));
+    change(|s| {
+        s.steps += 1;
+        s.passed += 1;
+    });
+    change(|s| {
+        s.passed += 1;
+        s.failed -= 1;
+    });
+    change(|s| s.failed_assertions.clear());
+    rejected("harness-selftest", &raw, &["--world", "sim-other"], 8);
+    rejected("harness-selftest", &raw, &["--seed", "43"], 8);
+    rejected("harness-selftest", &raw, &["--world", "real"], 7);
+    rejected("harness-selftest", &raw, &["--replay", "wp-13-m0"], 2);
+    rejected("harness-selftest", &raw, &["wp-13-m0"], 2);
+    rejected("harness-selftest", &raw, &["--all"], 2);
+    rejected("harness-selftest", &raw, &["--list"], 2);
+    let unknown = run_e2e(source.path(), &["--replay", "not-registered"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("FDCARE-REF-346"));
+    let alias = run_e2e(
+        source.path(),
+        &[
+            "--replay",
+            "e2e:harness-selftest",
+            "--world",
+            "sim-selftest-001",
+            "--seed",
+            "42",
+        ],
+    );
+    assert!(alias.status.success());
+    assert!(String::from_utf8_lossy(&alias.stdout).contains(&summary.log_digest));
+}
+
+#[test]
+fn cli_e2e_replay_uses_the_logged_world_and_seed_for_a_registered_run() {
+    let dir = TempDir::new("replay-sim");
+    let run = run_e2e(
+        dir.path(),
+        &["registries", "--world", "sim-replay-008", "--seed", "91"],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let path = dir.path().join("registries.jsonl");
+    let raw = fs::read_to_string(&path).unwrap();
+    let (_, summary) = parse_test_log(&raw).unwrap();
+    assert_eq!(summary.world_id, "sim-replay-008");
+    assert_eq!(summary.seed, 91);
+    let replay = run_e2e(dir.path(), &["--replay", "registries"]);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert!(String::from_utf8_lossy(&replay.stdout).contains(&summary.log_digest));
+    let rerun = fs::read_to_string(path).unwrap();
+    assert_eq!(
+        zero_timing_fields(&rerun).unwrap(),
+        zero_timing_fields(&raw).unwrap()
+    );
+}
+
+#[test]
+fn cli_e2e_replay_preserves_the_original_when_observations_differ() {
+    let source = TempDir::new("replay-original");
+    assert!(
+        run_e2e(source.path(), &["harness-selftest"])
+            .status
+            .success()
+    );
+    let name = "harness-selftest.jsonl";
+    let raw = fs::read_to_string(source.path().join(name)).unwrap();
+    let (mut steps, mut summary) = parse_test_log(&raw).unwrap();
+    let actual = summary.log_digest.clone();
+    // Keep all the metadata consistent but give step 0 a different observed
+    // envelope. Only a real rerun can tell that this observation differs.
+    steps[0].envelope_digest = steps[2].envelope_digest.clone();
+    summary.log_digest = compute_log_digest(&steps).to_hex();
+    assert_ne!(summary.log_digest, actual);
+    let input = TempDir::new("replay-drift");
+    let original = render_test_log(&steps, &summary);
+    let path = input.path().join(name);
+    fs::write(&path, &original).unwrap();
+    for _ in 0..2 {
+        let out = run_e2e(input.path(), &["--replay", "harness-selftest"]);
+        assert_eq!(out.status.code(), Some(8));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("matched=false"), "{err}");
+        assert!(err.contains(&summary.log_digest) && err.contains(&actual));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let result = input
+            .path()
+            .join(format!("harness-selftest.replay-{actual}.jsonl"));
+        let compared = fs::read_to_string(result).unwrap();
+        assert_eq!(
+            zero_timing_fields(&compared).unwrap(),
+            zero_timing_fields(&raw).unwrap()
+        );
+    }
 }
 
 #[test]

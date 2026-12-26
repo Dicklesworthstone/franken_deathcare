@@ -102,7 +102,7 @@ impl fmt::Display for HarnessError {
             Self::Violation(v) => write!(f, "{v}"),
             Self::Log(e) => write!(f, "{e}"),
             Self::Io { path, message } => write!(f, "I/O error at '{path}': {message}"),
-            Self::Replay(msg) => write!(f, "replay error: {msg}"),
+            Self::Replay(msg) => write!(f, "FDCARE-REF-526 replay error: {msg}"),
         }
     }
 }
@@ -262,36 +262,33 @@ pub fn run_all(repo_root: &Path, opts: &RunOptions) -> Result<AllRunOutcome, Har
     })
 }
 
-/// Replay a previously logged e2e run by reading `summary.replay_command` from
-/// `<log_dir>/<name>.jsonl`, validating it is safe argv-only, re-executing the exact
-/// `(script, world_id, seed)`, and verifying timing-zeroed `log_digest` parity.
+/// Replay the requested registered script after checking its log and recorded
+/// invocation. A different result must leave the comparison baseline intact.
 pub fn replay_named(
     repo_root: &Path,
     name: &str,
     opts: &RunOptions,
 ) -> Result<ReplayOutcome, HarnessError> {
-    let normalized = name.strip_prefix("e2e:").unwrap_or(name);
+    let script = find_script(name)?;
     let log_dir = opts.resolved_log_dir(repo_root);
-    let log_file = log_dir.join(format!("{normalized}.jsonl"));
+    let log_file = log_dir.join(format!("{}.jsonl", script.name));
     let raw = fs::read_to_string(&log_file).map_err(|e| HarnessError::Io {
         path: log_file.display().to_string(),
         message: format!("cannot read log to replay: {e}"),
     })?;
-    let (_steps, summary) = parse_test_log(&raw)?;
-    validate_argv(&summary.replay_command)?;
+    let (steps, summary) = parse_test_log(&raw)?;
+    check_replay(&script, &steps, &summary, opts)?;
 
-    let (replay_script, replay_world, replay_seed) = parse_replay_argv(&summary.replay_command)?;
     let mut replay_opts = opts.clone();
-    replay_opts.world_id_override = Some(replay_world);
-    replay_opts.seed_override = Some(replay_seed);
-
-    let outcome = run_named(repo_root, &replay_script, &replay_opts)?;
+    replay_opts.world_id_override = Some(summary.world_id);
+    replay_opts.seed_override = Some(summary.seed);
     let original_digest = summary.log_digest;
+    let outcome = execute_script(repo_root, &script, &replay_opts, Some(&original_digest))?;
     let replayed_digest = outcome.summary.log_digest.clone();
     let matched = original_digest == replayed_digest;
 
     Ok(ReplayOutcome {
-        script_name: replay_script,
+        script_name: script.name,
         original_digest,
         replayed_digest,
         matched,
@@ -299,26 +296,93 @@ pub fn replay_named(
     })
 }
 
-fn parse_replay_argv(argv: &[String]) -> Result<(String, String, u64), HarnessError> {
-    // Expected canonical form: ["xtask", "e2e", "<name>", "--world", "<world_id>", "--seed", "<seed>"]
-    if argv.len() != 7
-        || argv[0] != "xtask"
-        || argv[1] != "e2e"
-        || argv[3] != "--world"
-        || argv[5] != "--seed"
-    {
-        return Err(HarnessError::Replay(format!(
-            "unexpected replay_command argv {:?}; expected [\"xtask\", \"e2e\", \"<name>\", \"--world\", \"<world_id>\", \"--seed\", \"<seed>\"]",
-            argv
-        )));
+fn replay_command(script: &Script, world: &str, seed: u64) -> Vec<String> {
+    vec![
+        "xtask".to_owned(),
+        "e2e".to_owned(),
+        script.name.clone(),
+        "--world".to_owned(),
+        world.to_owned(),
+        "--seed".to_owned(),
+        seed.to_string(),
+    ]
+}
+
+fn results(steps: &[StepRecord]) -> (usize, usize, Vec<FailedAssertionRef>) {
+    let passed = steps
+        .iter()
+        .filter(|s| s.result == StepResult::Pass)
+        .count();
+    let mut failures = Vec::new();
+    for s in steps {
+        for a in &s.assertions {
+            if !a.ok {
+                failures.push(FailedAssertionRef {
+                    step_index: s.step_index,
+                    step: s.step.clone(),
+                    expect: a.expect.clone(),
+                    observed: a.observed.clone(),
+                });
+            }
+        }
     }
-    let name = argv[2].clone();
-    let world_id = argv[4].clone();
-    let seed = argv[6].parse::<u64>().map_err(|_| {
-        HarnessError::Replay(format!("invalid u64 seed '{}' in replay_command", argv[6]))
-    })?;
-    validate_world_id(&world_id)?;
-    Ok((name, world_id, seed))
+    (passed, steps.len() - passed, failures)
+}
+
+// FMT-E2E-LOG-1 covers the timing-zeroed steps with its digest. Check the
+// summary separately, before creating a sandbox or starting a child.
+fn check_replay(
+    script: &Script,
+    steps: &[StepRecord],
+    summary: &SummaryRecord,
+    opts: &RunOptions,
+) -> Result<(), HarnessError> {
+    let mismatch =
+        |field: &str| HarnessError::Replay(format!("{}: inconsistent {field}", script.name));
+    validate_argv(&summary.replay_command)?;
+    validate_world_id(&summary.world_id)?;
+    if let [_, _, _, _, world, _, _] = summary.replay_command.as_slice() {
+        validate_world_id(world)?;
+    }
+    if let Some(world) = &opts.world_id_override {
+        validate_world_id(world)?;
+        if world != &summary.world_id {
+            return Err(mismatch("requested world"));
+        }
+    }
+    if opts.seed_override.is_some_and(|seed| seed != summary.seed) {
+        return Err(mismatch("requested seed"));
+    }
+    if summary.test != script.test_id() {
+        return Err(mismatch("summary.test"));
+    }
+    if summary.replay_command != replay_command(script, &summary.world_id, summary.seed) {
+        return Err(mismatch("summary.replay_command"));
+    }
+    if steps.len() != script.steps.len() || summary.steps != steps.len() {
+        return Err(mismatch("step count"));
+    }
+    for (step, spec) in steps.iter().zip(&script.steps) {
+        if step.test != summary.test
+            || step.world_id != summary.world_id
+            || step.seed != summary.seed
+            || step.step != spec.name
+            || step.command != spec.argv
+            || step.assertions.is_empty()
+            || (step.result == StepResult::Pass) != step.assertions.iter().all(|a| a.ok)
+        {
+            return Err(mismatch(&format!(
+                "step {} ({})",
+                step.step_index, spec.name
+            )));
+        }
+    }
+    let (passed, failed, failures) = results(steps);
+    if summary.passed != passed || summary.failed != failed || summary.failed_assertions != failures
+    {
+        return Err(mismatch("summary results"));
+    }
+    Ok(())
 }
 
 /// Execute an arbitrary [`Script`] against a fresh isolated sealed Sim world `(world_id, seed)`,
@@ -327,6 +391,15 @@ pub fn run_script(
     repo_root: &Path,
     script: &Script,
     opts: &RunOptions,
+) -> Result<RunOutcome, HarnessError> {
+    execute_script(repo_root, script, opts, None)
+}
+
+fn execute_script(
+    repo_root: &Path,
+    script: &Script,
+    opts: &RunOptions,
+    replay_baseline: Option<&str>,
 ) -> Result<RunOutcome, HarnessError> {
     let world_id = opts
         .world_id_override
@@ -458,35 +531,9 @@ pub fn run_script(
         traces.push(new_trace_lines(&sandbox.public_dir, &mut read));
     }
 
-    let passed = step_records
-        .iter()
-        .filter(|s| s.result == StepResult::Pass)
-        .count();
-    let failed = step_records.len().saturating_sub(passed);
-    let mut failed_assertions = Vec::new();
-    for s in &step_records {
-        for a in &s.assertions {
-            if !a.ok {
-                failed_assertions.push(FailedAssertionRef {
-                    step_index: s.step_index,
-                    step: s.step.clone(),
-                    expect: a.expect.clone(),
-                    observed: a.observed.clone(),
-                });
-            }
-        }
-    }
-
+    let (passed, failed, failed_assertions) = results(&step_records);
     let log_digest = compute_log_digest(&step_records).to_hex();
-    let replay_command = vec![
-        "xtask".to_owned(),
-        "e2e".to_owned(),
-        script.name.clone(),
-        "--world".to_owned(),
-        world_id,
-        "--seed".to_owned(),
-        seed.to_string(),
-    ];
+    let replay_command = replay_command(script, &world_id, seed);
 
     let summary = SummaryRecord {
         schema_version: E2E_LOG_SCHEMA_VERSION,
@@ -501,7 +548,14 @@ pub fn run_script(
         replay_command,
     };
 
-    let full_log_path = log_dir.join(format!("{}.jsonl", script.name));
+    let full_log_path = if replay_baseline.is_some_and(|old| old != summary.log_digest) {
+        log_dir.join(format!(
+            "{}.replay-{}.jsonl",
+            script.name, summary.log_digest
+        ))
+    } else {
+        log_dir.join(format!("{}.jsonl", script.name))
+    };
     let rendered = render_test_log(&step_records, &summary);
     write_atomic(&full_log_path, rendered.as_bytes())?;
     let log_path = display_relative_path(repo_root, &full_log_path);
