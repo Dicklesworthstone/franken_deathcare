@@ -38,6 +38,19 @@ function board(all: Person[], soldTwice: boolean) {
 }
 
 const short = (digest: string) => `${digest.slice(0, 8)}…${digest.slice(-6)}`;
+const record = (e: Entry) =>
+  `<dl><dt>Ledger</dt><dd>${esc(cellName(e.cell))}, ${fmt(e.bytes)} bytes</dd><dt>Digest</dt><dd><code title="${e.digest}">${short(e.digest!)}</code></dd></dl>`;
+
+// These two buttons submit fixed observations at fixed times. Once recorded,
+// open that entry instead of asking the engine to record it a second time.
+// After the later placement the earlier proposal goes back to the engine
+// so it can refuse the backdated move. Releases and signatures always do.
+const placement = (history: Entry[]) => history.findLast((e) => e.ok && (e.id === "cool-1004" || e.id === "late-1004"));
+function receipt(e: Entry, number: number) {
+  const when = clock(minute(e)) + (minute(e) > NIGHT ? " the next day" : "");
+  return `<div class="verdict receipt"><p class="micro">Shift history, entry ${number}</p><p class="v-head">1004 in bay 1</p><p>Recorded at ${when}. Viewing this entry leaves the ledger unchanged.</p>${record(e)}</div>`;
+}
+
 // Until the practice ledger loads, the answer's place is shaped like the engine's first answer (verdict, below), so the
 // figure keeps its height when the shift starts. As a bare line of text it was 150 px shorter on a phone and 113 on a
 // desktop, and a reader who reloaded below it was put back that far from where they had been. Its heading and its
@@ -49,7 +62,7 @@ export function verdict(m: Move | undefined, e: (Entry & { ms?: number }) | unde
   const [head, says] = explain(m, e);
   return `<div class="verdict ${e.ok ? "yes" : "no"}"><p class="micro">${e.ok ? `On the record, entry ${count}` : `Refusal ${e.code}`}${e.ms === undefined ? "" : `<span>${took(e.ms)}</span>`}</p><p class="v-head">${head}</p><p>${says}</p>${
     e.ok
-      ? `<dl><dt>Ledger</dt><dd>${esc(cellName(e.cell))}, ${fmt(e.bytes)} bytes</dd><dt>Digest</dt><dd><code title="${e.digest}">${short(e.digest!)}</code></dd></dl>`
+      ? record(e)
       : `<dl><dt>In the registry</dt><dd><code>${codes[e.code!] ?? ""}</code></dd></dl><pre>${esc(e.detail!.replace(/^FDCARE-REF-/, "REF-"))}</pre>`
   }</div>`;
 }
@@ -67,18 +80,27 @@ export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes
   const entries = [...n.entries, ...(done ?? []).filter((e) => e.ok)];
   const used = new Set(entries.map((e) => e.id));
   const about = [...new Set(options.map((m) => m.about))];
+  const stored = done && placement(done);
+  const index = stored ? entries.lastIndexOf(stored) : -1;
+  const reading = stored && chosen === stored.id && !last;
+  const selected = reading ? index : entries.length - 1;
+  const answer = reading ? receipt(stored, index + 1) : verdict(options.find((m) => m.id === chosen), last, codes, entries.length);
   return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(NIGHT)}</b>${done ? "Your turn to run it" : "Scripted preview"}</p>${board(people(entries), last?.id === "resell-grave")}</div>
 <div class="shift-moves" role="group" aria-label="Moves">${about
     .map(
       (a) =>
         `<div><p>${/^\d{4}$/.test(a) ? `Case ${a}` : a === "214" ? "Grave 214" : "Care fund"}</p>${options
           .filter((m) => m.about === a)
-          .map((m) => `<button type="button" data-move="${m.id}" aria-pressed="${m.id === chosen}"${done ? "" : " disabled"}${used.has(m.id) ? ' class="spent"' : ""}>${esc(m.name)}</button>`)
+          .map((m) => {
+            const saved = m.id === stored?.id;
+            const label = saved ? `View 1004’s entry #${index + 1}` : m.name;
+            return `<button type="button" data-move="${m.id}" aria-pressed="${m.id === chosen}"${done ? "" : " disabled"}${used.has(m.id) ? ' class="spent"' : ""}${saved ? " data-receipt" : ""}>${esc(label)}</button>`;
+          })
           .join("")}</div>`,
     )
     .join("")}</div>
-<div class="shift-out" aria-live="polite">${done ? verdict(options.find((m) => m.id === chosen), last, codes, entries.length) : preview}</div>
-<div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries.at(-1)!, entries.length - 1)}</p></div></div>`;
+<div class="shift-out" aria-live="polite">${done ? answer : preview}</div>
+<div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries[selected]!, selected)}</p></div></div>`;
 }
 
 export default function mount(root: HTMLElement) {
@@ -122,6 +144,13 @@ export default function mount(root: HTMLElement) {
     }
     const id = target.closest<HTMLElement>("[data-move]")?.dataset.move;
     if (!ready || !id || busy) return;
+    if (id === placement(moves)?.id) {
+      chosen = id;
+      last = undefined;
+      draw();
+      reveal($(out, ".receipt"));
+      return;
+    }
     reset.disabled = true;
     busy = true;
     try {

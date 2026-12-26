@@ -185,10 +185,42 @@ try {
     assert.match(await reply.locator("pre").innerText(), new RegExp(`refrigerated +${n} `));
   };
   await capacity(2);
+  const storedDigest = async () => {
+    const digest = await shift.locator(".verdict.yes code").getAttribute("title");
+    assert(digest && /^[0-9a-f]{64}$/.test(digest));
+    return digest;
+  };
+  const heads = async () => {
+    await prompt.fill("ledger head");
+    return (await readReply(terminal.locator("form button"), 0)).locator("pre").innerText();
+  };
+  const revisit = async (id: string, number: number, when: string, digest: string) => {
+    const before = await accepted();
+    const anchor = await heads();
+    const fresh = await readReply(terminal.locator('.term-starts [data-run="next"]'), 4);
+    const pageLink = fresh.getByRole("button", { name: "fdcare case show C-1-1003", exact: true }).first();
+    const button = shift.locator(`[data-move="${id}"][data-receipt]`);
+    assert.equal(await button.innerText(), `View 1004’s entry #${number}`);
+    await button.press("Enter");
+    const receipt = shift.locator(".verdict.receipt");
+    await receipt.waitFor();
+    assert(await button.evaluate((el) => el === document.activeElement));
+    await button.click();
+    assert.equal(await receipt.locator(".micro").textContent(), `Shift history, entry ${number}`);
+    assert((await receipt.innerText()).includes(when));
+    assert.equal(await receipt.locator("code").getAttribute("title"), digest);
+    assert((await shift.locator("[data-link-out]").innerText()).includes(`#${number} ${digest.slice(0, 8)}`));
+    assert.deepEqual(await accepted(), before);
+    await bays(3);
+    assert.equal(await heads(), anchor);
+    assert.match(await (await readReply(pageLink, 0)).locator("pre").innerText(), /D-77 identity_mismatch/);
+  };
   await move("cool-1004", "1004 is in the cooler.");
+  const morning = await storedDigest();
   await bays(3);
   await move("countersign-1005", "Custody moves in Sim.");
   await move("release-1001", "Refusal 120");
+  await revisit("cool-1004", 38, "6:00 am", morning);
   await capacity(3);
   const day = await activate("day");
   const schedule = await day.locator("[data-out]").textContent();
@@ -258,6 +290,7 @@ try {
   await page.setViewportSize({ width: 1320, height: 900 });
   await shift.locator("[data-restart]").click();
   await shift.locator(".verdict.idle").waitFor();
+  assert.equal(await shift.locator("[data-receipt]").count(), 0);
   await bays(3);
   assert.equal(await lab.locator("[data-scrub]").inputValue(), "21");
   await check("replay", true);
@@ -369,13 +402,35 @@ try {
   await check("verify", true);
   assert.equal(await auditCount(), 74);
   await move("cool-1004", "1004 is in the cooler.");
+  assert.equal(await storedDigest(), morning);
+  await check("verify", true);
+  assert.equal(await auditCount(), 76);
+  await revisit("cool-1004", 38, "6:00 am", morning);
   await move("late-1004", "1004 can wait now.");
+  const tomorrow = await storedDigest();
+  assert.notEqual(tomorrow, morning);
   await move("cool-1004", "1004 already has a later record.");
   assert.match(await shift.locator(".verdict").innerText(), /Refusal 120/i);
   assert.match(await shift.locator("[data-link-out]").innerText(), /1004 is still in bay 1 the next morning/);
   await bays(3);
   await check("verify", true);
   assert.equal(await auditCount(), 78);
+  await page.setViewportSize({ width: 375, height: 950 });
+  await revisit("late-1004", 39, "7:00 am the next day", tomorrow);
+  await snap("saved-placement-mobile", shift, 375);
+  // Reading history cannot make a damaged ledger look verified.
+  await audit.locator("[data-at]").first().click();
+  await audit.locator("[data-check=mend]:enabled").waitFor();
+  await check("verify", false);
+  await shift.locator("[data-receipt]").click();
+  assert.equal(await shift.locator(".verdict.receipt code").getAttribute("title"), tomorrow);
+  assert.equal(await audit.locator(".finding.no .v-head").innerText(), "Caught.");
+  await audit.locator("[data-check=mend]").click();
+  await audit.locator(".finding.idle").waitFor();
+  await check("verify", true);
+  assert.equal(await auditCount(), 78);
+  await page.setViewportSize({ width: 1360, height: 1024 });
+  console.log("Storage receipts preserved the entry, case page and custody and journal heads");
   console.log("Blocked practice views recovered on restart and verified the new custody and journal records");
 
   await page.goto(base + "/atlas/", { waitUntil: "domcontentloaded" });

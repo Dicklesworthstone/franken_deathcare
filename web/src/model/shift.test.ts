@@ -110,6 +110,37 @@ describe("moves", () => {
     expect(c.night.output).toBe(night.output);
     expect(c.move("cool-1004").code).toBe(123);
   });
+  test("only the latest accepted storage move opens its original receipt", () => {
+    const c = company();
+    const history = [c.move("cool-1004")];
+    const show = (id?: string) => view(c.night, history, {}, id);
+    expect(history[0]).toMatchObject({ ok: false, code: 123 });
+    expect(show()).not.toContain("data-receipt");
+    const release = c.move("release-1001");
+    const placed = c.move("cool-1004");
+    const signed = c.move("countersign-1005");
+    expect([release, placed, signed].every((e) => e.ok)).toBe(true);
+    history.push(release, placed, signed, c.move("release-1002"));
+    const prior = show(placed.id);
+    expect(prior).toContain("View 1004’s entry #38");
+    expect(prior).toContain("6:00 am");
+    expect(prior).toContain(`title="${placed.digest}"`);
+    expect(prior).not.toContain("View 1004’s entry #39");
+    expect(prior).not.toContain("On the record, entry");
+    const later = c.move("late-1004");
+    const backdated = c.move("cool-1004");
+    expect(later.ok).toBe(true);
+    expect(backdated).toMatchObject({ ok: false, code: 120 });
+    history.push(later, backdated);
+    const next = show(later.id);
+    expect(next).not.toContain("View 1004’s entry #38");
+    expect(next).toContain("View 1004’s entry #40");
+    expect(next).toContain("7:00 am the next day");
+    expect(next).toContain(`title="${later.digest}"`);
+    expect(next).toContain("Squeeze 1004 into the cooler");
+    expect(view(c.night, history, {}, backdated.id, backdated)).toContain("Refusal 120");
+    expect(view(c.night, [], {})).not.toContain("data-receipt");
+  });
   test("refusal 120 distinguishes a backdated location from a repeated release", () => {
     const c = company();
     const history = ["release-1001", "cool-1004", "late-1004"].map((id) => c.move(id));
