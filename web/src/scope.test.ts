@@ -18,10 +18,14 @@ import reference from "../data/twin-check.json";
 let out: string;
 let paths: string[];
 let built: ReturnType<typeof checkSiteScope>;
+let winterMap: Twin;
 beforeAll(() => {
   out = privateBuild();
   paths = Object.keys(verifiedSite(webRoot, out).files);
   built = checkSiteScope(out, paths);
+  // Construct the national distance index with the rest of the package.
+  // The calendar test runs both days on this independent copy of the served map.
+  winterMap = new Twin(gunzipSync(built.packed), built.network.meta);
 }, 300_000);
 
 test("each private slider starts with a readable value and waits for its input handler", () => {
@@ -211,7 +215,9 @@ test("the winter control is bound to the exact packaged network, observation and
 });
 
 test("the winter calendar counts every listing inside each closed cell", () => {
-  const map = new Twin(gunzipSync(built.packed), built.network.meta);
+  const map = winterMap;
+  expect(map.people.reduce((a, b) => a + b, 0)).toBe(map.meta.residents);
+  expect(map.listings.reduce((a, b) => a + b, 0)).toBe(map.meta.listings);
   const controls = reference.days.filter(({ day }) => day === 45 || day === 54);
   expect(controls.map(({ day }) => day)).toEqual([45, 54]);
   for (const { day, sites, outside } of controls) {
@@ -221,7 +227,9 @@ test("the winter calendar counts every listing inside each closed cell", () => {
     expect([cells, answer.out]).toEqual([sites, outside]);
     expect(listings).toBeGreaterThan(cells);
     expect(answer.closed).toBe(listings);
+    expect(answer.far + answer.same + answer.moved + answer.out).toBe(map.meta.residents);
     const plan = map.recover(25);
+    expect(plan.reachable).toBe(answer.moved);
     expect(plan.cut).toBe(plan.best);
     expect([listings, plan.best]).toEqual(day === 45 ? [2408, 2166910] : [96, 188295]);
   }
