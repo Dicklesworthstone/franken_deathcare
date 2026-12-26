@@ -378,7 +378,7 @@ try {
   const enginePath = await page.getAttribute('meta[name="wasm-engine"]', "content");
   assert(enginePath?.startsWith("/assets/engine-"));
   const engineUrl = base + enginePath;
-  const beforeLoad = async (url: string, route: string, change: () => Promise<void>, deny = false) => {
+  const beforeLoad = async <T>(url: string, route: string, change: () => Promise<T>, deny = false) => {
     const download = Promise.withResolvers<void>();
     held = { url, until: download.promise, deny };
     try {
@@ -389,13 +389,13 @@ try {
         }),
       ]);
       await page.evaluate(() => document.fonts.ready);
-      await change();
+      return await change();
     } finally {
       held = undefined;
       download.resolve();
     }
   };
-  const beforeEngine = (route: string, change: () => Promise<void>) => beforeLoad(engineUrl, route, change);
+  const beforeEngine = <T>(route: string, change: () => Promise<T>) => beforeLoad(engineUrl, route, change);
   const chooseWhileLoading = async (fig: Locator, name: string, key: "Home" | "End") => {
     const field = fig.locator(`[data-range="${name}"] input:enabled`);
     await field.waitFor({ state: "visible" });
@@ -432,8 +432,33 @@ try {
     return failure[1];
   }).sort(), ["day", "desk", "trade"]);
   issues.length = errorsBeforeCompany;
-  await beforeEngine("/company/#day", editCompany);
+  const desktop = page.viewportSize()!;
+  const timing = await beforeEngine("/company/#day", async () => {
+    await editCompany();
+    await page.setViewportSize({ width: 375, height: 950 });
+    await day.scrollIntoViewIfNeeded();
+    // A late scheduler can move everything below it, even a reader several
+    // chapters away. Measure the very first layout with its timing visible.
+    return day.locator(".fig-head").evaluateHandle((heading) => {
+      const height = () => heading.getBoundingClientRect().height;
+      const slot = heading.querySelector("[data-took]")!;
+      const before = height();
+      let first: number | undefined;
+      const watch = new MutationObserver(() => {
+        if (!slot.textContent) return;
+        first = height();
+        watch.disconnect();
+      });
+      watch.observe(slot, { childList: true });
+      return () => [before, first, height()] as const;
+    });
+  });
   await activate("day");
+  const [beforeTime, firstTime, afterTime] = await timing.evaluate((measure) => measure());
+  await timing.dispose();
+  assert(beforeTime > 0);
+  assert.deepEqual([firstTime, afterTime], [beforeTime, beforeTime], "The scheduler heading moved on its first result");
+  await page.setViewportSize(desktop);
   assert.equal(await day.locator(".lane.ready u").count(), 3);
   assert.equal(await day.locator(".lane .cold, .lane .hot").count(), 3);
   assert.equal(await day.locator("[data-out]").getAttribute("aria-busy"), null);

@@ -816,6 +816,9 @@ em.g {
   *::before,
   *::after {
     animation: none !important;
-    transition-duration: 0.01ms !important;
+    /* A positive duration starts transitions even on elements with no
+       declared transition. The first timing then occupies its reserved
+       margin and its own width for one frame, moving the page below. */
+    transition: none !important;
   }
 }
