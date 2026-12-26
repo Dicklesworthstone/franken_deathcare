@@ -93,10 +93,12 @@ fn verb_behavior_passes_and_replays_byte_identically() {
     let field = |key: &str| report.as_object().and_then(|o| o.get(key)).cloned();
     let number = |key: &str| field(key).and_then(|n| n.as_i128()).unwrap_or_default();
     assert!(number("read_runs") > 0, "{}", report.to_canonical_json());
+    // Every `fdcare` command README.md and the CLI contract quote uses a registered spelling.
     for key in [
         "reads_that_wrote",
         "reads_unmeasured",
         "retries_that_differed",
+        "doc_commands_unregistered",
     ] {
         assert_eq!(field(key), Some(JsonValue::Array(Vec::new())), "{key}");
     }
@@ -105,6 +107,7 @@ fn verb_behavior_passes_and_replays_byte_identically() {
         "prepare_retries = {}",
         number("prepare_retries")
     );
+    assert!(number("doc_commands") > 0, "doc_commands = 0");
     let replay = replay_named(&root, NAME, &opts)
         .unwrap_or_else(|e| panic!("e2e:{NAME} replay failed: {e}"));
     assert!(

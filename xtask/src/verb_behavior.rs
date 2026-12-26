@@ -563,18 +563,113 @@ fn digest_file(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What a run measured, as one digest: the verb registry's bytes, the `fdcare` it ran and the scenarios it ran
-/// in their order. The report prints it as `inputs_digest`, and `e2e:m0-verb-behavior` records it in its log
-/// with the build of `xtask` that printed it.
-fn inputs_digest(verbs: &str, fdcare: &str, scenarios: &[&str]) -> String {
+/// What a run measured, as one digest: the verb registry's bytes, the documents whose commands it
+/// checked, the `fdcare` it ran and the scenarios it ran in their order. The report prints it as
+/// `inputs_digest`, and `e2e:m0-verb-behavior` records it in its log with the build of `xtask` that
+/// printed it.
+fn inputs_digest(verbs: &str, docs: &str, fdcare: &str, scenarios: &[&str]) -> String {
     Digest32::blake3(
         format!(
-            "fdcare:verb-behavior-inputs:v1:{verbs}:{fdcare}:{}",
+            "fdcare:verb-behavior-inputs:v2:{verbs}:{docs}:{fdcare}:{}",
             scenarios.join(",")
         )
         .as_bytes(),
     )
     .to_hex()
+}
+
+/// The documents whose quoted `fdcare` commands must use the verb registry's spelling.
+const DOCS: [&str; 2] = ["README.md", "crates/fdcare-cli/CONTRACT.md"];
+
+/// Every verb name in the registry, whatever its status or milestone.
+fn registered_names(raw: &str) -> Result<BTreeSet<String>, String> {
+    parse_toml(raw)
+        .map_err(err)?
+        .root
+        .get("verb")
+        .and_then(TomlValue::as_array)
+        .ok_or("the verb registry has no rows")?
+        .iter()
+        .map(|row| {
+            row.as_table()
+                .and_then(|row| row.get("name"))
+                .and_then(TomlValue::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| "a verb row has no name".to_owned())
+        })
+        .collect()
+}
+
+/// The `fdcare` commands quoted in Markdown `text`, in code spans and in fenced blocks (after an
+/// optional `$ ` prompt), each with the line it starts on. A span may wrap onto the next line, but
+/// not past a blank line.
+fn quoted_commands(text: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let mut fenced = false;
+    let mut span: Option<(usize, String)> = None;
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.is_empty() {
+            fenced ^= trimmed.starts_with("```");
+            span = None;
+            continue;
+        }
+        if fenced {
+            let command = trimmed.strip_prefix("$ ").unwrap_or(trimmed);
+            if command.starts_with("fdcare ") {
+                found.push((number, command.trim_end().to_owned()));
+            }
+            continue;
+        }
+        for (at, piece) in line.split('`').enumerate() {
+            // Every backtick after the first piece opens or closes a span.
+            if at > 0 {
+                match span.take() {
+                    Some((start, code)) if code.starts_with("fdcare ") => {
+                        found.push((start, code.trim_end().to_owned()));
+                    }
+                    Some(_) => {}
+                    None => span = Some((number, String::new())),
+                }
+            }
+            if let Some((_, code)) = span.as_mut() {
+                code.push_str(piece);
+            }
+        }
+        if let Some((_, code)) = span.as_mut() {
+            code.push(' ');
+        }
+    }
+    found
+}
+
+/// How many commands `text` quotes, and those whose leading words neither start with a registered
+/// verb name nor are the start of one (a family, as in "the `fdcare atlas` commands"), each as
+/// ``file:line `command` ``. Arguments start at the first word that is not lowercase letters,
+/// digits and hyphens.
+fn unregistered(file: &str, text: &str, names: &BTreeSet<String>) -> (usize, Vec<String>) {
+    let commands = quoted_commands(text);
+    let wrong = commands
+        .iter()
+        .filter(|(_, command)| {
+            let words: Vec<&str> = command
+                .split_whitespace()
+                .skip(1)
+                .take_while(|word| {
+                    word.starts_with(|c: char| c.is_ascii_lowercase())
+                        && word
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                })
+                .collect();
+            let named = (1..=words.len()).any(|k| names.contains(&words[..k].join(" ")));
+            let family = format!("{} ", words.join(" "));
+            !(words.is_empty() || named || names.iter().any(|name| name.starts_with(&family)))
+        })
+        .map(|(line, command)| format!("{file}:{line} `{command}`"))
+        .collect();
+    (commands.len(), wrong)
 }
 
 fn texts<'a>(items: impl Iterator<Item = &'a str>) -> JsonValue {
@@ -771,6 +866,16 @@ fn held(fdcare: &Path, log_dir: &Path) -> Result<PathBuf, String> {
 fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<Output, String> {
     let raw = fs::read_to_string(repo_root.join("registries/verbs.toml")).map_err(err)?;
     let active = active_verbs(&raw)?;
+    let names = registered_names(&raw)?;
+    let (mut documented, mut misnamed, mut docs) = (0, Vec::new(), Vec::new());
+    for file in DOCS {
+        let text = fs::read_to_string(repo_root.join(file)).map_err(err)?;
+        let (count, wrong) = unregistered(file, &text, &names);
+        documented += count;
+        misnamed.extend(wrong);
+        docs.extend_from_slice(Digest32::blake3(text.as_bytes()).as_bytes());
+    }
+    let docs_digest = Digest32::blake3(&docs).to_hex();
     let build = digest_file(fdcare)?;
     let opts = RunOptions {
         log_dir: Some(log_dir.to_path_buf()),
@@ -803,7 +908,8 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
         && coverage.strays.is_empty()
         && coverage.writes.is_empty()
         && coverage.unmeasured.is_empty()
-        && coverage.retry_breaks.is_empty();
+        && coverage.retry_breaks.is_empty()
+        && misnamed.is_empty();
     let rows = coverage.verbs.iter().map(|verb| {
         object([
             ("verb", JsonValue::str(&verb.verb)),
@@ -826,7 +932,12 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
         ("fdcare_blake3", JsonValue::str(&build)),
         (
             "inputs_digest",
-            JsonValue::str(inputs_digest(&verbs_digest, &build, &SCENARIOS)),
+            JsonValue::str(inputs_digest(
+                &verbs_digest,
+                &docs_digest,
+                &build,
+                &SCENARIOS,
+            )),
         ),
         ("active", count(active.len())),
         ("proven", count(coverage.proven())),
@@ -866,6 +977,11 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
         (
             "retries_that_differed",
             texts(coverage.retry_breaks.iter().map(String::as_str)),
+        ),
+        ("doc_commands", count(documented)),
+        (
+            "doc_commands_unregistered",
+            texts(misnamed.iter().map(String::as_str)),
         ),
         ("verbs", JsonValue::Array(rows.collect())),
     ]);
@@ -922,6 +1038,9 @@ pub fn e2e_script() -> Script {
         .and_then(|expect| expect.with_json_path("/failed_scenarios", JsonValue::Array(Vec::new())))
         .and_then(|expect| expect.with_json_path("/dangling", JsonValue::Array(Vec::new())))
         .and_then(|expect| expect.with_json_path("/strays", JsonValue::Array(Vec::new())))
+        .and_then(|expect| {
+            expect.with_json_path("/doc_commands_unregistered", JsonValue::Array(Vec::new()))
+        })
         .and_then(|expect| expect.with_json_path("/ok", JsonValue::Bool(true)))
         .expect("verb behavior expectation");
     Script {
@@ -1440,17 +1559,86 @@ mod tests {
 
     #[test]
     fn the_inputs_digest_follows_the_registry_the_program_and_the_scenarios() {
-        let (verbs, fdcare) = ("a".repeat(64), "b".repeat(64));
-        let base = inputs_digest(&verbs, &fdcare, &SCENARIOS);
+        let (verbs, docs, fdcare) = ("a".repeat(64), "d".repeat(64), "b".repeat(64));
+        let base = inputs_digest(&verbs, &docs, &fdcare, &SCENARIOS);
         assert!(base.len() == 64 && base.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_eq!(base, inputs_digest(&verbs, &fdcare, &SCENARIOS));
-        assert_ne!(base, inputs_digest(&"c".repeat(64), &fdcare, &SCENARIOS));
-        assert_ne!(base, inputs_digest(&verbs, &"c".repeat(64), &SCENARIOS));
+        assert_eq!(base, inputs_digest(&verbs, &docs, &fdcare, &SCENARIOS));
+        let other = "c".repeat(64);
+        assert_ne!(base, inputs_digest(&other, &docs, &fdcare, &SCENARIOS));
+        assert_ne!(base, inputs_digest(&verbs, &other, &fdcare, &SCENARIOS));
+        assert_ne!(base, inputs_digest(&verbs, &docs, &other, &SCENARIOS));
         // One scenario fewer, or the same ones in another order, is another run.
-        assert_ne!(base, inputs_digest(&verbs, &fdcare, &SCENARIOS[1..]));
+        assert_ne!(base, inputs_digest(&verbs, &docs, &fdcare, &SCENARIOS[1..]));
         let mut turned = SCENARIOS;
         turned.swap(0, 1);
-        assert_ne!(base, inputs_digest(&verbs, &fdcare, &turned));
+        assert_ne!(base, inputs_digest(&verbs, &docs, &fdcare, &turned));
+    }
+
+    #[test]
+    fn quoted_commands_come_from_spans_wrapped_spans_and_fenced_blocks() {
+        let text = "Run `fdcare world list --json`, then `ls` and\n\
+                    `fdcare demand\nvintage list --json`.\n\
+                    An open ` backtick\n\nstops at a blank line, and `fdcare world open sim:W` counts.\n\
+                    ```sh\n$ fdcare forecast lanes --json\nfdcare doctor\necho `fdcare x`\n```\n";
+        assert_eq!(
+            quoted_commands(text),
+            [
+                (1, "fdcare world list --json".to_owned()),
+                (2, "fdcare demand vintage list --json".to_owned()),
+                (6, "fdcare world open sim:W".to_owned()),
+                (8, "fdcare forecast lanes --json".to_owned()),
+                (9, "fdcare doctor".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_command_the_registry_does_not_spell_is_reported_with_its_line() {
+        let names: BTreeSet<String> = ["demand vintage list", "world open", "data rights show"]
+            .map(str::to_owned)
+            .into();
+        let text = "`fdcare demand vintage list --json` and `fdcare world open sim:W-1`;\n\
+                    the `fdcare demand` commands; `fdcare --help`;\n\
+                    `fdcare data rights show 0123abcd`.\n\
+                    `fdcare demand vintages --json` is the old spelling.\n\
+                    ```\n$ fdcare wrld open sim:W\n```\n";
+        let (count, wrong) = unregistered("README.md", text, &names);
+        assert_eq!(count, 7);
+        assert_eq!(
+            wrong,
+            [
+                "README.md:4 `fdcare demand vintages --json`",
+                "README.md:6 `fdcare wrld open sim:W`",
+            ]
+        );
+    }
+
+    /// The documents as committed pass, and a copy with the misspelling they once had does not.
+    #[test]
+    fn the_documents_use_the_registry_spelling_and_a_planted_misspelling_fails() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let raw = fs::read_to_string(root.join("registries/verbs.toml")).unwrap();
+        let names = registered_names(&raw).unwrap();
+        assert!(names.contains("demand vintage list"));
+        let mut planted_in = 0;
+        for file in DOCS {
+            let text = fs::read_to_string(root.join(file)).unwrap();
+            let (count, wrong) = unregistered(file, &text, &names);
+            assert!(count > 0, "{file}");
+            assert_eq!(wrong, Vec::<String>::new(), "{file}");
+            let planted = text.replacen("fdcare demand vintage list", "fdcare demand vintages", 1);
+            if planted != text {
+                let line = text[..text.find("fdcare demand vintage list").unwrap()]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                let (_, wrong) = unregistered(file, &planted, &names);
+                assert_eq!(wrong.len(), 1, "{file}: {wrong:?}");
+                assert!(wrong[0].starts_with(&format!("{file}:{line} `fdcare demand vintages")));
+                planted_in += 1;
+            }
+        }
+        assert!(planted_in > 0, "no document quotes the vintage list");
     }
 
     #[test]
