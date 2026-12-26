@@ -141,6 +141,30 @@ describe("moves", () => {
     expect(view(c.night, history, {}, backdated.id, backdated)).toContain("Refusal 120");
     expect(view(c.night, [], {})).not.toContain("data-receipt");
   });
+  test("the board shows elapsed time at the latest accepted move, including while a signature is missing", () => {
+    const c = company();
+    const history = [c.move("late-1004")];
+    const screen = (id?: string) => view(c.night, history, {}, id);
+    expect(history[0]?.code).toBe(122);
+    expect(screen()).toContain('<p class="shift-at"><b>6:00 am</b>');
+    expect(screen()).toContain("Out of the cooler 4 h 55 min");
+    history.push(c.move("release-1001"), c.move("cool-1004"), c.move("late-1004"));
+    expect(history.slice(1).every((e) => e.ok)).toBe(true);
+    for (const html of [screen(), screen("late-1004")]) {
+      expect(html).toContain('<p class="shift-at"><b>7:00 am</b>');
+      expect(html).toContain("Next day");
+      expect(html).toContain("One signature of two");
+      expect(html).toContain("25 h 40 min");
+    }
+    const signed = c.move("countersign-1005");
+    expect(signed.ok).toBe(true);
+    history.push(signed, c.move("cool-1004"));
+    expect(screen()).toContain('<p class="shift-at"><b>7:00 am</b>');
+    expect(screen()).toContain("Out of the cooler 25 h 40 min");
+    expect(screen()).not.toContain("One signature of two");
+    c.restart();
+    expect(view(c.night, [], {})).not.toContain("25 h 40 min");
+  });
   test("refusal 120 distinguishes a backdated location from a repeated release", () => {
     const c = company();
     const history = ["release-1001", "cool-1004", "late-1004"].map((id) => c.move(id));

@@ -113,6 +113,9 @@ try {
   const audit = await activate("audit");
   const check = async (kind: string, good: boolean) => {
     await audit.locator(`[data-check="${kind}"]`).click();
+    // Verify and replay can both be green. The controls stay disabled until
+    // the worker has answered and the new finding has replaced the old one.
+    await audit.locator(`[data-check="${kind}"]:enabled`).waitFor();
     await audit.locator(good ? ".finding.yes" : ".finding.no").waitFor();
     console.log(kind, await audit.locator(".v-head").textContent());
   };
@@ -396,6 +399,18 @@ try {
   assert.match(await retried.locator("pre").innerText(), /D-77 identity_mismatch/);
   console.log("Printed case link recovered after company download failure");
   const originalLink = await shift.locator("[data-link-out]").innerText();
+  const shiftClock = shift.locator(".shift-at");
+  const custodyBoard = async () => {
+    await prompt.fill("case board");
+    return (await readReply(terminal.locator("form button"), 0)).locator("pre").innerText();
+  };
+  const handoff = async () => {
+    const list = await readReply(terminal.locator('.term-starts [data-run="next"]'), 4);
+    return list.getByRole("button", { name: "fdcare case show C-1-1005", exact: true }).first();
+  };
+  await move("late-1004", "Refusal 122");
+  assert.equal(await shiftClock.locator("b").innerText(), "6:00 am");
+  assert.match(await custodyBoard(), /2026-12-02T12:00:00Z[\s\S]*CustodyCountersignature .*\(Known\)/);
   await move("cool-1004", "Refusal 123");
   await move("release-1001", "1001 leaves in Sim.");
   await bays(2);
@@ -406,9 +421,23 @@ try {
   await check("verify", true);
   assert.equal(await auditCount(), 76);
   await revisit("cool-1004", 38, "6:00 am", morning);
+  const initialHandoff = await handoff();
   await move("late-1004", "1004 can wait now.");
   const tomorrow = await storedDigest();
   assert.notEqual(tomorrow, morning);
+  assert.equal(await shiftClock.locator("b").innerText(), "7:00 am");
+  assert.match(await shiftClock.innerText(), /Next day/);
+  const outside = shift.locator(".ward.warm .soul").filter({ hasText: "1005" });
+  assert.match(await outside.innerText(), /One signature of two.*25 h 40 min/);
+  assert.match(await custodyBoard(), /2026-12-03T13:00:00Z[\s\S]*CustodyCountersignature .*\(Breached, past due\)/);
+  const staleHandoff = await readReply(initialHandoff, 2);
+  assert.match(await staleHandoff.locator("pre").innerText(), /FDCARE-REF-346.*stale custody cursor/s);
+  const lateHandoff = await handoff();
+  const pending = await readReply(lateHandoff, 0);
+  assert.match(await pending.locator("pre").innerText(), /countersign by 2026-12-02T12:15:00Z \(Breached\)/);
+  assert.match(await pending.locator("pre").innerText(), /holder removal-tech/);
+  await move("release-1005", "Refusal 126");
+  assert.match(await shift.locator(".verdict").innerText(), /driver remains responsible/);
   await move("cool-1004", "1004 already has a later record.");
   assert.match(await shift.locator(".verdict").innerText(), /Refusal 120/i);
   assert.match(await shift.locator("[data-link-out]").innerText(), /1004 is still in bay 1 the next morning/);
@@ -417,6 +446,11 @@ try {
   assert.equal(await auditCount(), 78);
   await page.setViewportSize({ width: 375, height: 950 });
   await revisit("late-1004", 39, "7:00 am the next day", tomorrow);
+  assert(await outside.evaluate((card) => {
+    const row = card.parentElement;
+    return row && card.clientWidth >= row.clientWidth - 2 && card.scrollWidth === card.clientWidth;
+  }), "A single receiving card must have room for the elapsed time on a phone");
+  assert.equal(await outside.locator(".elapsed").evaluate((label) => label.getClientRects().length), 1);
   await snap("saved-placement-mobile", shift, 375);
   // Reading history cannot make a damaged ledger look verified.
   await audit.locator("[data-at]").first().click();
@@ -429,6 +463,23 @@ try {
   await audit.locator(".finding.idle").waitFor();
   await check("verify", true);
   assert.equal(await auditCount(), 78);
+  await move("countersign-1005", "Custody moves in Sim.");
+  assert.equal(await shiftClock.locator("b").innerText(), "7:00 am");
+  assert.match(await shift.locator(".verdict").innerText(), /6 am on Dec 2 the night attendant/);
+  assert.match(await outside.innerText(), /Out of the cooler 25 h 40 min/);
+  assert.match(await custodyBoard(), /2026-12-03T13:00:00Z[\s\S]*HoldingClock .*\(Estimated, past due\)/);
+  await check("verify", true);
+  assert.equal(await auditCount(), 80);
+  await check("replay", true);
+  assert.match(await audit.locator(".finding.yes").innerText(), /original 72 scripted records/);
+  assert.equal(await audit.locator(".digest").textContent(), await page.locator("[data-proof]").getAttribute("data-proof"));
+  await shift.locator("[data-restart]").click();
+  await shift.locator(".verdict.idle").waitFor();
+  assert.equal(await shiftClock.locator("b").innerText(), "6:00 am");
+  assert.match(await custodyBoard(), /2026-12-02T12:00:00Z[\s\S]*CustodyCountersignature .*\(Known\)/);
+  await check("verify", true);
+  assert.equal(await auditCount(), 72);
+  console.log("The shift and terminal agree at the next-day cut, after the scripted signature and on restart");
   await page.setViewportSize({ width: 1360, height: 1024 });
   console.log("Storage receipts preserved the entry, case page and custody and journal heads");
   console.log("Blocked practice views recovered on restart and verified the new custody and journal records");

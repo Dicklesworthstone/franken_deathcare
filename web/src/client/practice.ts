@@ -35,6 +35,8 @@ const ROWS = 8;
 const HOME = "/co";
 /** Six in the morning, Central time, 2 December 2026. */
 export const SIX_AM = 1_796_212_800;
+/** Scripts have fixed event times. Only an accepted event can advance the reader's clock. */
+export const latestAccepted = (now: number, entry: Entry) => entry.ok ? Math.max(now, entry.at) : now;
 const ENV = {
   FDCARE_WORLD: "sim:W-night",
   FDCARE_WORLD_CATALOG: `${HOME}/catalog.toml`,
@@ -42,13 +44,13 @@ const ENV = {
   FDCARE_STORE_ROOT: `${HOME}/ledger`,
   FDCARE_STORE_KEYS: `${HOME}/keys.toml`,
   FDCARE_TENANT: "operator-night",
-  SOURCE_DATE_EPOCH: String(SIX_AM),
 };
 const last = <T>(out: string) => JSON.parse(out.trimEnd().split("\n").at(-1)!) as T;
 
 export class Practice {
   private disk = new Disk();
   private flipped = new Set<number>();
+  private readAt = SIX_AM;
   night!: Night;
 
   constructor(
@@ -75,12 +77,15 @@ export class Practice {
       .slice(0, -1)
       .map((l) => JSON.parse(l) as Entry);
     this.night = { entries, ...last<Pick<Night, "cert" | "records" | "output">>(r.out), ms: r.ms };
+    this.readAt = entries.reduce(latestAccepted, SIX_AM);
   }
 
   /** Tries a move. The ledger changes only if the engine accepts it. */
   move(id: string): Entry & { ms: number } {
     const r = this.play(["move", id, HOME]);
-    return { ...last<Entry>(r.out), ms: r.ms };
+    const entry = last<Entry>(r.out);
+    this.readAt = latestAccepted(this.readAt, entry);
+    return { ...entry, ms: r.ms };
   }
 
   /** Gives this company its command line, which is a larger download. */
@@ -89,7 +94,8 @@ export class Practice {
   }
   fdcare(args: string[]): Run {
     if (!this.cli) throw Error("the command line isn’t loaded yet");
-    return run(this.cli, ["fdcare", ...args], { disk: this.disk, env: ENV, now: SIX_AM });
+    const now = this.readAt;
+    return run(this.cli, ["fdcare", ...args], { disk: this.disk, env: { ...ENV, SOURCE_DATE_EPOCH: String(now) }, now });
   }
 
   /** The file that holds the custody ledger's records. */

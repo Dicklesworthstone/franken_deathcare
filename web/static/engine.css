@@ -637,6 +637,13 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.6rem;
 }
+.queue .soul:only-child {
+  grid-column: 1 / -1;
+  text-wrap: balance;
+}
+.queue .elapsed {
+  white-space: nowrap;
+}
 .soul {
   --t: var(--ok);
   display: grid;

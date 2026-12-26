@@ -82,6 +82,95 @@ describe("the books", () => {
     expect(refreshed.out).toBe(current.out);
     expect(ledger()).toEqual(changed);
   }, 60_000);
+  test("the latest accepted instant governs the case, board and queue even after an earlier signature", () => {
+    const c = company();
+    const read = (command: string, code = 0, source = c) => {
+      const r = source.fdcare([...command.split(" "), "--json"]);
+      expect(r.code, command).toBe(code);
+      try {
+        return JSON.parse(r.out) as Row;
+      } catch (cause) {
+        throw new Error(`Expected a JSON envelope from fdcare ${command}`, { cause });
+      }
+    };
+    const morning = "2026-12-02T12:00:00Z";
+    const tomorrow = "2026-12-03T13:00:00Z";
+    const original = read("ledger verify").anchor;
+    expect(original.as_of).toBe(morning);
+    const page = () => {
+      const moves = read("next", 4).data.next.moves as Row[];
+      const command: string = need(moves.find((m) => m.argv[0] === "C-1-1005"), "handoff page").command;
+      return command.split(" ").slice(1);
+    };
+    const check = (at: string, overdue: number, signed: boolean) => {
+      const board = read("case board");
+      expect(board.anchor.as_of).toBe(at);
+      expect(board.data.board.past_due_clocks).toBe(String(overdue));
+      expect(board.data.board.cases[0]).toMatchObject({
+        case: "C-1-1005",
+        next_clock: {
+          kind: signed ? "HoldingClock" : "CustodyCountersignature",
+          state: signed ? "Estimated" : overdue ? "Breached" : "Known",
+          past_due: overdue > 0,
+        },
+      });
+      const unit = read("case show C-1-1005").data.custody.units[0];
+      expect(unit.holder).toBe(signed ? "night-attendant" : "removal-tech");
+      expect(unit.holding_clock).toMatchObject({
+        since: "2026-12-02T11:20:00Z",
+        due_at_default_limit: "2026-12-03T11:20:00Z",
+        due_state: "Estimated",
+      });
+      if (signed) expect(unit.pending_transfer).toBeUndefined();
+      else expect(unit.pending_transfer).toMatchObject({
+        countersign_by: "2026-12-02T12:15:00Z",
+        due_state: overdue ? "Breached" : "Known",
+      });
+    };
+    expect(c.move("late-1004")).toMatchObject({ ok: false, code: 122 });
+    expect(read("ledger verify").anchor).toEqual(original);
+    check(morning, 0, false);
+    const place = () => {
+      expect(c.move("release-1001").ok).toBe(true);
+      expect(c.move("cool-1004").ok).toBe(true);
+      expect(read("ledger verify").anchor.as_of).toBe(morning);
+    };
+    place();
+    const before = page();
+    expect(c.move("late-1004")).toMatchObject({ ok: true, at: Date.parse(tomorrow) / 1000 });
+    const cut = read("ledger verify").anchor;
+    expect(cut.as_of).toBe(tomorrow);
+    check(tomorrow, 2, false);
+    for (const [command, code] of [["ops snapshot", 0], ["triage", 4], ["next", 4]] as const)
+      expect(read(command, code).anchor.as_of).toBe(tomorrow);
+    const stale = c.fdcare(before);
+    expect(stale.code).toBe(2);
+    expect(stale.out + stale.err).toContain("FDCARE-REF-346");
+    const current = page();
+    expect(current).not.toEqual(before);
+    expect(data(c.fdcare(current)).custody.units[0].pending_transfer.due_state).toBe("Breached");
+    expect(c.move("cool-1004")).toMatchObject({ ok: false, code: 120 });
+    expect(read("ledger verify").anchor).toEqual(cut);
+    expect(c.fdcare(current).code).toBe(0);
+    expect(c.move("countersign-1005")).toMatchObject({ ok: true, at: Date.parse(morning) / 1000 });
+    check(tomorrow, 1, true);
+    const signed = read("ledger verify").anchor;
+    expect(signed.as_of).toBe(tomorrow);
+    expect(signed.heads).not.toEqual(cut.heads);
+    const replay = read("replay " + c.night.cert).data;
+    expect(replay.output).toBe(night.output);
+    expect(read("ledger verify").anchor).toEqual(signed);
+    const other = company();
+    expect(read("ledger verify", 0, other).anchor).toEqual(original);
+    expect(read("ledger verify").anchor).toEqual(signed);
+    c.restart();
+    expect(read("ledger verify").anchor).toEqual(original);
+    check(morning, 0, false);
+    place();
+    expect(c.move("countersign-1005").ok).toBe(true);
+    expect(c.move("late-1004").ok).toBe(true);
+    check(tomorrow, 1, true);
+  }, 90_000);
   test("an incomplete or unfamiliar case link never becomes a different command", () => {
     const run = company().fdcare(["next"]);
     const page = need(run.out.match(/fdcare case show C-1-1003 [^\n]*?--cursor \S+/)?.[0], "printed case page");

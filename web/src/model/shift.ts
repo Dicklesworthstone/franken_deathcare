@@ -77,8 +77,8 @@ export const moves: Move[] = [
   { id: "release-1003", about: "1003", name: "Release 1003 and sort out the tag later", head: "Sort out the tag first.", says: "The tag in bay 3 didn’t match 1003. A person must resolve the identity report, then verify the tag again before release." },
   { id: "cool-1004", about: "1004", name: "Squeeze 1004 into the cooler", head: "The cooler is full.", says: "Three bays, three people. The ledger won’t record a fourth person in a cooler built for three. Release somebody first, then try again." },
   { id: "late-1004", about: "1004", name: "Leave 1004 waiting until tomorrow", head: "That’s past 24 hours.", says: "By then 1004 has been out of refrigeration for more than a day. The clock started on arrival, and nobody can restart it." },
-  { id: "release-1005", about: "1005", name: "Release 1005 straight from the van", head: "Nobody signed for 1005.", says: "The driver signed 1005 over and nobody signed to receive. Until someone does, the company can’t say who has them." },
-  { id: "countersign-1005", about: "1005", name: "Simulate receipt of 1005", head: "Custody moves in Sim.", says: "Both scripted signatures carry the same tag. 1005 is in receiving, and somebody is answerable for them again." },
+  { id: "release-1005", about: "1005", name: "Release 1005 straight from the van", head: "Nobody signed for 1005.", says: "The driver signed 1005 over. Until the attendant signs to receive them, the driver remains responsible." },
+  { id: "countersign-1005", about: "1005", name: "Simulate receipt of 1005", head: "Custody moves in Sim.", says: "Both scripted signatures carry the same tag. At 6 am on Dec 2 the night attendant takes custody of 1005 in receiving." },
   { id: "resell-grave", about: "214", name: "Sell grave 214 a second time", head: "Grave 214 is taken.", says: "It holds one person and one family already owns it. A second deed can’t be written." },
   { id: "raid-care-fund", about: "Fund", name: "Borrow $50,000 from the care fund", head: "Principal stays put.", says: "The fund has earned $18,600. Anything more would come out of principal, which has to pay for the grounds forever." },
 ];
@@ -90,7 +90,7 @@ export function explain(m: Move, e: Pick<Entry, "ok" | "code">): [head: string, 
   if (e.code === 124 && m.id === "release-1005") return ["The paperwork isn’t there.", "1005 is in the building now, but nothing on file authorizes a release. A release would require evidence of authority."];
   if (m.id === "countersign-1005" && e.code === 126) return ["Already signed.", "Both signatures on this hand-off are in the ledger, so there is nothing left to sign."];
   if (m.id === "cool-1004" && e.ok) return ["1004 is in the cooler.", "1001 left and freed bay 1. The ledger now records 1004 there."];
-  if (m.id === "late-1004" && e.ok) return ["1004 can wait now.", "They have been in the cooler since this morning, and the 24-hour clock counts only time outside it."];
+  if (m.id === "late-1004" && e.ok) return ["1004 can wait now.", "1004 entered the cooler at 6 am on Dec 2. At 7 am on Dec 3 they’re still in bay 1. The 24-hour clock counts time outside the cooler."];
   return [m.head, m.says];
 }
 

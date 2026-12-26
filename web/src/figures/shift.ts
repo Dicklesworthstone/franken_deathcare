@@ -1,5 +1,5 @@
 /** Six in the morning at the practice company: who is where, what the reader can try, and what the engine says back. */
-import type { Entry, Night } from "../client/practice";
+import { latestAccepted, SIX_AM, type Entry, type Night } from "../client/practice";
 import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, type Move, type Person } from "../model/shift";
 import { move, moves, restart, watchNight } from "./_practice";
 import { $, embedded, esc, fmt, reveal, showTook, took } from "./lib";
@@ -7,25 +7,28 @@ import { $, embedded, esc, fmt, reveal, showTook, took } from "./lib";
 /** What the registry calls each refusal. */
 export type Codes = Record<string, string>;
 
-const waited = (p: Person) => {
-  const m = NIGHT - p.since!;
+const waited = (p: Person, now: number) => {
+  const m = now - p.since!;
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 };
-function standing(p: Person): [tone: string, text: string] {
+function standing(p: Person, now: number): [tone: string, text: string] {
   if (p.spot === "released") return ["done", "Released to the crematory"];
   if (p.identityReview) return ["no", p.mismatch ? "Tag mismatch under review" : "Identity under review"];
   if (p.mismatch) return ["no", "Wrong tag seen at the bay"];
   if (p.objection) return ["no", "A relative objects"];
-  if (p.spot === "between") return ["sign", "One signature of two"];
-  if (p.spot === "receiving") return ["sign", `Out of the cooler ${waited(p)}`];
+  if (p.spot === "between") {
+    const elapsed = now > NIGHT ? ` · <span class="elapsed">${waited(p, now)}</span> out of the cooler` : "";
+    return ["sign", `One signature of two${elapsed}`];
+  }
+  if (p.spot === "receiving") return ["sign", `Out of the cooler ${waited(p, now)}`];
   if (p.authorized && p.checked) return ["ok", "Authorized, checked twice"];
   return ["ok", "In care"];
 }
-const card = (p: Person) => {
-  const [tone, text] = standing(p);
-  return `<div class="soul ${tone}"><b>${p.id}</b><span>${text}</span></div>`;
-};
-function board(all: Person[], soldTwice: boolean) {
+function board(all: Person[], now: number, soldTwice: boolean) {
+  const card = (p: Person) => {
+    const [tone, text] = standing(p, now);
+    return `<div class="soul ${tone}"><b>${p.id}</b><span>${text}</span></div>`;
+  };
   const bay = (n: number) => all.find((p) => p.spot === n);
   const out = all.filter((p) => p.spot === "receiving" || p.spot === "between");
   const left = all.filter((p) => p.spot === "released");
@@ -78,6 +81,8 @@ export const link = (e: Entry, i: number) =>
 
 export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes: Codes, chosen?: string, last?: Entry & { ms?: number }) {
   const entries = [...n.entries, ...(done ?? []).filter((e) => e.ok)];
+  const now = minute({ at: entries.reduce(latestAccepted, SIX_AM) });
+  const day = !done ? "Scripted preview" : now > NIGHT ? "Next day · Dec 3" : "Your turn to run it";
   const used = new Set(entries.map((e) => e.id));
   const about = [...new Set(options.map((m) => m.about))];
   const stored = done && placement(done);
@@ -85,7 +90,7 @@ export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes
   const reading = stored && chosen === stored.id && !last;
   const selected = reading ? index : entries.length - 1;
   const answer = reading ? receipt(stored, index + 1) : verdict(options.find((m) => m.id === chosen), last, codes, entries.length);
-  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(NIGHT)}</b>${done ? "Your turn to run it" : "Scripted preview"}</p>${board(people(entries), last?.id === "resell-grave")}</div>
+  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(now)}</b>${day}</p>${board(people(entries), now, last?.id === "resell-grave")}</div>
 <div class="shift-moves" role="group" aria-label="Moves">${about
     .map(
       (a) =>
