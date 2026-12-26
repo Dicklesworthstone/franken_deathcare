@@ -84,6 +84,8 @@ fn event_micros(event: &RegisterPayload) -> i64 {
         RegisterPayload::Custody(
             CustodyEvent::RegisterCoolerCapacity { at, .. }
             | CustodyEvent::IntakeUnit { at, .. }
+            | CustodyEvent::RecordObservation { at, .. }
+            | CustodyEvent::RecordStage2Identity { at, .. }
             | CustodyEvent::MoveStorage { at, .. }
             | CustodyEvent::RecordGiveLeg { at, .. }
             | CustodyEvent::RecordReceiveLeg { at, .. }

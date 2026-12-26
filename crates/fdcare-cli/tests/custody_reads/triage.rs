@@ -107,6 +107,88 @@ fn priority<'a>(envelope: &'a Envelope, id: &str) -> &'a JsonObject {
         .expect("priority exists")
 }
 
+#[test]
+fn an_observed_swap_reaches_the_custody_board_and_links_back_to_the_unit() {
+    let epoch = (time(40).as_micros() / 1_000_000).to_string();
+    let mut history = s0_prefix();
+    let initial = replay(&history);
+    let u = &initial.units[&RemainsUnitId::mint(103)];
+    let (_, location) = settled(&u.custody).unwrap();
+    let scan = |hour| {
+        RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+            unit: u.unit,
+            tag: u.tag,
+            act_ref: Digest32::blake3(&[b'V', hour]),
+            at: time(i64::from(hour)),
+        })
+    };
+    let reading = Digest32::blake3(b"synthetic-conflicting-reading");
+    let wrong = initial.units[&RemainsUnitId::mint(102)].tag;
+    assert_ne!(wrong, u.tag);
+    history.push(scan(37));
+    history.push(RegisterPayload::Custody(CustodyEvent::RecordObservation {
+        unit: u.unit,
+        observed_tag: wrong,
+        observed_location: location,
+        reading_digest: reading,
+        at: time(38),
+    }));
+    for pending in [true, false] {
+        if !pending {
+            history.push(scan(39));
+        }
+        let world = provision_events(&history);
+        let before = partition_bytes(&world.dir.join("ledger"));
+        let (_, board) = call_at(&world, &epoch, &["case", "board", "--focus", "custody"], 0);
+        let (bytes, case) = call_at(&world, &epoch, &["case", "show", "C-1-3"], 0);
+        let (_, snapshot) = call_at(&world, &epoch, &["ops", "snapshot"], 0);
+        let (_, triage) = call_at(&world, &epoch, &["triage", "--focus", "custody"], 4);
+        let (_, next) = call_at(&world, &epoch, &["next", "--count", "1"], 4);
+        let count = usize::from(pending);
+        let shown = arr(obj(board.data(), "board"), "cases");
+        assert_eq!(shown.len(), count);
+        assert_eq!(board.holds(), case.holds());
+        assert_eq!(case.holds().len(), count);
+        assert_eq!(
+            snapshot
+                .holds()
+                .iter()
+                .filter(|h| h.id == "TAG-U-103")
+                .count(),
+            count
+        );
+        assert_eq!(
+            text(source(&triage, "identity_discrepancies"), "items_count"),
+            count.to_string()
+        );
+        assert_eq!(
+            text(obj(next.data(), "next"), "reserved_acts_proposed"),
+            "0"
+        );
+        let links = case_links(&triage);
+        assert_eq!(links.len(), count);
+        assert_eq!(case_links(&next), links);
+        let json = std::str::from_utf8(&bytes).unwrap();
+        assert!(!json.contains(&reading.to_hex()));
+        assert!(!json.contains(&wrong.as_digest().to_hex()));
+        if pending {
+            assert_eq!(text(item(&shown[0]), "case"), "C-1-3");
+            let hold = &case.holds()[0];
+            assert_eq!(hold.id, "TAG-U-103");
+            assert_eq!(hold.predicate, "identity_token_mismatch");
+            assert_eq!(hold.clears_on, "IdentityVerified(stage 2)");
+            let alert = priority(&triage, &hold.id);
+            assert!(text(alert, "why").contains("FDCARE-REF-121"));
+            assert_eq!(links[0].argv[0], "C-1-3");
+            assert_eq!(
+                run_action(&world, &epoch, links[0], 0).holds(),
+                case.holds()
+            );
+        }
+        assert_eq!(partition_bytes(&world.dir.join("ledger")), before);
+    }
+}
+
 pub(super) fn assert_recovery_priorities(world: &World, epoch: &str, late: bool) {
     let count = usize::from(late);
     let (_, custody) = call_at(world, epoch, &["case", "board", "--focus", "custody"], 0);

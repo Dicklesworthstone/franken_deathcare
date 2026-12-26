@@ -279,6 +279,10 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         ("/successor_move_code", 120),
         ("/successor_move_exit", 3),
         ("/successor_reopened_prefixes", 4),
+        ("/observed_tag_code", 121),
+        ("/observed_tag_exit", 3),
+        ("/observed_tag_held_bays", 2),
+        ("/observed_tag_released_bays", 1),
     ] {
         let actual = steps[1].assertions.iter().filter(|a| {
             a.ok && a.expect == a.observed

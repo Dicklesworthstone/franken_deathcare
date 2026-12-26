@@ -242,6 +242,10 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
         `clock_breaches` with null `time_left_s`. Both `triage` and `next` offer the case read.
         Missing or corrupt evidence makes the sources unavailable, never successfully empty.
         Every custody action uses read-only `case show`. No read performs reconciliation.
+        A conflicting tag observation raises `TAG-U-<unit>` on the case, custody board
+        and operations snapshot. Triage and next link the identity alert to the affected
+        case page. A stage-2 match clears the token interlock. A separate named discrepancy
+        keeps its own ID and closure requirement. The alert exposes no tag or reading bytes.
         A unit alert opens the 16-row page containing that unit in its provider's case.
         An objection opens the first page, even before intake. These commands include
         the world, JSON mode, limit and cursor. Alerts on one page share a ranked action.

@@ -513,6 +513,202 @@ fn identity_scan(id: u64, at: DcInstant) -> CustodyEvent {
     }
 }
 
+fn observed(id: u64, token: u64, at: DcInstant) -> CustodyEvent {
+    CustodyEvent::RecordObservation {
+        unit: RemainsUnitId::mint(id),
+        observed_tag: tag(token),
+        observed_location: location(1, 1),
+        reading_digest: Digest32::blake3(&token.to_le_bytes()),
+        at,
+    }
+}
+
+fn recheck(id: u64, token: u64, evidence: u8, at: DcInstant) -> CustodyEvent {
+    CustodyEvent::RecordStage2Identity {
+        unit: RemainsUnitId::mint(id),
+        tag: tag(token),
+        act_ref: Digest32::blake3(&[b'V', evidence]),
+        at,
+    }
+}
+
+#[test]
+fn observed_swaps_block_every_irreversible_step_before_any_named_discrepancy() {
+    let mut base = two_inputs(case(1), RemainsForm::Cremated, None);
+    base.record(intake(4, case(1), RemainsForm::Cremated, None, 5));
+    for id in [1, 2, 4] {
+        base.verify(id, 6);
+    }
+    for id in [1, 4] {
+        let mut blocked = base.fork();
+        let uid = RemainsUnitId::mint(id);
+        let before = &base.state.units[&uid];
+        blocked.record(observed(id, 99, time(7)));
+        blocked.record(observed(id, id, time(8)));
+        blocked.record(CustodyEvent::RecordAuthorization {
+            unit: uid,
+            provider_case: case(1),
+            scope_digest: destination(),
+            at: time(8),
+        });
+        let after = &blocked.state.units[&uid];
+        assert!(after.requires_tag_recheck());
+        assert_eq!(after.custody, before.custody);
+        assert_eq!(after.custody_since, before.custody_since);
+        assert_eq!(after.tag, before.tag);
+        assert_eq!(
+            (after.observation_count, after.observation_mismatches),
+            (2, 1)
+        );
+        assert!(blocked.state.discrepancies.is_empty());
+        blocked.replay_matches();
+        for step in irreversible_steps_at_hour_ten() {
+            let mut scenario = blocked.fork();
+            scenario.refused(step.clone(), 121);
+            scenario.refused(recheck(id, 99, 1, time(9)), 121);
+            scenario.record(recheck(id, id, 1, time(9)));
+            assert!(!scenario.state.units[&uid].requires_tag_recheck());
+            scenario.record(step);
+            scenario.replay_matches();
+        }
+    }
+}
+
+#[test]
+fn a_fresh_scan_must_cover_the_last_conflict_and_preserve_past_intervals() {
+    let mut s = two_inputs(case(1), RemainsForm::Cremated, None);
+    s.verify(1, 6);
+    s.verify(2, 6);
+    let first = time(7);
+    let second = time(9);
+    let before_second = DcInstant::from_micros(second.as_micros() - 1);
+    s.record(observed(2, 91, second));
+    s.record(observed(2, 92, first)); // an earlier reading arrives late
+    s.record(recheck(2, 2, 1, before_second));
+    s.refused(release(1, 10), 121);
+    s.record(identity_scan(2, second)); // old act at a new time
+    s.refused(release(1, 10), 121);
+    s.record(recheck(2, 2, 2, second));
+    s.refused(release(1, 7), 121);
+    s.refused(release(1, 8), 121);
+    let mut at_clearance = s.fork();
+    at_clearance.record(release(1, 9));
+    at_clearance.replay_matches();
+
+    // Same instant, opposite append order. Neither the previous recheck nor
+    // the older scan can discharge a newly received piece of evidence.
+    s.record(observed(2, 93, second));
+    s.record(recheck(2, 2, 2, second));
+    s.refused(release(1, 10), 121);
+    s.record(recheck(2, 2, 3, time(11)));
+    s.refused(release(1, 9), 121);
+    s.record(release(1, 11));
+    s.replay_matches();
+}
+
+#[test]
+fn frozen_scan_summaries_cannot_substitute_for_replaying_the_reader_evidence() {
+    let mut held = two_inputs(case(1), RemainsForm::Cremated, None);
+    held.verify(1, 6);
+    let mut clear = held.fork();
+    held.record(recheck(1, 1, 2, time(8)));
+    held.record(observed(1, 99, time(8)));
+    clear.record(observed(1, 99, time(8)));
+    clear.record(recheck(1, 1, 2, time(8)));
+    for summary in [
+        WorldRegisterProjection::state_digest,
+        WorldRegisterProjection::state_digest_v2,
+        WorldRegisterProjection::state_digest_v3,
+        WorldRegisterProjection::state_digest_v4,
+        WorldRegisterProjection::state_digest_v5,
+        WorldRegisterProjection::state_digest_v6,
+    ] {
+        assert_eq!(summary(&held.state), summary(&clear.state));
+    }
+    assert_eq!(
+        held.state.compare_state(&clear.state),
+        Err(RegisterCellKind::Custody)
+    );
+    held.refused(release(1, 8), 121);
+    clear.record(release(1, 8));
+    held.replay_matches();
+    clear.replay_matches();
+}
+
+#[test]
+fn detection_and_formal_discrepancy_have_independent_clearances() {
+    let mut s = two_inputs(case(2), RemainsForm::Cremated, None);
+    s.verify(1, 5);
+    s.verify(2, 5);
+    s.record(observed(1, 2, time(6)));
+    s.record(release(2, 6)); // same decedent and local case number, different provider
+    s.refused(release(1, 6), 121);
+    s.record(open_hold(1, 25, DiscrepancyKind::IdentityMismatch));
+    s.refused(release(1, 8), 129);
+    s.refused(recheck(1, 1, 3, time(8)), 129);
+    s.record(close_hold(1, 25, 9));
+    s.refused(recheck(1, 1, 3, time(8)), 129);
+    s.refused(release(1, 10), 121);
+    s.record(recheck(1, 1, 3, time(9)));
+    s.refused(release(1, 6), 121);
+    s.refused(release(1, 8), 129);
+    s.record(release(1, 9));
+    s.replay_matches();
+}
+
+#[test]
+fn storage_and_container_changes_neither_clear_nor_invent_a_tag_conflict() {
+    let mut s = two_inputs(case(1), RemainsForm::Cremated, None);
+    let uid = RemainsUnitId::mint(1);
+    s.verify(1, 5);
+    s.verify(2, 5);
+    let replacement = CustodyEvent::ChangeContainer {
+        event_id: LineageEventId::mint(25),
+        unit: uid,
+        from_container: None,
+        to_container: 42,
+        expected_tag: tag(1),
+        new_tag: tag(13),
+        act_ref: Digest32::blake3(b"replacement"),
+        at: time(8),
+    };
+    let mut changed = s.fork();
+    changed.record(replacement.clone());
+    changed.record(observed(1, 1, time(7))); // original binding, reported late
+    changed.record(observed(1, 13, time(8)));
+    assert!(!changed.state.units[&uid].requires_tag_recheck());
+    changed.record(release(2, 10));
+    changed.replay_matches();
+
+    let mut retroactive = s.fork();
+    retroactive.record(observed(1, 1, time(9)));
+    retroactive.record(replacement.clone());
+    retroactive.refused(release(2, 10), 121);
+    retroactive.record(recheck(1, 13, 1, time(9)));
+    retroactive.record(release(2, 10));
+    retroactive.replay_matches();
+
+    s.record(observed(1, 99, time(6)));
+    s.record(CustodyEvent::MoveStorage {
+        unit: uid,
+        holder: role("director"),
+        tag: tag(1),
+        to_location: CustodyLocation {
+            refrigerated: true,
+            ..location(1, 1)
+        },
+        holding_limit_hours: 24,
+        at: time(7),
+    });
+    s.record(replacement);
+    assert_eq!(s.state.refrigerated_occupancy(SiteId::mint(1)), 1);
+    s.refused(release(2, 9), 121);
+    s.refused(recheck(1, 1, 1, time(9)), 121);
+    s.record(recheck(1, 13, 1, time(9)));
+    s.record(release(2, 9));
+    s.replay_matches();
+}
+
 #[test]
 fn custody_v2_distinguishes_origin_and_optional_recipient() {
     let mut digests = std::collections::BTreeSet::new();

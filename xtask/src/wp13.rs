@@ -2413,6 +2413,135 @@ struct SuccessorTrial {
     storage: RegisterLedgerError,
     prefixes: u64,
     digest: Digest32,
+    tag: TagTrial,
+}
+
+struct TagTrial {
+    refused: RegisterLedgerError,
+    prior_bays: u32,
+    final_bays: u32,
+    held_anchor: Digest32,
+    released_anchor: Digest32,
+}
+
+/// Stop between the reader's observation and any independently filed
+/// discrepancy. Try a release with a previously valid scan, then supply a
+/// fresh one under the same operation ID. Both cuts must remain readable.
+fn check_tag_recheck(
+    root: &Path,
+    seed: u64,
+    prior: &WorldRegisterProjection,
+    unit: RemainsUnitId,
+    observed_tag: TagDigest,
+) -> Result<TagTrial, Box<dyn std::error::Error>> {
+    let current = prior.units.get(&unit).ok_or("missing successor")?;
+    let CustodyState::InCustody { location, .. } = &current.custody else {
+        return Err("reader expected a settled handoff".into());
+    };
+    if current.tag == observed_tag {
+        return Err("the two intake tags must differ".into());
+    }
+    let base = current.custody_since.as_micros();
+    let scan = |offset: u8| {
+        RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+            unit,
+            tag: current.tag,
+            act_ref: sim_digest(b"wp13-stage2-recheck", seed, u64::from(offset)),
+            at: DcInstant::from_micros(base + i64::from(offset)),
+        })
+    };
+    let read = RegisterPayload::Custody(CustodyEvent::RecordObservation {
+        unit,
+        observed_tag,
+        observed_location: *location,
+        reading_digest: sim_digest(b"wp13-reader", seed, 2),
+        at: DcInstant::from_micros(base + 2),
+    });
+    let tenant = TenantId::mint(WP13_TENANT_SLUG).map_err(|err| err.to_string())?;
+    let keys = derive_key_seed(seed);
+    let open = || Wp13FsStore::open(root.to_path_buf(), &keys);
+    let engine = || RegisterLedgerEngine::new(WorldKind::Sim, tenant.clone(), 1);
+    let op = |step| OperationId::from_seed_and_step(seed, step);
+    let recorded = |step| sim_record_time(base + MICROS_PER_HOUR + step);
+    let mut sink = NoopTraceSink;
+    let mut store = open()?;
+    let mut writer = engine();
+    writer.commit_batch(&mut store, op(6), &[scan(1), read], recorded(6), &mut sink)?;
+    let held = writer.snapshot_anchor(&mut store, &mut sink)?;
+    drop(store);
+
+    let mut reopened = open()?;
+    let mut writer = engine();
+    let (_, before) = writer.verify_bit_identical_replay(&mut reopened, &held, &mut sink)?;
+    let seen = before.state.units.get(&unit).ok_or("missing observation")?;
+    let prior_bays = before.state.refrigerated_occupancy(location.site);
+    if !seen.stage2_verified
+        || !seen.requires_tag_recheck()
+        || seen.custody != current.custody
+        || seen.custody_since != current.custody_since
+        || !before.state.discrepancies.is_empty()
+        || prior_bays != 2
+    {
+        return Err("reopen failed to separate a tag conflict from physical custody".into());
+    }
+    const RECIPIENT: &str = "wp13_recipient";
+    let release = RegisterPayload::Custody(CustodyEvent::ReleaseToDisposition {
+        unit,
+        tag: current.tag,
+        to_role: sim_role(RECIPIENT),
+        destination_digest: current
+            .destination_digest
+            .unwrap_or_else(|| sim_digest(b"wp13-dest", seed, 1)),
+        holding_limit_hours: DEFAULT_HOLDING_CLOCK_LIMIT_HOURS,
+        release_act_ref: sim_digest(b"wp13-release", seed, 3),
+        at: DcInstant::from_micros(base + 3),
+    });
+    let files = cohort_store_files(root, RECIPIENT)?;
+    let refused = writer
+        .commit_event(&mut reopened, op(7), &release, recorded(7), &mut sink)
+        .err()
+        .ok_or("release succeeded on a superseded identity check")?;
+    if (refused.code(), refused.exit_code()) != (121, 3)
+        || writer.snapshot_anchor(&mut reopened, &mut sink)? != held
+        || cohort_store_files(root, RECIPIENT)? != files
+    {
+        return Err("wrong tag refusal or changed register files".into());
+    }
+    writer.commit_batch(
+        &mut reopened,
+        op(7),
+        &[scan(3), release],
+        recorded(7),
+        &mut sink,
+    )?;
+    let end = writer.snapshot_anchor(&mut reopened, &mut sink)?;
+    drop(reopened);
+    let mut cold = open()?;
+    let reader = engine();
+    let (_, after) = reader.verify_bit_identical_replay(&mut cold, &end, &mut sink)?;
+    let (_, historical) = reader.verify_bit_identical_replay(&mut cold, &held, &mut sink)?;
+    let released = after
+        .state
+        .units
+        .get(&unit)
+        .ok_or("missing released unit")?;
+    let final_bays = after.state.refrigerated_occupancy(location.site);
+    if reader.snapshot_anchor(&mut cold, &mut sink)? != end
+        || historical.state != before.state
+        || released.requires_tag_recheck()
+        || !matches!(&released.custody, CustodyState::Released { to_role, .. } if to_role.as_str() == RECIPIENT)
+        || final_bays != 1
+        || after.state.total_applied() != before.state.total_applied() + 2
+    {
+        return Err("recheck retry or historical reader prefix diverged on restart".into());
+    }
+    Ok(TagTrial {
+        refused,
+        prior_bays,
+        final_bays,
+        held_anchor: before.anchor_ref.as_digest(),
+        released_anchor: after.anchor_ref.as_digest(),
+    })
 }
 
 /// Exercise a second handoff without changing the two signed witnesses that
@@ -2691,6 +2820,7 @@ fn check_successor_chronology(
         storage,
         prefixes,
         digest: expected.state_digest_v3(),
+        tag: check_tag_recheck(&root, seed, &expected, unit, other.tag)?,
     })
 }
 
@@ -3352,6 +3482,12 @@ fn step_bd050_custody(
 \"successor_move_exit\":{},\
 \"successor_reopened_prefixes\":{},\
 \"successor_digest_v3\":\"{}\",\
+\"observed_tag_code\":{},\
+\"observed_tag_exit\":{},\
+\"observed_tag_held_bays\":{},\
+\"observed_tag_released_bays\":{},\
+\"observed_tag_held_anchor\":\"{}\",\
+\"observed_tag_released_anchor\":\"{}\",\
 \"receive_replayed\":{},\
 \"transfer_completed\":{},\
 \"after_transfer_residual\":{},\
@@ -3407,6 +3543,12 @@ fn step_bd050_custody(
         successor.storage.exit_code(),
         successor.prefixes,
         successor.digest.to_hex(),
+        successor.tag.refused.code(),
+        successor.tag.refused.exit_code(),
+        successor.tag.prior_bays,
+        successor.tag.final_bays,
+        successor.tag.held_anchor.to_hex(),
+        successor.tag.released_anchor.to_hex(),
         receive_replayed,
         transfer_completed,
         after_receipt.residual,
@@ -6703,6 +6845,14 @@ mod tests {
         assert_eq!(json_u64(&handoff, "successor_give_code"), Some(126));
         assert_eq!(json_u64(&handoff, "successor_move_code"), Some(120));
         assert_eq!(json_u64(&handoff, "successor_reopened_prefixes"), Some(4));
+        assert_eq!(json_u64(&handoff, "observed_tag_code"), Some(121));
+        assert_eq!(json_u64(&handoff, "observed_tag_exit"), Some(3));
+        assert_eq!(json_u64(&handoff, "observed_tag_held_bays"), Some(2));
+        assert_eq!(json_u64(&handoff, "observed_tag_released_bays"), Some(1));
+        let held = json_str(&handoff, "observed_tag_held_anchor").unwrap();
+        let released = json_str(&handoff, "observed_tag_released_anchor").unwrap();
+        assert_eq!((held.len(), released.len()), (64, 64));
+        assert_ne!(held, released);
         let (after, _, _) = reopen_persisted_projection(&tmp, &doc, WP13_DEFAULT_SEED)
             .expect("cold replay of both original legs");
         assert_eq!(

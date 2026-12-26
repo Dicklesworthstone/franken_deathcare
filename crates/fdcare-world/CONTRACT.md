@@ -547,6 +547,15 @@
   instant, the resolution or closure must already have been applied. Recompute projections
   with objection history or closed discrepancies from the ledger to bind the new timestamps
   and resolution references in the custody digest. The stage-2 scan stays unit-local.
+  A mismatched reader observation immediately blocks irreversible steps across its
+  provider case (121 after the named holds and required scan checks). Custody, clocks
+  and cooler occupancy stay unchanged. A fresh stage-2 match on that unit must cover
+  the latest conflicting reading (§27.8). A matching observation, new container or
+  discrepancy closure alone cannot clear it. A formal identity discrepancy separately
+  requires its own closure (129). A scan dated inside that hold cannot clear the conflict.
+  Late observations use the tag bound at their effective instant. Ties follow append order.
+  The v1–v6 summaries retain the original scan and append-time mismatch count. Replaying
+  the event bytes reconstructs the observation intervals for full structural comparison.
   Outputs preserve the earliest active ambient clock. Transformation and reunion carry the
   compatible input recipient constraint forward. A conflicting input or a transform output
   naming a different recipient refuses with 753 before any input is consumed. Omitting an

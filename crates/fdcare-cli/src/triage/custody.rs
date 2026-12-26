@@ -2,7 +2,7 @@
 //! Default holding limits are estimates, never determinations of governing law.
 
 use super::{JsonObject, JsonValue, ProbeContext, SourceState, TriageItem, store_read};
-use crate::custody_read::CasePages;
+use crate::custody_read::{CasePages, tag_recheck_id};
 use fdcare_core::refusal::CommandTemplate;
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{CellId, NoopTraceSink};
@@ -177,6 +177,16 @@ fn project(
     };
     for &(unit, start) in pages.units.values() {
         let command = || pages.command(unit.provider_case, start);
+        if let Some(id) = tag_recheck_id(unit) {
+            push(item(
+                "identity_discrepancies",
+                id,
+                command(),
+                "observed tag conflict",
+                None,
+                "a tag reading conflicts with the unit (FDCARE-REF-121). Inspect the case and its stage-2 verification evidence",
+            ));
+        }
         let ambient_since = match &unit.custody {
             CustodyState::CustodyUnknown {
                 last_ambient_since,

@@ -808,71 +808,73 @@ fn unit_json(
     object(fields)
 }
 
-/// Holds raised on `units` and `cases`: open discrepancies, unknown custody and open objections.
+/// A token interlock can precede a named discrepancy. Keep the remedies distinct.
+pub(super) fn tag_recheck_id(unit: &ProjectedRemainsUnit) -> Option<String> {
+    unit.requires_tag_recheck()
+        .then(|| format!("TAG-U-{}", unit.unit.as_u64()))
+}
+
+/// Holds raised on units and their provider cases, including observed tag conflicts.
 fn holds_for<'a>(
     proj: &WorldRegisterProjection,
     units: impl IntoIterator<Item = &'a ProjectedRemainsUnit>,
     cases: &BTreeSet<ProviderCaseId>,
 ) -> Vec<HoldItem> {
-    let mut holds: BTreeMap<String, HoldItem> = BTreeMap::new();
+    // A custody investigation can supersede a generic discrepancy under the
+    // same ID. Allocate the display strings once per surviving hold.
+    let mut holds = BTreeMap::new();
     let units: Vec<&ProjectedRemainsUnit> = units.into_iter().collect();
     let ids: BTreeSet<_> = units.iter().map(|u| u.unit).collect();
     for d in proj.discrepancies.values() {
         if d.closed_by_act.is_none() && ids.contains(&d.unit) {
-            let id = format!("D-{}", d.id.as_u64());
+            let kind = if d.kind == DiscrepancyKind::IdentityMismatch {
+                HoldKind::IdentityDiscrepancy
+            } else {
+                HoldKind::Interlock
+            };
             holds.insert(
-                id.clone(),
-                HoldItem {
-                    kind: if d.kind == DiscrepancyKind::IdentityMismatch {
-                        HoldKind::IdentityDiscrepancy
-                    } else {
-                        HoldKind::Interlock
-                    },
-                    id,
-                    predicate: discrepancy_predicate(d.kind).to_owned(),
-                    clears_on: "DiscrepancyClosed".to_owned(),
-                },
+                format!("D-{}", d.id.as_u64()),
+                (kind, discrepancy_predicate(d.kind), "DiscrepancyClosed"),
             );
         }
     }
     for u in &units {
-        if u.holding_breach.is_some() {
-            let id = format!("HOLDING-U-{}", u.unit.as_u64());
-            holds.insert(id.clone(), HoldItem {
-                kind: HoldKind::Interlock,
+        if let Some(id) = tag_recheck_id(u) {
+            holds.insert(
                 id,
-                predicate: "clock_breach".to_owned(),
-                clears_on: "no Sim clearance available".to_owned(),
-            });
+                (HoldKind::Interlock, "identity_token_mismatch", "IdentityVerified(stage 2)"),
+            );
+        }
+        if u.holding_breach.is_some() {
+            holds.insert(
+                format!("HOLDING-U-{}", u.unit.as_u64()),
+                (HoldKind::Interlock, "clock_breach", "no Sim clearance available"),
+            );
         }
         if let CustodyState::CustodyUnknown { investigation, .. } = &u.custody {
-            let id = format!("D-{}", investigation.as_u64());
             holds.insert(
-                id.clone(),
-                HoldItem {
-                    kind: HoldKind::CustodyUnknown,
-                    id,
-                    predicate: "custody_unknown".to_owned(),
-                    clears_on: "DiscrepancyClosed".to_owned(),
-                },
+                format!("D-{}", investigation.as_u64()),
+                (HoldKind::CustodyUnknown, "custody_unknown", "DiscrepancyClosed"),
             );
         }
     }
     for case in cases {
         for objection in proj.open_objections.get(case).into_iter().flatten() {
-            let id = format!("O-{}", objection.as_u64());
             holds.insert(
-                id.clone(),
-                HoldItem {
-                    kind: HoldKind::Objection,
-                    id,
-                    predicate: "right_to_control_objection".to_owned(),
-                    clears_on: "ObjectionResolved".to_owned(),
-                },
+                format!("O-{}", objection.as_u64()),
+                (HoldKind::Objection, "right_to_control_objection", "ObjectionResolved"),
             );
         }
     }
-    holds.into_values().collect()
+    holds
+        .into_iter()
+        .map(|(id, (kind, predicate, clears_on))| HoldItem {
+            kind,
+            id,
+            predicate: predicate.to_owned(),
+            clears_on: clears_on.to_owned(),
+        })
+        .collect()
 }
 
 /// Deadlines of the running holding clocks among `units`.

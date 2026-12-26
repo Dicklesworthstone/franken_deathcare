@@ -4,7 +4,7 @@
 //! it. The board is static: it renders one ledger anchor, and `case board --live` arrives at M1.
 //! `--site` keeps one site. `--focus clocks` keeps cases with a running clock, and `--focus custody`
 //! keeps cases that cannot move on: a transfer without its countersignature, unknown custody, an
-//! open discrepancy or an open objection. Neither filter changes what a kept row says.
+//! observed tag conflict, holding breach, open discrepancy or open objection.
 //!
 //! The order depends only on the registers, so it is the same on every page of one anchor. Holds
 //! and deadlines at the top of the envelope cover every case the filters keep, not only the page.
@@ -85,7 +85,7 @@ impl BoardRow<'_> {
     }
 }
 
-/// Cases with an open discrepancy, unknown custody, an open objection or a pending transfer.
+/// The custody filter includes recorded interlocks even before a discrepancy is named.
 fn blocked(proj: &WorldRegisterProjection) -> BTreeSet<ProviderCaseId> {
     let of_unit = |unit: &RemainsUnitId| proj.units.get(unit).map(|u| u.provider_case);
     let mut out: BTreeSet<_> = proj
@@ -99,6 +99,7 @@ fn blocked(proj: &WorldRegisterProjection) -> BTreeSet<ProviderCaseId> {
             .values()
             .filter(|u| {
                 u.holding_breach.is_some()
+                    || u.requires_tag_recheck()
                     || matches!(
                         u.custody,
                         CustodyState::InTransfer { .. } | CustodyState::CustodyUnknown { .. }

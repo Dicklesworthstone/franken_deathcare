@@ -1720,6 +1720,88 @@ impl HoldingBreach {
     }
 }
 
+/// A reader can contradict a token before anyone assigns a discrepancy ID.
+/// Keep the whole interval so a later act cannot be backdated into the gap.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct TagConflict {
+    first: DcInstant,
+    last: DcInstant,
+    cleared_by: Option<(DcInstant, Digest32)>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+struct TagHistory {
+    /// Prior bindings in physical order, each ending at the given instant.
+    retired: Vec<(DcInstant, TagDigest)>,
+    /// Matching reads still subject to a late report of a container change.
+    current_reads: BTreeSet<DcInstant>,
+    /// First witness at each instant, including those on earlier containers.
+    scans: BTreeMap<DcInstant, Digest32>,
+    conflicts: Vec<TagConflict>,
+}
+
+impl TagHistory {
+    fn conflict(&mut self, first: DcInstant, last: DcInstant) {
+        if let Some(open) = self.conflicts.last_mut().filter(|c| c.cleared_by.is_none()) {
+            open.first = open.first.min(first);
+            open.last = open.last.max(last);
+        } else {
+            self.conflicts.push(TagConflict {
+                first,
+                last,
+                cleared_by: None,
+            });
+        }
+    }
+
+    fn observe(&mut self, current: TagDigest, observed: TagDigest, at: DcInstant) {
+        let index = self.retired.partition_point(|(end, _)| *end <= at);
+        let expected = self.retired.get(index).map_or(current, |&(_, tag)| tag);
+        if expected != observed {
+            self.conflict(at, at);
+        } else if index == self.retired.len() {
+            self.current_reads.insert(at);
+        }
+    }
+
+    fn replace(&mut self, old: TagDigest, new: TagDigest, at: DcInstant) {
+        // At a tie the read already in the log preceded the replacement.
+        self.retired.push((at, old));
+        self.current_reads.retain(|read| *read > at);
+        if old != new {
+            if let (Some(&first), Some(&last)) =
+                (self.current_reads.first(), self.current_reads.last())
+            {
+                self.conflict(first, last);
+            }
+            self.current_reads.clear();
+        }
+    }
+
+    fn verify(&mut self, at: DcInstant, act: Digest32) {
+        // An older scan remains admissible evidence of its own instant. It
+        // cannot resolve a later reading, even if it was appended afterwards.
+        if let Some((current, earlier)) = self.conflicts.split_last_mut()
+            && current.cleared_by.is_none()
+            && at >= current.last
+            && !self.scans.values().any(|&prior| prior == act)
+            && !earlier
+                .iter()
+                .any(|c| c.cleared_by.is_some_and(|(_, prior)| prior == act))
+        {
+            current.cleared_by = Some((at, act));
+        }
+        self.scans.entry(at).or_insert(act);
+    }
+
+    fn blocks_at(&self, at: DcInstant) -> bool {
+        self.conflicts.iter().any(|c| {
+            c.cleared_by
+                .is_none_or(|(end, _)| c.first <= at && at < end)
+        })
+    }
+}
+
 /// Projected state of one physical remains unit (`CELL-CUST`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProjectedRemainsUnit {
@@ -1744,6 +1826,8 @@ pub struct ProjectedRemainsUnit {
     container_changed_at: Option<DcInstant>,
     /// Earliest qualifying scan for this container and its opaque act reference.
     stage2_evidence: Option<(DcInstant, Digest32)>,
+    /// Decision evidence reconstructed from the log, outside frozen v1–v6 summaries.
+    tag_history: TagHistory,
     pub custody: CustodyState,
     pub observation_count: u64,
     pub observation_mismatches: u64,
@@ -1751,6 +1835,16 @@ pub struct ProjectedRemainsUnit {
 }
 
 impl ProjectedRemainsUnit {
+    /// An observed token conflict still needs a new stage-2 match (§27.8).
+    /// A separately recorded identity discrepancy has its own closure.
+    #[must_use]
+    pub fn requires_tag_recheck(&self) -> bool {
+        self.tag_history
+            .conflicts
+            .last()
+            .is_some_and(|c| c.cleared_by.is_none())
+    }
+
     fn breach_at(
         &self,
         at: DcInstant,
@@ -1877,6 +1971,13 @@ pub struct ProjectedDiscrepancy {
 }
 
 impl ProjectedDiscrepancy {
+    fn blocks_at(&self, at: DcInstant) -> bool {
+        self.closed_by_act.is_none()
+            || self
+                .closed_at
+                .is_none_or(|closed| self.opened_at <= at && at < closed)
+    }
+
     fn blocks_identity(&self) -> bool {
         matches!(
             self.kind,
@@ -2168,6 +2269,11 @@ pub struct WorldRegisterProjection {
     pub applied_per_cell: BTreeMap<RegisterCellKind, u64>,
 }
 
+enum IrreversibleStep {
+    Lineage,
+    Disposition,
+}
+
 impl WorldRegisterProjection {
     /// Compare the complete in-process projections. Return only the first
     /// disagreeing cell in wire order, never a value from the private rows.
@@ -2383,6 +2489,7 @@ impl WorldRegisterProjection {
         &self,
         target: &ProjectedRemainsUnit,
         at: DcInstant,
+        step: IrreversibleStep,
     ) -> Result<(), RegisterRefusal> {
         let provider_case = target.provider_case;
         if let Some(objection_id) = self.open_objection(provider_case).or_else(|| {
@@ -2403,31 +2510,46 @@ impl WorldRegisterProjection {
             .discrepancies
             .values()
             .filter(|d| {
-                (d.closed_by_act.is_none()
-                    || d.closed_at
-                        .is_none_or(|closed| d.opened_at <= at && at < closed))
+                d.blocks_at(at)
                     && self
                         .units
                         .get(&d.unit)
                         .is_some_and(|u| u.provider_case == provider_case)
             })
             .min_by_key(|d| (!d.blocks_identity(), d.id));
-        let Some(d) = hold else {
-            return Ok(());
-        };
-        if d.blocks_identity() {
-            return Err(RegisterRefusal::OpenIdentityDiscrepancy {
-                unit: d.unit,
-                discrepancy_id: d.id,
+        if let Some(d) = hold {
+            if d.blocks_identity() {
+                return Err(RegisterRefusal::OpenIdentityDiscrepancy {
+                    unit: d.unit,
+                    discrepancy_id: d.id,
+                });
+            }
+            return Err(RegisterRefusal::DispositionPreconditionIndeterminate {
+                unit: target.unit,
+                detail: format!(
+                    "open {:?} discrepancy {} on case unit {}",
+                    d.kind, d.id, d.unit
+                ),
             });
         }
-        Err(RegisterRefusal::DispositionPreconditionIndeterminate {
-            unit: target.unit,
-            detail: format!(
-                "open {:?} discrepancy {} on case unit {}",
-                d.kind, d.id, d.unit
-            ),
-        })
+        // Keep the existing named holds and missing-scan refusals first.
+        // No discrepancy ID is needed to stop a release on contrary evidence.
+        if matches!(step, IrreversibleStep::Disposition) {
+            target.require_stage2_at(at)?;
+        }
+        if let Some(source) = self
+            .units
+            .values()
+            .find(|u| u.provider_case == provider_case && u.tag_history.blocks_at(at))
+        {
+            return Err(RegisterRefusal::IdentityChainBroken {
+                detail: format!(
+                    "observed tag conflict requires stage-2 recheck on {}",
+                    source.unit
+                ),
+            });
+        }
+        Ok(())
     }
 
     /// Return the first open right-to-control objection on `provider_case`, if any (`G-OBJECTION`).
@@ -2915,7 +3037,7 @@ impl WorldRegisterProjection {
             }
             oldest_ambient = oldest_ambient.into_iter().chain(*input_ambient).min();
         }
-        self.check_irreversible_holds(primary, at)?;
+        self.check_irreversible_holds(primary, at, IrreversibleStep::Lineage)?;
         // Check every input, including the first and single-input transforms.
         // Exposure starts at the oldest ambient input, but a new output
         // cannot exist until the newest input is available.
@@ -3036,7 +3158,7 @@ impl WorldRegisterProjection {
                         detail: "cannot split a unit while a bilateral handoff is open".to_owned(),
                     });
                 }
-                self.check_irreversible_holds(&parent_unit, *at)?;
+                self.check_irreversible_holds(&parent_unit, *at, IrreversibleStep::Lineage)?;
                 parent_unit.require_lineage_input_at(*at)?;
                 let (holder, location, ambient_since) = match &parent_unit.custody {
                     CustodyState::InCustody {
@@ -3089,6 +3211,7 @@ impl WorldRegisterProjection {
                             stage2_verified: false,
                             container_changed_at: None,
                             stage2_evidence: None,
+                            tag_history: TagHistory::default(),
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
                                 location,
@@ -3206,6 +3329,7 @@ impl WorldRegisterProjection {
                             stage2_verified: false,
                             container_changed_at: None,
                             stage2_evidence: None,
+                            tag_history: TagHistory::default(),
                             custody: CustodyState::InCustody {
                                 holder: holder.clone(),
                                 location,
@@ -3300,6 +3424,7 @@ impl WorldRegisterProjection {
                         stage2_verified: false,
                         container_changed_at: None,
                         stage2_evidence: None,
+                        tag_history: TagHistory::default(),
                         custody: CustodyState::InCustody {
                             holder,
                             location,
@@ -3402,6 +3527,7 @@ impl WorldRegisterProjection {
                 u.require_physical_at(*at)?;
                 u.require_timely(*at, DEFAULT_HOLDING_CLOCK_LIMIT_HOURS)?;
                 let u_mut = self.units.get_mut(unit).expect("checked");
+                u_mut.tag_history.replace(u_mut.tag, *new_tag, *at);
                 u_mut.container_id = Some(*to_container);
                 u_mut.container_changed_at = Some(*at);
                 u_mut.tag = *new_tag;
@@ -3664,10 +3790,12 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                if let Some(disc) = self.open_blocking_discrepancy(*unit) {
+                if let Some(disc) = self.discrepancies.values().find(|d| {
+                    d.unit == *unit && d.blocks_identity() && d.blocks_at(*at)
+                }) {
                     return Err(RegisterRefusal::OpenIdentityDiscrepancy {
                         unit: *unit,
-                        discrepancy_id: disc,
+                        discrepancy_id: disc.id,
                     });
                 }
                 if *at < u.current_container_since() {
@@ -3686,6 +3814,7 @@ impl WorldRegisterProjection {
                 if current.stage2_evidence.is_none_or(|(scan, _)| *at < scan) {
                     current.stage2_evidence = Some((*at, *act_ref));
                 }
+                current.tag_history.verify(*at, *act_ref);
                 current.stage2_verified = true;
                 Ok("custody_stage2_identity_verified")
             }
@@ -3987,8 +4116,7 @@ impl WorldRegisterProjection {
                         ),
                     });
                 }
-                self.check_irreversible_holds(&u, *at)?;
-                u.require_stage2_at(*at)?;
+                self.check_irreversible_holds(&u, *at, IrreversibleStep::Disposition)?;
                 if let Some(expected_dest) = u.destination_digest
                     && expected_dest != *destination_digest
                 {
@@ -4031,8 +4159,7 @@ impl WorldRegisterProjection {
                         detail: format!("interment TagDigest mismatch on {unit}"),
                     });
                 }
-                self.check_irreversible_holds(&u, *at)?;
-                u.require_stage2_at(*at)?;
+                self.check_irreversible_holds(&u, *at, IrreversibleStep::Disposition)?;
                 u.require_physical_at(*at)?;
                 u.require_timely(*at, *holding_limit_hours)?;
                 self.units.get_mut(unit).expect("checked")
@@ -4040,13 +4167,16 @@ impl WorldRegisterProjection {
                 Ok("custody_unit_interred")
             }
             CustodyEvent::RecordObservation {
-                unit, observed_tag, ..
+                unit, observed_tag, at, ..
             } => {
                 let u = self.units.get_mut(unit).ok_or_else(|| {
                     RegisterRefusal::LineageIncomplete {
                         detail: format!("observation cites unknown unit {unit}"),
                     }
                 })?;
+                u.tag_history.observe(u.tag, *observed_tag, *at);
+                // Frozen counts compare against the tag at append. The interlock
+                // above uses the tag bound at the time of the reading.
                 u.observation_count = u.observation_count.saturating_add(1);
                 if u.tag != *observed_tag {
                     u.observation_mismatches = u.observation_mismatches.saturating_add(1);
@@ -4142,6 +4272,7 @@ impl WorldRegisterProjection {
                 stage2_verified: false,
                 container_changed_at: None,
                 stage2_evidence: None,
+                tag_history: TagHistory::default(),
                 custody: CustodyState::InCustody {
                     holder,
                     location,
