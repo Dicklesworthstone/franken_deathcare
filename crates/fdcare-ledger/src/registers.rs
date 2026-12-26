@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fmt;
 
-use fdcare_core::ids::{ContractId, Digest32, TenantId, WorldKind};
+use fdcare_core::ids::{ContractId, Digest32, RemainsUnitId, TenantId, WorldKind};
 use fdcare_core::kernelctl::{DeterminismClass, KernelId};
 use fdcare_core::lift::hash::Blake3;
 use fdcare_world::registers::{
@@ -708,6 +708,48 @@ struct StagedReplayEntry {
     payload: RegisterPayload,
 }
 
+/// The projection retains the first witness at each instant. The journal also
+/// records other confirmations at that instant. None can be presented again
+/// as fresh evidence after a conflicting reading on the same unit.
+#[derive(Default)]
+struct RegisterPreview {
+    state: WorldRegisterProjection,
+    stage2_acts: BTreeSet<(RemainsUnitId, Digest32)>,
+}
+
+impl RegisterPreview {
+    /// Consume the preview so that a failed check cannot advance either part.
+    fn apply(
+        mut self,
+        payload: &RegisterPayload,
+        fold: impl FnOnce(&mut WorldRegisterProjection) -> Result<Digest32, RegisterRefusal>,
+    ) -> Result<Self, RegisterRefusal> {
+        let pending = |state: &WorldRegisterProjection, unit: &RemainsUnitId| {
+            state.units.get(unit).is_some_and(|u| u.requires_tag_recheck())
+        };
+        let repeated = match payload {
+            RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+                unit, act_ref, ..
+            }) => {
+                let fresh = self.stage2_acts.insert((*unit, *act_ref));
+                (!fresh && pending(&self.state, unit)).then_some(*unit)
+            }
+            _ => None,
+        };
+        // Let the register evaluate named holds and chronology first. A
+        // redundant confirmation that leaves the hold intact remains valid.
+        fold(&mut self.state)?;
+        if let Some(unit) = repeated
+            && !pending(&self.state, &unit)
+        {
+            return Err(RegisterRefusal::IdentityChainBroken {
+                detail: format!("a prior stage-2 act cannot clear a later tag conflict on {unit}"),
+            });
+        }
+        Ok(self)
+    }
+}
+
 /// Unified [`ReplayKernel`] that consumes records across all five BD-049 register cells during
 /// [`replay_at_anchor`], linearizes them by `CELL-OPJ` sequence (`(opj_seq, priority, cell_seq)`),
 /// and rebuilds the complete [`WorldRegisterProjection`].
@@ -945,16 +987,23 @@ impl FiveRegisterReplayKernel {
     /// Sort staged records strictly by `CELL-OPJ` linearization order and fold every record into
     /// a fresh [`WorldRegisterProjection`].
     pub fn rebuild_projection(&self) -> Result<WorldRegisterProjection, RegisterLedgerError> {
+        Ok(self.rebuild_preview()?.state)
+    }
+
+    fn rebuild_preview(&self) -> Result<RegisterPreview, RegisterLedgerError> {
         let ordered = self.ordered_entries()?;
         self.validate_publications(&ordered)?;
-        let mut proj = WorldRegisterProjection::new();
+        let mut preview = RegisterPreview::default();
         let mut prior = BTreeMap::new();
         let mut sink = NoopRegisterTraceSink;
         for operation in ordered.chunk_by(|a, b| a.opj_seq == b.opj_seq) {
             for entry in operation {
                 check_registration_time(self.world, &entry.payload, &entry.record.recorded)?;
-                self.check_deposit_reads(entry, &prior, &proj)?;
-                proj.apply_payload(&entry.payload, &mut sink)
+                self.check_deposit_reads(entry, &prior, &preview.state)?;
+                preview = preview
+                    .apply(&entry.payload, |state| {
+                        state.apply_payload(&entry.payload, &mut sink)
+                    })
                     .map_err(|mut err| {
                         // Reporting the authenticated location allows a historical violation
                         // to be found without reordering or modifying the source ledger.
@@ -974,12 +1023,15 @@ impl FiveRegisterReplayKernel {
                         err
                     })?;
             }
-            validate_interment_bindings(&proj, operation.iter().map(|entry| &entry.payload))?;
+            validate_interment_bindings(
+                &preview.state,
+                operation.iter().map(|entry| &entry.payload),
+            )?;
             for entry in operation {
                 prior.insert(entry.record.cell, (entry.cell_seq, entry.record_digest));
             }
         }
-        Ok(proj)
+        Ok(preview)
     }
 }
 
@@ -1144,6 +1196,23 @@ impl RegisterLedgerEngine {
         as_of: &Anchor,
         sink: &mut dyn TraceSink,
     ) -> Result<(ReplayResult, ProjectionView<WorldRegisterProjection>), RegisterLedgerError> {
+        let (result, preview) = self.replay_preview(store, as_of, sink)?;
+        let view = ProjectionView {
+            projection_name: "five_register_world_projection".to_owned(),
+            state: preview.state,
+            high_water_mark: result.high_water_mark.clone(),
+            anchor_ref: result.anchor_ref,
+            output_digest: result.combined_digest,
+        };
+        Ok((result, view))
+    }
+
+    fn replay_preview<S: Store>(
+        &self,
+        store: &mut S,
+        as_of: &Anchor,
+        sink: &mut dyn TraceSink,
+    ) -> Result<(ReplayResult, RegisterPreview), RegisterLedgerError> {
         let mut k_cust = SingleCellRegisterKernel::new(RegisterCellKind::Custody);
         let mut k_case = SingleCellRegisterKernel::new(RegisterCellKind::Case);
         let mut k_space = SingleCellRegisterKernel::new(RegisterCellKind::Space);
@@ -1167,15 +1236,7 @@ impl RegisterLedgerEngine {
             ],
             sink,
         )?;
-        let projection = k_five.rebuild_projection()?;
-        let view = ProjectionView {
-            projection_name: "five_register_world_projection".to_owned(),
-            state: projection,
-            high_water_mark: result.high_water_mark.clone(),
-            anchor_ref: result.anchor_ref,
-            output_digest: result.combined_digest,
-        };
-        Ok((result, view))
+        Ok((result, k_five.rebuild_preview()?))
     }
 
     /// Execute two independent cold replays at `as_of` and verify bit-identical equality across
@@ -1327,18 +1388,19 @@ impl RegisterLedgerEngine {
             sink,
             |store, req, sink| {
                 let anchor = self.snapshot_anchor(store, sink)?;
-                let (_, view) = self.replay_at_anchor(store, &anchor, sink)?;
-                let mut candidate = view.state;
+                let (_, mut candidate) = self.replay_preview(store, &anchor, sink)?;
                 for (&idx, write) in sorted_indices.iter().zip(&req.writes) {
                     let payload = &payloads[idx];
                     check_registration_time(Some(self.world), payload, &write.recorded)?;
-                    candidate.apply_canonical_bytes(
-                        payload.cell_kind(),
-                        &write.body_bytes,
-                        &mut NoopRegisterTraceSink,
-                    )?;
+                    candidate = candidate.apply(payload, |state| {
+                        state.apply_canonical_bytes(
+                            payload.cell_kind(),
+                            &write.body_bytes,
+                            &mut NoopRegisterTraceSink,
+                        )
+                    })?;
                 }
-                validate_interment_bindings(&candidate, payloads)?;
+                validate_interment_bindings(&candidate.state, payloads)?;
                 Ok(None)
             },
         )

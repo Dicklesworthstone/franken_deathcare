@@ -5155,6 +5155,8 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/successor_reopened_prefixes", JsonValue::Int(4)))
         .and_then(|e| e.with_json_path("/observed_tag_code", JsonValue::Int(121)))
         .and_then(|e| e.with_json_path("/observed_tag_exit", JsonValue::Int(3)))
+        .and_then(|e| e.with_json_path("/reused_confirmation_code", JsonValue::Int(121)))
+        .and_then(|e| e.with_json_path("/reused_confirmation_exit", JsonValue::Int(3)))
         .and_then(|e| e.with_json_path("/observed_tag_held_bays", JsonValue::Int(2)))
         .and_then(|e| e.with_json_path("/observed_tag_released_bays", JsonValue::Int(1)))
         .and_then(|e| e.with_json_path("/receive_replayed", JsonValue::Bool(true)))

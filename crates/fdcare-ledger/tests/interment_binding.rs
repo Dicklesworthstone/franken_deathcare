@@ -5,8 +5,8 @@
 #![forbid(unsafe_code)]
 
 use fdcare_core::ids::{
-    CaseId, Digest32, OperatorId, RemainsUnitId, ResourceId, RightId, RoleId, SectionId, SiteId,
-    SpaceId, TagDigest, TenantDecedentKey, TenantId, TenantPartyKey, WorldKind,
+    CaseId, Digest32, DiscrepancyId, OperatorId, RemainsUnitId, ResourceId, RightId, RoleId,
+    SectionId, SiteId, SpaceId, TagDigest, TenantDecedentKey, TenantId, TenantPartyKey, WorldKind,
 };
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::ledger::{
@@ -18,8 +18,8 @@ use fdcare_ledger::registers::{
     FIVE_REGISTER_CELLS, RegisterLedgerEngine, cell_id_for_register, metadata_for_register_payload,
 };
 use fdcare_world::registers::{
-    CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, LineageEventId,
-    ProviderCaseId, RegisterPayload, RemainsForm, SpaceEvent, WorldRegisterProjection,
+    CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
+    LineageEventId, ProviderCaseId, RegisterPayload, RemainsForm, SpaceEvent, WorldRegisterProjection,
 };
 
 fn tenant() -> TenantId {
@@ -308,6 +308,133 @@ impl Scenario {
             .expect_err("authenticated bytes cannot bypass domain binding");
         assert_eq!(error.code(), 121);
         assert_eq!(error.exit_code(), 3);
+    }
+}
+
+fn confirmation(id: u64, witness: u8, hour: i64) -> RegisterPayload {
+    RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+        unit: RemainsUnitId::mint(id),
+        tag: tag(id),
+        act_ref: Digest32::blake3(&[b'V', witness]),
+        at: time(hour),
+    })
+}
+
+fn conflicting_observation(hour: i64) -> RegisterPayload {
+    RegisterPayload::Custody(CustodyEvent::RecordObservation {
+        unit: RemainsUnitId::mint(1),
+        observed_tag: tag(2),
+        observed_location: CustodyLocation {
+            site: SiteId::mint(1),
+            bay: ResourceId::mint(1),
+            refrigerated: true,
+        },
+        reading_digest: Digest32::blake3(b"sim-bay-1"),
+        at: time(hour),
+    })
+}
+
+#[test]
+fn all_tied_stage2_acts_are_spent_before_a_later_tag_conflict() {
+    let unit = RemainsUnitId::mint(1);
+    for hour in [1, 2] {
+        let mut s = Scenario::ready();
+        let confirmed = s.anchor();
+        let prefix = s.replay(&confirmed);
+        // Each unit already has its first witness at hour one. Repeating
+        // a confirmation is harmless until it purports to resolve a hold.
+        s.commit(
+            "confirm",
+            &[
+                confirmation(1, 2, 1),
+                confirmation(1, 3, 1),
+                confirmation(1, 3, 1),
+                confirmation(2, 4, 1),
+                conflicting_observation(hour),
+            ],
+            2,
+        );
+        let held = s.anchor();
+        let pending = s.replay(&held);
+        assert!(pending.units[&unit].requires_tag_recheck());
+        assert_eq!(pending.units[&unit].custody, prefix.units[&unit].custody);
+        for witness in [2, 3] {
+            for at in hour..=2 {
+                let reused = confirmation(1, witness, at);
+                s.assert_refused_without_writes(std::slice::from_ref(&reused), 121);
+                let [burial, occupancy] = pair(1, 1, 0);
+                s.assert_refused_without_writes(&[reused, burial, occupancy], 121);
+            }
+        }
+        let mut named = s.clone();
+        named.commit(
+            "investigate",
+            &[RegisterPayload::Custody(CustodyEvent::OpenDiscrepancy {
+                discrepancy_id: DiscrepancyId::mint(1),
+                kind: DiscrepancyKind::IdentityMismatch,
+                unit,
+                at: time(hour),
+            })],
+            2,
+        );
+        named.assert_refused_without_writes(&[confirmation(1, 2, 2)], 129);
+
+        // A reference used on another unit cannot suppress this unit's
+        // first use. Retry the refused operation and read both older cuts.
+        let [burial, occupancy] = pair(1, 1, 0);
+        s.commit(
+            "refused-interment",
+            &[confirmation(1, 4, hour), burial, occupancy],
+            2,
+        );
+        let end = s.anchor();
+        let after = s.replay(&end);
+        assert!(!after.units[&unit].requires_tag_recheck());
+        assert_eq!(
+            after.units[&unit].custody,
+            CustodyState::Interred { space: space(1) }
+        );
+        assert_eq!(s.replay(&held), pending);
+        assert_eq!(s.replay(&confirmed), prefix);
+    }
+}
+
+#[test]
+fn a_tied_witness_cannot_be_recycled_within_one_operation_or_on_import() {
+    let earlier = [confirmation(1, 2, 1), conflicting_observation(2)];
+    for split in 0..=earlier.len() {
+        let mut s = Scenario::ready();
+        let (prefix, remaining) = earlier.split_at(split);
+        if !prefix.is_empty() {
+            s.commit("prefix", prefix, 2);
+        }
+        let operation = |witness| {
+            remaining
+                .iter()
+                .cloned()
+                .chain([confirmation(1, witness, 2)])
+                .chain(pair(1, 1, 0))
+                .collect::<Vec<_>>()
+        };
+        let cut = s.anchor();
+        let before = s.replay(&cut);
+        let recycled = operation(2);
+        s.assert_refused_without_writes(&recycled, 121);
+        let mut imported = s.clone();
+        imported.raw_operation("import", &recycled, &[]);
+        let segments = imported.segments();
+        imported.assert_authenticated_replay_refused();
+        assert_eq!(imported.segments(), segments);
+        assert_eq!(imported.replay(&cut), before);
+
+        s.commit("refused-interment", &operation(3), 2);
+        let end = s.anchor();
+        let after = s.replay(&end);
+        assert_eq!(
+            after.units[&RemainsUnitId::mint(1)].custody,
+            CustodyState::Interred { space: space(1) }
+        );
+        assert_eq!(s.replay(&cut), before);
     }
 }
 

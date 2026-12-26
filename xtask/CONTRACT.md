@@ -288,9 +288,11 @@
     handoff must refuse 126 without changing the journal, occupancy or case link.
     Correcting the ID permits the same operation to commit. A retransmission on
     a new store handle must return its original receipt without advancing a head.
-    The same Sim store then records a stage-2 check followed by a conflicting reader
-    observation. The reopened ledger must refuse release with 121 and exit 3 before
-    any discrepancy is named. Every file stays unchanged. A fresh check and release
+    The same Sim store then records two distinct stage-2 checks at the same instant
+    followed by a conflicting reader observation. The reopened ledger must refuse
+    release with 121 and exit 3 before any discrepancy is named. Reusing the second
+    confirmation at a later time to clear the conflict must also refuse with 121 and
+    exit 3. Every file stays unchanged after both refusals. A fresh check and release
     under the refused operation ID must succeed together. Cold replay at the two
     recorded anchors must recover two occupied bays before release and one afterwards.
     The 120 trial compares one signed unit with the two refrigerated units in the

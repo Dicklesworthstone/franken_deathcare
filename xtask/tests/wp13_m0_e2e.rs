@@ -281,6 +281,8 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
         ("/successor_reopened_prefixes", 4),
         ("/observed_tag_code", 121),
         ("/observed_tag_exit", 3),
+        ("/reused_confirmation_code", 121),
+        ("/reused_confirmation_exit", 3),
         ("/observed_tag_held_bays", 2),
         ("/observed_tag_released_bays", 1),
     ] {

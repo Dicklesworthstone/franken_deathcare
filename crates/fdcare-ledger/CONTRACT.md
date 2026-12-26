@@ -153,6 +153,11 @@
       An unreadable plan refuses 235 at its journal sequence.
       Historical reuse of a custody leg refuses 126 at the offending register
       sequence and body digest. Earlier valid prefixes remain readable.
+    - Submission and five-register replay track every stage-2 act reference per
+      unit in journal order, including confirmations tied with the first witness
+      at one instant. A prior reference cannot clear a later tag conflict (121).
+      A repeat that leaves a hold intact remains admissible. The projection keeps
+      its first witness and the authenticated records supply the complete history.
     - Paired interment also requires a right effective at the physical instant and
       its exact unit and stage-2 tag in the occupied slot. A late registration
       cannot supply missing legal time. Cold replay reports the source cell,

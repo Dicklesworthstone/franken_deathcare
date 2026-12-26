@@ -2418,6 +2418,7 @@ struct SuccessorTrial {
 
 struct TagTrial {
     refused: RegisterLedgerError,
+    reused_confirmation: RegisterLedgerError,
     prior_bays: u32,
     final_bays: u32,
     held_anchor: Digest32,
@@ -2442,11 +2443,11 @@ fn check_tag_recheck(
         return Err("the two intake tags must differ".into());
     }
     let base = current.custody_since.as_micros();
-    let scan = |offset: u8| {
+    let scan = |witness: u8, offset: u8| {
         RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
             unit,
             tag: current.tag,
-            act_ref: sim_digest(b"wp13-stage2-recheck", seed, u64::from(offset)),
+            act_ref: sim_digest(b"wp13-stage2-recheck", seed, u64::from(witness)),
             at: DcInstant::from_micros(base + i64::from(offset)),
         })
     };
@@ -2466,7 +2467,13 @@ fn check_tag_recheck(
     let mut sink = NoopTraceSink;
     let mut store = open()?;
     let mut writer = engine();
-    writer.commit_batch(&mut store, op(6), &[scan(1), read], recorded(6), &mut sink)?;
+    writer.commit_batch(
+        &mut store,
+        op(6),
+        &[scan(1, 1), scan(2, 1), read],
+        recorded(6),
+        &mut sink,
+    )?;
     let held = writer.snapshot_anchor(&mut store, &mut sink)?;
     drop(store);
 
@@ -2507,10 +2514,28 @@ fn check_tag_recheck(
     {
         return Err("wrong tag refusal or changed register files".into());
     }
+    // The second confirmation is in the committed ledger even though the
+    // first one supplied the witness at this instant in the projection.
+    let reused_confirmation = writer
+        .commit_batch(
+            &mut reopened,
+            op(7),
+            &[scan(2, 3), release.clone()],
+            recorded(7),
+            &mut sink,
+        )
+        .err()
+        .ok_or("a recycled tied confirmation cleared the tag conflict")?;
+    if (reused_confirmation.code(), reused_confirmation.exit_code()) != (121, 3)
+        || writer.snapshot_anchor(&mut reopened, &mut sink)? != held
+        || cohort_store_files(root, RECIPIENT)? != files
+    {
+        return Err("recycled confirmation changed files or gave the wrong refusal".into());
+    }
     writer.commit_batch(
         &mut reopened,
         op(7),
-        &[scan(3), release],
+        &[scan(3, 3), release],
         recorded(7),
         &mut sink,
     )?;
@@ -2537,6 +2562,7 @@ fn check_tag_recheck(
     }
     Ok(TagTrial {
         refused,
+        reused_confirmation,
         prior_bays,
         final_bays,
         held_anchor: before.anchor_ref.as_digest(),
@@ -3484,6 +3510,8 @@ fn step_bd050_custody(
 \"successor_digest_v3\":\"{}\",\
 \"observed_tag_code\":{},\
 \"observed_tag_exit\":{},\
+\"reused_confirmation_code\":{},\
+\"reused_confirmation_exit\":{},\
 \"observed_tag_held_bays\":{},\
 \"observed_tag_released_bays\":{},\
 \"observed_tag_held_anchor\":\"{}\",\
@@ -3545,6 +3573,8 @@ fn step_bd050_custody(
         successor.digest.to_hex(),
         successor.tag.refused.code(),
         successor.tag.refused.exit_code(),
+        successor.tag.reused_confirmation.code(),
+        successor.tag.reused_confirmation.exit_code(),
         successor.tag.prior_bays,
         successor.tag.final_bays,
         successor.tag.held_anchor.to_hex(),
@@ -6959,6 +6989,8 @@ mod tests {
         assert_eq!(json_u64(&handoff, "successor_reopened_prefixes"), Some(4));
         assert_eq!(json_u64(&handoff, "observed_tag_code"), Some(121));
         assert_eq!(json_u64(&handoff, "observed_tag_exit"), Some(3));
+        assert_eq!(json_u64(&handoff, "reused_confirmation_code"), Some(121));
+        assert_eq!(json_u64(&handoff, "reused_confirmation_exit"), Some(3));
         assert_eq!(json_u64(&handoff, "observed_tag_held_bays"), Some(2));
         assert_eq!(json_u64(&handoff, "observed_tag_released_bays"), Some(1));
         let held = json_str(&handoff, "observed_tag_held_anchor").unwrap();
