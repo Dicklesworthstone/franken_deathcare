@@ -6,7 +6,7 @@
   font-display: swap;
 }
 @font-face {
-  font-family: "Source Serif";
+  font-family: "FDC Serif";
   src: url(/fonts/serif-italic.woff2) format("woff2");
   font-style: italic;
   font-weight: 200 900;
@@ -55,7 +55,7 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Source Serif Fallback";
+  font-family: "FDC Serif Fallback";
   src: local("Georgia Italic"), local("Georgia-Italic");
   font-style: italic;
   font-weight: 200 900;
@@ -96,7 +96,7 @@
   --c: var(--flame);
   --candle: linear-gradient(100deg, #ffe6b8 0%, #f9c061 42%, #f28f5f 100%);
   --sans: Inter, "Inter Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --serif: "Source Serif", "Source Serif Fallback", "Iowan Old Style", Georgia, serif;
+  --serif: "FDC Serif", "FDC Serif Fallback", "Iowan Old Style", Georgia, serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --gutter: max(clamp(1rem, 4vw, 2.25rem), env(safe-area-inset-left), env(safe-area-inset-right));
   --wide: 84rem;
