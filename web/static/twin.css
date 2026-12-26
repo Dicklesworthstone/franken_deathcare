@@ -473,6 +473,9 @@ html:not(.js) .lab-wait,
 .lab-deck[data-deck="county"] {
   grid-template-columns: minmax(13rem, 20rem) minmax(0, 1fr);
 }
+.lab-set .finder-box {
+  margin-bottom: 0.65rem;
+}
 .lab-set p {
   color: var(--soft);
   font-size: 0.93rem;

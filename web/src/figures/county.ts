@@ -1,5 +1,5 @@
 /** Put a funeral home in any US county: Census deaths and CDC seasons go in, and the project's queueing kernels size its cooler. */
-import { counties, latest, nearest, type Seasons } from "./_counties";
+import { counties, countyPicker, latest, nearest, type Seasons } from "./_counties";
 import { countyLight, lightMap, lightMapSoon } from "./_glow";
 import { $, esc, fit, fmt, kernel, pendingResult, plural, range, seg, soon } from "./lib";
 
@@ -113,8 +113,6 @@ export function view(l: Lever, place: string, deaths: number, season: Seasons[st
 export default async function mount(root: HTMLElement) {
   const map = $(root, ".county-map");
   const canvas = $<HTMLCanvasElement>(map, "canvas");
-  const input = $<HTMLInputElement>(root, "input[role=combobox]");
-  const list = $(root, "[role=listbox]");
   const out = $(root, "[data-out]");
   const loading = pendingResult(root, Promise.all([counties(), kernel(root)]), "Loading the county data and cooler model…");
   const l: Lever = { ...lever };
@@ -129,11 +127,7 @@ export default async function mount(root: HTMLElement) {
   seg(root, "target", (v) => set("target")(Number(v)));
 
   const [data, ask] = await loading.ready;
-  const n = data.names.length;
-  const label = Array.from({ length: n }, (_, i) => `${data.names[i]}, ${data.states[i]}`);
-  const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  const keys = label.map(fold);
-  const rank = Array.from({ length: n }, (_, i) => i).sort((a, b) => latest(data, b) - latest(data, a));
+  const { label, rank, set: showCounty } = countyPicker(root, data, choose);
   let chosen = Math.max(0, label.indexOf(START));
   plan = soon(() => {
     const season = data.seasons[data.states[chosen]!]!;
@@ -227,59 +221,11 @@ export default async function mount(root: HTMLElement) {
   function choose(i: number) {
     chosen = i;
     hover = -1;
-    input.value = label[i]!;
-    shut();
+    showCounty(i);
     draw();
     plan();
   }
 
-  /* ---------- Search ---------- */
-  let matches: number[] = [];
-  let active = 0;
-  const paint = () => {
-    list.innerHTML = matches.map((i, k) => `<li role="option" id="county-${k}" data-i="${i}" aria-selected="${k === active}">${esc(label[i]!)}</li>`).join("");
-    list.hidden = !matches.length;
-    input.setAttribute("aria-expanded", String(!!matches.length));
-    if (matches.length) input.setAttribute("aria-activedescendant", `county-${active}`);
-    else input.removeAttribute("aria-activedescendant");
-  };
-  function shut() {
-    matches = [];
-    paint();
-  }
-  const search = () => {
-    const words = fold(input.value).replace(/[,.]/g, " ").split(/\s+/).filter(Boolean);
-    active = 0;
-    matches = [];
-    if (words.length) {
-      const hits = rank.filter((i) => words.every((q) => keys[i]!.includes(q)));
-      // Names that begin with what was typed come first; larger counties lead within each group.
-      matches = [...hits.filter((i) => keys[i]!.startsWith(words[0]!)), ...hits.filter((i) => !keys[i]!.startsWith(words[0]!))].slice(0, 7);
-    }
-    paint();
-  };
-  input.disabled = false;
-  input.addEventListener("focus", () => input.select());
-  input.addEventListener("input", search);
-  input.addEventListener("blur", () => setTimeout(shut, 120));
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") return shut();
-    if (!matches.length) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      active = (active + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
-      paint();
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      choose(matches[active]!);
-    }
-  });
-  list.addEventListener("pointerdown", (event) => {
-    const item = (event.target as Element).closest<HTMLElement>("[data-i]");
-    if (!item) return;
-    event.preventDefault();
-    choose(Number(item.dataset.i));
-  });
   // Somewhere with enough deaths that the answer isn't always one bay.
   $(root, "[data-any]").addEventListener("click", () => choose(rank[Math.floor(Math.random() * 900)]!));
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import census from "../../data/counties.json";
 import deaths from "../../data/deaths.json";
 import { ask } from "../kernel";
-import type { Seasons } from "./_counties";
+import { countySearch, type Seasons } from "./_counties";
 import { lever, request, view, type Lever, type Plan } from "./county";
 
 const name = census.fields.indexOf("name");
@@ -14,6 +14,33 @@ const rows = census.counties.map((row) => {
   if (!profile || profile.length !== 2 || !profile.every(Number.isFinite)) throw Error("Invalid season for " + region);
   const season: Seasons[string] = [profile[0]!, profile[1]!];
   return { place: `${row[name]}, ${region}`, count: Number(row[last]), season };
+});
+
+const findCounty = countySearch({
+  names: census.counties.map((row) => String(row[name])),
+  states: census.counties.map((row) => String(row[state])),
+}, rows.map((_, i) => i).sort((a, b) => rows[b]!.count - rows[a]!.count));
+
+test("every full county label selects its own row before larger namesakes", () => {
+  expect(rows).toHaveLength(3144);
+  for (const [i, { place }] of rows.entries()) {
+    expect(findCounty(place)[0], place).toBe(i);
+    expect(findCounty(place.replace(",", "").toLowerCase())[0], place).toBe(i);
+  }
+});
+
+test("county search keeps state codes separate from words in the name", () => {
+  const labels = (text: string) => findCounty(text).map((i) => rows[i]!.place);
+  expect(labels("Washington, CO")).toEqual(["Washington County, CO"]);
+  expect(labels("Franklin IN")).toEqual(["Franklin County, IN"]);
+  expect(labels("  dona   ana, nm ")).toEqual(["Doña Ana County, NM"]);
+  expect(labels("st louis, MO").sort()).toEqual(["St. Louis County, MO", "St. Louis city, MO"]);
+  expect(labels("Washington County, ZZ")).toEqual([]);
+  expect(labels(" , ")).toEqual([]);
+  expect(labels("Washington")).toHaveLength(7);
+  expect(labels("Washington")[0]).toBe("Washington County, OR");
+  expect(labels("CO")).toHaveLength(7);
+  expect(labels("CO").every((label) => label.endsWith(", CO"))).toBeTrue();
 });
 
 // Divide the truncated Poisson sum by its last term and sum backwards.

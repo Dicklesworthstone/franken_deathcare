@@ -193,8 +193,13 @@ test("the initial winter preview names its date and never takes input before han
   for (const page of [built.home, readFileSync(join(out, "twin/index.html"), "utf8")]) {
     const lab = page.match(/<figure [^>]*data-fig="lab"[\s\S]*?<\/figure>/)?.[0] ?? "";
     const controls = lab.match(/<(?:button|input) [^>]*>/g) ?? [];
-    expect(controls).toHaveLength(15);
+    expect(controls).toHaveLength(16);
     for (const tag of controls) expect(tag).toContain(" disabled");
+    const picker = controls.filter((tag) => tag.includes('role="combobox"'));
+    expect(picker).toHaveLength(1);
+    expect(picker[0]).toContain('id="closure-q"');
+    expect(picker[0]).toContain('aria-controls="closure-list"');
+    expect(lab).toContain('<ul id="closure-list" role="listbox"');
     const day = controls.find((tag) => tag.includes("data-scrub"));
     expect(day).toContain('value="22"');
     expect(day).toContain('aria-valuetext="Thursday, January 23"');

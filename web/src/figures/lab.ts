@@ -1,7 +1,7 @@
 /** The national twin: play a winter, drop an outage or close a county, then ask for the best recovery. */
 import type { Hazard } from "../client/twin";
 import type { Event, Outcome, Recovery } from "../model/twin";
-import { counties } from "./_counties";
+import { counties, countyPicker } from "./_counties";
 import { afterFrame, spread } from "./_frames";
 import { COLORS, css, Nation } from "./_nation";
 import { ask, open } from "./_twin";
@@ -197,13 +197,23 @@ async function start(root: HTMLElement) {
   await new Promise<void>((go) => whenStill(go));
   const { meta, centers } = country;
   const nation = new Nation({ ...country, fine: meta.fine, grid: meta.grid });
-  const name = places.names.map((n, i) => `${n}, ${places.states[i]}`);
+  const { label: name, set: showCounty } = countyPicker($(root, '[data-deck="county"]'), places, (i) => {
+    if (failed || mode !== "county") return;
+    selectCounty(i);
+    mark();
+    void answer(true);
+  });
   const [lat, lon] = [centers[0].map((v) => v / 100), centers[1].map((v) => v / 100)];
 
   let mode: Mode = "winter";
   let [kind, miles]: [Hazard, number] = ["cold", 40];
   const threshold: Record<Hazard, number> = { cold: 3, snow: 15 };
   let county = name.indexOf("Harris County, TX");
+  showCounty(county);
+  function selectCounty(i: number) {
+    county = i;
+    showCounty(i);
+  }
   let spot = { lat: lat[county]!, lon: lon[county]! };
   let extra = EXTRA;
   let playing = false;
@@ -483,7 +493,7 @@ async function start(root: HTMLElement) {
       if (!button) return;
       const i = Number(button.dataset.worst);
       if (which === "circle") spot = { lat: lat[i]!, lon: lon[i]! };
-      else county = i;
+      else selectCounty(i);
       mark();
       $(lists[which].el, `[data-worst="${i}"]`).focus({ preventScroll: true });
       void answer(true);
@@ -496,7 +506,7 @@ async function start(root: HTMLElement) {
     return nation.place(clamp(e.clientX - box.left, 0, box.width), clamp(e.clientY - box.top, 0, box.height));
   };
   const press = (e: PointerEvent) => {
-    if (mode === "county") county = nearest(place(e));
+    if (mode === "county") selectCounty(nearest(place(e)));
     else spot = place(e);
     mark();
     void answer(true);
