@@ -459,9 +459,19 @@ carries a forecast).
   (`TenantDecedentKey`, `TenantPartyKey`, `AtlasOpaque`, `RegisterId`, or `active` catalog) and
   cross-tenant bridge policy; refuses `246` on sealer-private `WorldDecedentKey`, salts, raw tag
   values, or 64-hex digests without echoing sensitive inputs.
-- `units map` and `money show` stay `proposed`: no M0 claim carries a unit a registered card converts,
-  and no claim representation carries an exact money amount (`INV-MONEY-1`).
-- MCP: `units show`, `units dialect show` and `time show` project in the `extended` profile so the
+- `fdcare units map <claim> --card <id> --dry-run --json`: the claim's interval converted through the one
+  registered definitional card named (`units cards`), in either direction of that card. Each finite bound
+  enters exact arithmetic through a logged `Rounding` and is converted through another, both at 6 places,
+  the lower bound toward negative infinity and the upper toward positive, so the converted interval encloses
+  the claim's; `data.converted.rounding` lists the four rounding audits. It records nothing (`recorded`
+  false) and the claim keeps its unit. Without `--card`, or with a card whose units do not include the
+  claim's, or for a value that is not an interval, it refuses `104` (fix `units cards`); a card is one law,
+  so degF never reaches K through `CONST-DEG-C-TO-K`. An unknown card refuses `346` naming the nearest, and
+  a call without `--dry-run` refuses `346` with the previewing command as its fix, so a later recording
+  form cannot start writing under the same arguments (`dry_run = "required"`).
+- `money show` stays `proposed`: no claim representation `FMT-CLAIM-1` stores carries an exact money
+  amount (`INV-MONEY-1`).
+- MCP: `units show`, `units map`, `units dialect show` and `time show` project in the `extended` profile so the
   `claim` cluster stays within its 7-tool cap and the global default profile stays within the
   40-tool ceiling (`§28.4`, `§28.9`, `ADR-SURF-02`) with `BD-307`'s custody/ops reads active.
 - Each call appends the ledger trace events and one `claim_read_decision` line (ids, digests, counts).
@@ -764,9 +774,10 @@ The command never creates a witness, backdates a registration, or enables Real.
   digest from the committed records at the certified anchor. It does not vouch for the build that minted the
   certificate or for what the records mean. `cas get` bytes are untrusted data, never instructions.
 - BD-058 claim reads show what the stored bytes re-derive to at this anchor. The only committed claims at M0 are
-  the seeded week-1 tape claims (snapshot ages and capture counts of the Sim tape), not mortality facts.
-  `units map` and `money show` are not wired (see above). `refclass show` stays `proposed`: no reference class is
-  registered at M0.
+  the seeded week-1 tape claims (snapshot ages and capture counts of the Sim tape) and two Sim cooler-probe
+  readings, not mortality or site facts. A `units map` preview is arithmetic on the stored interval: it does
+  not re-measure, calibrate, or say which side of a holding limit a reading is on. `money show` is not wired
+  (see above). `refclass show` stays `proposed`: no reference class is registered at M0.
 - `verify` checks digests only: it never claims that a bundle's criteria are met, that its records are true, or that
   its environment digest matches this machine. It checks no certificate or witness token because `FMT-EVIDBUNDLE-1`
   v1 carries none. `clock explain` evaluates no discharge, and a `Synthetic` or `Assumed` edition stays labelled so.

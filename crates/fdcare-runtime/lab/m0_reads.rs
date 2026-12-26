@@ -1,5 +1,8 @@
 //! `fdcare-lab --m0-reads-seed <dir> <registries>`: provision the Sim partition `e2e:m0-reads-core`
-//! reads (BD-058, plan §12.6). `xtask` never links `fdcare-runtime` (`INV-CX-1`), so the shared
+//! reads (BD-058, plan §12.6). `--m0-reads-seed <dir> --units-probe` provisions instead a partition
+//! of `CELL-SITE` and `CELL-CLAIM` holding the two cooler-probe readings
+//! `fdcare_ledger::claims::seed_cooler_probe_claims` commits, the claims `units map` converts, and
+//! records their ids in `ids.txt` (`probe_p1`, `probe_p2`). `xtask` never links `fdcare-runtime` (`INV-CX-1`), so the shared
 //! e2e harness reaches `FilesystemStore` through this never-shipped binary, as WP-04 does.
 //!
 //! `<dir>` receives `catalog.toml` (world `sim:W-reads`), `keys.toml`, the partition under
@@ -22,7 +25,7 @@ use fdcare_core::kernelctl::KernelRegistry;
 use fdcare_core::registry::{Milestone, load_sources, parse_toml};
 use fdcare_core::time::DcInstant;
 use fdcare_ledger::cert::{GitRev, SeedPlanId, TargetTriple, ToolchainId};
-use fdcare_ledger::claims::{SeededRole, seed_week_1_claims};
+use fdcare_ledger::claims::{SeededRole, seed_cooler_probe_claims, seed_week_1_claims};
 use fdcare_ledger::ledger::{CellId, CellMacKey, LedgerReader, LedgerWriter, NoopTraceSink, Store};
 use fdcare_ledger::replay::certified::{
     LEDGER_PROJECTION_KERNEL_IDS, ReplayBuild, replay_and_certify, store_replay_certificate,
@@ -40,7 +43,25 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// The tape cut, and the instant the cooler-probe readings are taken.
+const CUT_SECS: i64 = 8_600_000;
+
 fn provision(dir: &Path) -> Result<(WorldSelector, FilesystemStore), String> {
+    provision_cells(
+        dir,
+        &[
+            (CellId::Tape, "tape", 0x57),
+            (CellId::Case, "case", 0x58),
+            (CellId::Claim, "claim", 0x59),
+        ],
+    )
+}
+
+/// Provision `dir` with one MAC key per `(cell, keys.toml name, key byte)`.
+fn provision_cells(
+    dir: &Path,
+    cells: &[(CellId, &str, u8)],
+) -> Result<(WorldSelector, FilesystemStore), String> {
     if dir.join("ledger").exists() {
         return Err("partition already provisioned in this directory".into());
     }
@@ -51,21 +72,18 @@ fn provision(dir: &Path) -> Result<(WorldSelector, FilesystemStore), String> {
     ])
     .map_err(err)?;
     fs::write(dir.join("catalog.toml"), catalog.to_toml()).map_err(err)?;
-    fs::write(
-        dir.join("keys.toml"),
-        format!(
-            "tape = \"{}\"\ncase = \"{}\"\nclaim = \"{}\"\n",
-            "57".repeat(32),
-            "58".repeat(32),
-            "59".repeat(32)
-        ),
-    )
-    .map_err(err)?;
-    let keys = BTreeMap::from([
-        (CellId::Tape, CellMacKey::from_bytes([0x57; 32])),
-        (CellId::Case, CellMacKey::from_bytes([0x58; 32])),
-        (CellId::Claim, CellMacKey::from_bytes([0x59; 32])),
-    ]);
+    let names: String = cells
+        .iter()
+        .map(|(_, name, byte)| {
+            let key = format!("{byte:02x}").repeat(32);
+            format!("{name} = \"{key}\"\n")
+        })
+        .collect();
+    fs::write(dir.join("keys.toml"), names).map_err(err)?;
+    let keys: BTreeMap<_, _> = cells
+        .iter()
+        .map(|&(cell, _, byte)| (cell, CellMacKey::from_bytes([byte; 32])))
+        .collect();
     let identity = StoreIdentity::new(
         selector.world().clone(),
         TenantId::mint(TENANT).map_err(err)?,
@@ -89,7 +107,7 @@ pub fn seed(dir: &Path, registries: &Path) -> Result<String, String> {
         &mut TapeRegistry::new(WorldKind::Sim),
         &mut store,
         &mut writer,
-        DcInstant::from_secs(8_600_000).map_err(err)?,
+        DcInstant::from_secs(CUT_SECS).map_err(err)?,
         DcInstant::EPOCH,
         &mut NoopTraceSink,
     )
@@ -318,16 +336,47 @@ fn seed_demand(dir: &Path) -> Result<String, String> {
     Ok(format!("{{\"world\":\"{WORLD}\",\"captures\":{}}}", pins.len()))
 }
 
+/// Provision `dir` with the cooler-probe readings at the tape cut and record their claim ids.
+fn seed_units(dir: &Path) -> Result<String, String> {
+    let cells = [(CellId::Site, "site", 0x61), (CellId::Claim, "claim", 0x62)];
+    let (selector, mut store) = provision_cells(dir, &cells)?;
+    let probes = seed_cooler_probe_claims(
+        &mut store,
+        selector.world(),
+        &TenantId::mint(TENANT).map_err(err)?,
+        DcInstant::from_secs(CUT_SECS).map_err(err)?,
+        &mut NoopTraceSink,
+    )
+    .map_err(err)?;
+    let ids: String = probes
+        .iter()
+        .map(|p| {
+            format!(
+                "probe_{}={}\n",
+                p.probe.replace('-', "").to_ascii_lowercase(),
+                p.id.as_digest().to_hex()
+            )
+        })
+        .collect();
+    fs::write(dir.join("ids.txt"), ids).map_err(err)?;
+    Ok(format!(
+        "{{\"world\":\"{WORLD}\",\"probes\":{}}}",
+        probes.len()
+    ))
+}
+
 /// Entry point for the Sim read fixtures.
 pub fn run(args: &[String]) -> i32 {
     let [dir, registries] = args else {
-        eprintln!("Usage: fdcare-lab --m0-reads-seed <dir> <registries-dir|--documented-demand>");
+        eprintln!(
+            "Usage: fdcare-lab --m0-reads-seed <dir> <registries-dir|--documented-demand|--units-probe>"
+        );
         return 2;
     };
-    let result = if registries == "--documented-demand" {
-        seed_demand(Path::new(dir))
-    } else {
-        seed(Path::new(dir), Path::new(registries))
+    let result = match registries.as_str() {
+        "--documented-demand" => seed_demand(Path::new(dir)),
+        "--units-probe" => seed_units(Path::new(dir)),
+        _ => seed(Path::new(dir), Path::new(registries)),
     };
     match result {
         Ok(summary) => {
@@ -362,6 +411,53 @@ mod tests {
                 .as_nanos()
         ));
         (root, dir)
+    }
+
+    #[test]
+    fn units_seed_records_both_probe_claims_once() {
+        let (_, dir) = test_paths();
+        let args = [dir.to_str().unwrap().to_owned(), "--units-probe".to_owned()];
+        assert_eq!(run(&args), 0);
+        assert!(seed_units(&dir).is_err(), "a second seed must not append");
+        let keys = fs::read_to_string(dir.join("keys.toml")).unwrap();
+        assert_eq!(
+            keys,
+            format!(
+                "site = \"{}\"\nclaim = \"{}\"\n",
+                "61".repeat(32),
+                "62".repeat(32)
+            )
+        );
+        let ids = fs::read_to_string(dir.join("ids.txt")).unwrap();
+        let ids: BTreeMap<&str, &str> = ids.lines().filter_map(|l| l.split_once('=')).collect();
+        assert_eq!(
+            ids.keys().copied().collect::<Vec<_>>(),
+            ["probe_p1", "probe_p2"]
+        );
+        let mut store = FilesystemStore::open_read_only(
+            &dir.join("ledger"),
+            StoreIdentity::new(
+                WorldSelector::parse(WORLD).unwrap().world().clone(),
+                TenantId::mint(TENANT).unwrap(),
+            ),
+            BTreeMap::from([
+                (CellId::Site, CellMacKey::from_bytes([0x61; 32])),
+                (CellId::Claim, CellMacKey::from_bytes([0x62; 32])),
+            ]),
+        )
+        .unwrap();
+        let cells = [CellId::Site, CellId::Claim];
+        let view = fdcare_ledger::claims::ClaimLedgerView::open(
+            &mut store,
+            WorldKind::Sim,
+            &cells,
+            &mut NoopTraceSink,
+        )
+        .unwrap();
+        for (key, unit) in [("probe_p1", "degF"), ("probe_p2", "degC")] {
+            let id = fdcare_core::ids::ClaimId::from_digest(Digest32::from_hex(ids[key]).unwrap());
+            assert_eq!(view.read(&store, id).unwrap().qty().unit, unit);
+        }
     }
 
     #[test]

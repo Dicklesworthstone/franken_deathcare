@@ -216,6 +216,10 @@
       the oldest-age derived claim (parents in id order, `FlipMargin` UU), an `A2SensitiveNoneFound` claim for
       each lane with no capture inside its max-age window, and one forged copy of that body with its colour byte
       raised (committed raw for the tamper check). A lane without an admitted policy is skipped (`265`, Texas).
+      `seed_cooler_probe_claims` (`units map`) appends one `Witness` record per `COOLER_PROBES` display to
+      `CELL-SITE` (40.0 degF at 0.25 degF, 4.4 degC at 0.1 degC; Sim site S-10) and commits one
+      `AuthenticatedRegisterLog` leaf per display over that register, an `Enclosure` interval in the display's
+      unit, depending on its witness record, so a view without `CELL-SITE` is not a closed anchor.
   - `fdcare-ledger::tape` (`BD-033`, `GATE-TAPE-01 (a), (d)`):
     - `FMT-TAPE-1` (`b"FDTP"` v1) `TapeEntry` (all `INV-TAPE-1` fields: pull time `captured`, data `vintage`,
       `population_vintage`, `content_digest`, `terms_digest`, `manifest_digest` referencing `SourceManifest`

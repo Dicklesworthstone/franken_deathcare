@@ -5,11 +5,16 @@
 //! `fdcare_ledger::claims::ClaimLedgerView`: the `ClaimCommit` record must be committed at the
 //! anchor, its CAS bytes must hash to the claim id, and the body must re-derive through the
 //! `FMT-CLAIM-1` decoder (a forged evidence class, colour, state or label refuses `238`). Nothing
-//! here writes, converts a unit, or renders to a consumer (`INV-CLAIM-5`).
+//! here writes or renders to a consumer (`INV-CLAIM-5`).
 //!
-//! `units map` and `money show` are not wired: no M0 claim carries a unit that a registered
-//! constant or card converts, and no claim representation carries an exact money amount
-//! (`INV-MONEY-1` forbids money through `f64`). Their rows stay `proposed`.
+//! `units map <claim> --card <id> --dry-run` previews one claim's interval value converted through
+//! the registered definitional card it names (plan §8.4, §8.7): each bound enters exact arithmetic
+//! through a logged `Rounding` and leaves it rounded outward (lower bound toward negative infinity,
+//! upper toward positive), so the converted interval encloses the claim's. It records nothing and
+//! the claim keeps its own unit (`INV-UNIT-2`); without `--card` nothing converts (`104`).
+//!
+//! `money show` is not wired: no claim representation `FMT-CLAIM-1` can store carries an exact
+//! money amount (`INV-MONEY-1` forbids money through `f64`). Its row stays `proposed`.
 //!
 //! Each verb appends the ledger's trace events and one `claim_read_decision` line carrying ids,
 //! digests and counts only.
@@ -25,10 +30,12 @@ use fdcare_claim::{
 };
 use fdcare_cli::verbs::{damerau_levenshtein, fdcare_cmd};
 use fdcare_core::ids::{ClaimId, SubjectId, WorldRef};
+use fdcare_core::money::{Rounding, RoundingAudit, RoundingRule};
 use fdcare_core::refusal::CommandTemplate;
 use fdcare_core::registry::{SourceRow, load_sources};
 use fdcare_core::time::DcInstant;
-use fdcare_core::units::constants::pinned_constants_registry;
+use fdcare_core::units::constants::{ConstantRow, ConstantsRegistry, pinned_constants_registry};
+use fdcare_core::units::{ExactQty, UnitRef, UnitRefusal};
 use fdcare_ledger::claims::{ClaimLedgerView, ClaimReadError, m0_transform};
 use fdcare_ledger::ledger::{LedgerRefusal, VecTraceSink};
 use fdcare_ledger::tape::{Section10Lane, TapeRegistry};
@@ -47,6 +54,7 @@ const MICROS_PER_SECOND: i64 = 1_000_000;
 const MICROS_PER_DAY: i64 = 86_400 * MICROS_PER_SECOND;
 
 /// A refusal on its way to the catalogue, with an optional concrete fix and extra data.
+#[derive(Debug)]
 struct Refuse {
     code: u16,
     detail: String,
@@ -110,6 +118,7 @@ pub(super) fn handle(
         "verb-claim-trace" => trace(row, env, read),
         "verb-claim-absence" => absence(row, read, &mut sink),
         "verb-units-show" => units_show(row, read),
+        "verb-units-map" => units_map(row, parsed, read),
         _ => time_show(row, read),
     });
     let mut trace_tail = String::new();
@@ -1450,6 +1459,259 @@ fn units_show(row: &VerbRow, read: Read) -> Result<Done, Refuse> {
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// units map
+// ---------------------------------------------------------------------------------------------
+
+/// Decimal places a bound keeps on entering exact arithmetic and after conversion.
+const MAP_SCALE: u8 = 6;
+
+/// One finite bound: the claim's value as it entered exact arithmetic, the converted value, and
+/// the two logged roundings that produced them.
+struct MappedBound {
+    entered: ExactQty,
+    converted: ExactQty,
+    audits: [RoundingAudit; 2],
+}
+
+/// A claim's interval converted through one card.
+struct Mapped<'a> {
+    card: &'a ConstantRow,
+    /// `true` when the claim's unit is the card's `from_unit`.
+    forward: bool,
+    to: UnitRef,
+    lo: Option<MappedBound>,
+    hi: Option<MappedBound>,
+}
+
+fn unit_refusal(e: &UnitRefusal) -> Refuse {
+    let refuse = Refuse::new(e.code(), e.to_string());
+    if e.code() == 104 {
+        refuse.fix(fdcare_cmd("units cards", Vec::new()))
+    } else {
+        refuse
+    }
+}
+
+/// Convert one finite bound, rounding toward `rule` both on entry and after conversion.
+fn map_bound(
+    registry: &ConstantsRegistry,
+    value: f64,
+    from: &UnitRef,
+    to: &UnitRef,
+    rule: RoundingRule,
+    side: &str,
+) -> Result<MappedBound, UnitRefusal> {
+    let enter = Rounding::new(rule, MAP_SCALE, &format!("units-map.{side}.enter"))?;
+    let (entered, entry) = ExactQty::from_f64_with_rounding(value, from.clone(), &enter)?;
+    let convert = Rounding::new(rule, MAP_SCALE, &format!("units-map.{side}.convert"))?;
+    let (converted, conversion) = registry.convert_definitional(&entered, to, &convert)?;
+    Ok(MappedBound {
+        entered,
+        converted,
+        audits: [entry, conversion],
+    })
+}
+
+/// Convert an interval value in `unit` through the card `card_id`, in whichever direction the
+/// card connects `unit`. Every registered definitional card is increasing, so the lower bound
+/// stays the lower bound: it is rounded toward negative infinity and the upper toward positive.
+fn map_interval<'a>(
+    registry: &'a ConstantsRegistry,
+    card_id: &str,
+    claim: &str,
+    unit: &str,
+    repr: &Representation,
+) -> Result<Mapped<'a>, Refuse> {
+    let card_id = card_id.trim();
+    let Some(card) = registry.get(card_id) else {
+        let query = card_id.to_ascii_uppercase();
+        let near = registry
+            .rows
+            .iter()
+            .map(|row| (damerau_levenshtein(&query, &row.id), row.id.as_str()))
+            .min_by_key(|&(distance, _)| distance)
+            .map(|(_, id)| id.to_owned());
+        let refuse = Refuse::new(346, format!("no registered card has id {card_id:?}"));
+        return Err(match near {
+            Some(near) => refuse
+                .fix(fdcare_cmd(
+                    "units map",
+                    vec![
+                        claim.to_owned(),
+                        "--card".to_owned(),
+                        near.clone(),
+                        "--dry-run".to_owned(),
+                    ],
+                ))
+                .extra("nearest", JsonValue::Str(near)),
+            None => refuse.fix(fdcare_cmd("units cards", Vec::new())),
+        });
+    };
+    let forward = card.from_unit == unit;
+    if !forward && card.to_unit != unit {
+        return Err(Refuse::new(
+            104,
+            format!(
+                "card {} converts {} and {}, not this claim's {unit}",
+                card.id, card.from_unit, card.to_unit
+            ),
+        )
+        .fix(fdcare_cmd("units cards", Vec::new())));
+    }
+    let Representation::Interval { lo, hi, .. } = repr else {
+        let (_, kind) = repr_json(repr, unit);
+        return Err(Refuse::new(
+            104,
+            format!("units map converts an interval value; this claim's value is {kind}"),
+        )
+        .fix(fdcare_cmd("units cards", Vec::new())));
+    };
+    let target = if forward {
+        &card.to_unit
+    } else {
+        &card.from_unit
+    };
+    let from = UnitRef::new(unit, 0).map_err(|e| unit_refusal(&e))?;
+    let to = UnitRef::new(target, 0).map_err(|e| unit_refusal(&e))?;
+    let bound = |b: &Bound, rule: RoundingRule, side: &str| match *b {
+        Bound::Unbounded => Ok(None),
+        Bound::Finite(v) => map_bound(registry, v, &from, &to, rule, side)
+            .map(Some)
+            .map_err(|e| unit_refusal(&e)),
+    };
+    Ok(Mapped {
+        card,
+        forward,
+        lo: bound(lo, RoundingRule::Floor, "lo")?,
+        hi: bound(hi, RoundingRule::Ceiling, "hi")?,
+        to,
+    })
+}
+
+fn mapped_str(b: Option<&MappedBound>, converted: bool) -> String {
+    b.map_or_else(
+        || "unbounded".to_owned(),
+        |b| {
+            if converted {
+                b.converted.to_decimal_string()
+            } else {
+                b.entered.to_decimal_string()
+            }
+        },
+    )
+}
+
+fn units_map(row: &VerbRow, parsed: &ParsedArgs, read: Read) -> Result<Done, Refuse> {
+    let c = &read.claim;
+    let id = hex(c.id());
+    let unit = c.qty().unit.clone();
+    let Some(card_id) = parsed.read_options.get("--card") else {
+        return Err(Refuse::new(
+            104,
+            "units map converts only through a registered card named with --card; nothing converts without one",
+        )
+        .fix(fdcare_cmd("units cards", Vec::new())));
+    };
+    let registry = pinned_constants_registry().map_err(|e| unit_refusal(&e))?;
+    let mapped = map_interval(registry, card_id, &id, &unit, c.repr())?;
+    if !parsed.passed_flags.iter().any(|f| f == "--dry-run") {
+        return Err(Refuse::new(
+            346,
+            "units map only previews a conversion and records nothing; run it with --dry-run",
+        )
+        .fix(fdcare_cmd(
+            "units map",
+            vec![
+                id,
+                "--card".to_owned(),
+                mapped.card.id.clone(),
+                "--dry-run".to_owned(),
+            ],
+        )));
+    }
+    let card = mapped.card;
+    let (repr, range) = repr_json(c.repr(), &unit);
+    let (lo, hi) = (mapped.lo.as_ref(), mapped.hi.as_ref());
+    let converted = format!(
+        "[{}, {}] {}",
+        mapped_str(lo, true),
+        mapped_str(hi, true),
+        mapped.to.code()
+    );
+    let rounding: Vec<JsonValue> = [lo, hi]
+        .into_iter()
+        .flatten()
+        .flat_map(|b| b.audits.iter())
+        .map(|audit| {
+            object(vec![
+                ("site", s(audit.rounding.site.as_str())),
+                ("rule", s(audit.rounding.rule.name())),
+                ("fa_law_id", int(u64::from(audit.rounding.rule.fa_law_id()))),
+                ("scale", int(u64::from(audit.rounding.scale))),
+                ("input", s(audit.input_repr.clone())),
+                ("output", s(audit.output_repr.clone())),
+            ])
+        })
+        .collect();
+    let json = seal(
+        ok_envelope(row, &read)
+            .data_extension("qty", qty_json(c))
+            .data_extension("repr", repr)
+            .data_extension(
+                "card",
+                object(vec![
+                    ("id", s(card.id.clone())),
+                    ("from_unit", s(card.from_unit.clone())),
+                    ("to_unit", s(card.to_unit.clone())),
+                    ("direction", s(if mapped.forward { "forward" } else { "inverse" })),
+                    ("formula", s(card.exact_formula.clone())),
+                    ("standard", s(card.standard_id.clone())),
+                    ("as_of", s(card.as_of.clone())),
+                ]),
+            )
+            .data_extension(
+                "converted",
+                object(vec![
+                    ("unit", s(mapped.to.code())),
+                    ("lo", s(mapped_str(lo, true))),
+                    ("hi", s(mapped_str(hi, true))),
+                    ("entered_lo", s(mapped_str(lo, false))),
+                    ("entered_hi", s(mapped_str(hi, false))),
+                    ("scale", int(u64::from(MAP_SCALE))),
+                    ("rounding", JsonValue::Array(rounding)),
+                ]),
+            )
+            .data_extension("dry_run", JsonValue::Bool(true))
+            .data_extension("recorded", JsonValue::Bool(false))
+            .data_extension(
+                "conversion_note",
+                s("rounded outward, so the converted interval encloses the claim's; a preview only: nothing is recorded and the claim keeps its unit (INV-UNIT-2)"),
+            )
+            .add_next_action(action(
+                "units show",
+                vec![id.clone()],
+                "the quantity kind and every card that converts its unit",
+            )),
+    )?;
+    Ok(Done {
+        json,
+        text: format!(
+            "claim {id}\n{range} -> {converted} through {} (rounded outward to {MAP_SCALE} places)\nnothing recorded: units map only previews\n",
+            card.id
+        ),
+        decision: decision(
+            &row.name,
+            "mapped",
+            &[
+                ("claim", id.clone()),
+                ("card", card.id.clone()),
+                ("to_unit", mapped.to.code().to_owned()),
+            ],
+        ),
+    })
+}
+
 fn time_show(row: &VerbRow, read: Read) -> Result<Done, Refuse> {
     let c = &read.claim;
     let t = c.time();
@@ -1521,4 +1783,128 @@ fn time_show(row: &VerbRow, read: Read) -> Result<Done, Refuse> {
             &[("claim", hex(c.id())), ("available", utc(t.available))],
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdcare_claim::CodeClass;
+
+    fn interval(lo: f64, hi: Bound) -> Representation {
+        Representation::Interval {
+            lo: Bound::Finite(lo),
+            hi,
+            kind: IntervalKind::Enclosure,
+        }
+    }
+
+    fn map(
+        card: &str,
+        unit: &str,
+        repr: &Representation,
+    ) -> Result<(String, String, String), Refuse> {
+        let registry = pinned_constants_registry().unwrap();
+        let mapped = map_interval(registry, card, "c1", unit, repr)?;
+        Ok((
+            mapped.to.code().to_owned(),
+            mapped_str(mapped.lo.as_ref(), true),
+            mapped_str(mapped.hi.as_ref(), true),
+        ))
+    }
+
+    /// Each bound enters exact arithmetic and leaves the conversion rounded outward, so the
+    /// converted interval encloses the claim's, in either direction of a card.
+    #[test]
+    fn a_card_converts_an_interval_outward_in_either_direction() {
+        let probe = interval(39.75, Bound::Finite(40.25));
+        let registry = pinned_constants_registry().unwrap();
+        let mapped = map_interval(registry, "CONST-DEG-F-TO-C", "c1", "degF", &probe).unwrap();
+        assert!(mapped.forward);
+        let lo = mapped.lo.as_ref().unwrap();
+        assert_eq!(lo.entered.to_decimal_string(), "39.750000");
+        // (39.75 - 32) * 5/9 = 4.30555... and (40.25 - 32) * 5/9 = 4.58333...
+        assert_eq!(lo.converted.to_decimal_string(), "4.305555");
+        assert_eq!(
+            mapped.hi.as_ref().unwrap().converted.to_decimal_string(),
+            "4.583334"
+        );
+        let sites: Vec<&str> = [&mapped.lo, &mapped.hi]
+            .into_iter()
+            .flatten()
+            .flat_map(|b| b.audits.iter().map(|a| a.rounding.site.as_str()))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                "units-map.lo.enter",
+                "units-map.lo.convert",
+                "units-map.hi.enter",
+                "units-map.hi.convert"
+            ]
+        );
+        assert_eq!(lo.audits[0].rounding.rule, RoundingRule::Floor);
+        assert_eq!(
+            mapped.hi.as_ref().unwrap().audits[1].rounding.rule,
+            RoundingRule::Ceiling
+        );
+
+        // The plan's display of 4.4 degC is [4.35, 4.45) degC, which straddles 40 degF. The f64
+        // bounds 4.35 and 4.45 are not exact, and outward rounding keeps the straddle visible.
+        let display = interval(4.35, Bound::Finite(4.45));
+        assert_eq!(
+            map("CONST-DEG-F-TO-C", "degC", &display).unwrap(),
+            (
+                "degF".to_owned(),
+                "39.829998".to_owned(),
+                "40.010002".to_owned()
+            )
+        );
+        assert_eq!(
+            map("CONST-DEG-C-TO-K", "degC", &display).unwrap(),
+            (
+                "K".to_owned(),
+                "277.499999".to_owned(),
+                "277.600001".to_owned()
+            )
+        );
+        // An open end stays open.
+        assert_eq!(
+            map("CONST-FT-TO-M", "ft", &interval(10.0, Bound::Unbounded)).unwrap(),
+            (
+                "m".to_owned(),
+                "3.048000".to_owned(),
+                "unbounded".to_owned()
+            )
+        );
+    }
+
+    /// A card that does not touch the claim's unit, a value with no bounds and an unknown card id
+    /// all refuse; the unknown id names the nearest registered card.
+    #[test]
+    fn a_card_that_does_not_apply_refuses() {
+        let probe = interval(39.75, Bound::Finite(40.25));
+        let other = map("CONST-FT-TO-M", "degF", &probe).unwrap_err();
+        assert_eq!(other.code, 104);
+        assert!(
+            other.detail.contains("not this claim's degF"),
+            "{}",
+            other.detail
+        );
+        assert_eq!(other.fix.unwrap().verb, "units cards");
+
+        let category = Representation::Category(CodeClass::new("scheme", "code"));
+        let none = map("CONST-DEG-F-TO-C", "degF", &category).unwrap_err();
+        assert_eq!(none.code, 104);
+        assert!(none.detail.contains("category"), "{}", none.detail);
+
+        let unknown = map("const-deg-f-to-c", "degF", &probe).unwrap_err();
+        assert_eq!(unknown.code, 346);
+        let fix = unknown.fix.unwrap();
+        assert_eq!(fix.verb, "units map");
+        assert_eq!(fix.argv, ["c1", "--card", "CONST-DEG-F-TO-C", "--dry-run"]);
+        assert_eq!(
+            unknown.extra.unwrap().1,
+            JsonValue::Str("CONST-DEG-F-TO-C".to_owned())
+        );
+    }
 }

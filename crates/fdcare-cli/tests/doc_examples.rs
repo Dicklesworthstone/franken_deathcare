@@ -21,13 +21,12 @@ use parse::{Example, examples};
 const README: &str = include_str!("../../../README.md");
 const CONTRACT: &str = include_str!("../CONTRACT.md");
 /// Verbs that the documents describe as not admitted yet. The program has to agree.
-const PLANNED: [&str; 6] = [
+const PLANNED: [&str; 5] = [
     "act packet",
     "demand vintage import",
     "ledger anchor",
     "money show",
     "refclass show",
-    "units map",
 ];
 
 fn heads(verbs: &VerbRegistry) -> BTreeSet<&str> {

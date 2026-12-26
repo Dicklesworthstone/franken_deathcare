@@ -9,6 +9,12 @@
 //! class (`209`) and a one-digit-off id (`346` naming the nearest). The ledger head and partition
 //! bytes are checked unchanged by the existing `head-unchanged` and `audit-no-writes` steps,
 //! which the claim steps run before.
+//!
+//! No week-1 claim has a unit a registered card converts, so `units map` reads a second partition
+//! (`fdcare-lab --m0-reads-seed <dir> --units-probe`) holding two Sim cooler-probe readings: 40.0
+//! degF and 4.4 degC. The units steps convert each through CONST-DEG-F-TO-C, forward and inverse,
+//! refuse a card that would chain through another unit (`104`) and a call without `--dry-run`
+//! (`346`), and check that partition's bytes unchanged.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -82,6 +88,53 @@ fn argv(phase: &str, ids: &ClaimIds) -> Option<Vec<String>> {
         _ => return None,
     };
     Some(argv.into_iter().map(str::to_owned).collect())
+}
+
+/// The `units map` phases: the probe they read and their arguments after it.
+const UNITS_PHASES: [(&str, &str, &[&str]); 4] = [
+    (
+        "units-map",
+        "probe_p1",
+        &["--card", "CONST-DEG-F-TO-C", "--dry-run"],
+    ),
+    (
+        "units-map-inverse",
+        "probe_p2",
+        &["--card", "CONST-DEG-F-TO-C", "--dry-run"],
+    ),
+    (
+        "units-map-chained",
+        "probe_p1",
+        &["--card", "CONST-DEG-C-TO-K", "--dry-run"],
+    ),
+    (
+        "units-map-preview-only",
+        "probe_p1",
+        &["--card", "CONST-DEG-F-TO-C"],
+    ),
+];
+
+/// Whether `phase` is a `units map` phase.
+pub(crate) fn is_units_phase(phase: &str) -> bool {
+    UNITS_PHASES.iter().any(|(name, ..)| *name == phase)
+}
+
+/// `argv` (without `--json`) for a `units map` phase over the probe partition under `dir`.
+pub(crate) fn units_argv(phase: &str, dir: &Path) -> Result<Vec<String>, String> {
+    let (_, key, rest) = UNITS_PHASES
+        .iter()
+        .find(|(name, ..)| *name == phase)
+        .ok_or_else(|| format!("{phase} is not a units map phase"))?;
+    let text = fs::read_to_string(dir.join("ids.txt")).map_err(|e| e.to_string())?;
+    let id = text
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, v)| k == key && Digest32::from_hex(v).is_ok())
+        .map(|(_, v)| v.to_owned())
+        .ok_or_else(|| format!("units seed did not record a '{key}' claim id"))?;
+    let mut argv = vec!["units".to_owned(), "map".to_owned(), id];
+    argv.extend(rest.iter().map(|a| (*a).to_owned()));
+    Ok(argv)
 }
 
 /// `argv` for a claim phase of the seeded partition under `dir`, or `Ok(None)` for other phases.
@@ -319,6 +372,84 @@ pub fn claim_steps() -> Vec<Step> {
     ]
 }
 
+/// The `units map` steps, in run order: seed the probe partition, convert both readings, refuse a
+/// chaining card and a call that would not be a preview, and check the partition unchanged.
+#[must_use]
+pub fn units_steps() -> Vec<Step> {
+    let s = JsonValue::str;
+    let converted = |unit: &str, lo: &str, hi: &str, direction: &str| {
+        expect(
+            0,
+            &[
+                ("/verb", s("units map")),
+                ("/data/card/id", s("CONST-DEG-F-TO-C")),
+                ("/data/card/direction", s(direction)),
+                ("/data/converted/unit", s(unit)),
+                ("/data/converted/lo", s(lo)),
+                ("/data/converted/hi", s(hi)),
+                ("/data/dry_run", JsonValue::Bool(true)),
+                ("/data/recorded", JsonValue::Bool(false)),
+            ],
+        )
+    };
+    vec![
+        step(
+            "units-seed",
+            "units-seed",
+            expect(
+                0,
+                &[
+                    ("/world", s(crate::m0_reads::WORLD)),
+                    ("/probes", JsonValue::Int(2)),
+                ],
+            ),
+        ),
+        // (39.75 - 32) * 5/9 floored and (40.25 - 32) * 5/9 ceiled at six places.
+        step(
+            "units-map",
+            "units-map",
+            converted("degC", "4.305555", "4.583334", "forward"),
+        ),
+        // 4.35 and 4.45 degC enter just below and above (f64), so the interval straddles 40 degF.
+        step(
+            "units-map-inverse",
+            "units-map-inverse",
+            converted("degF", "39.829998", "40.010002", "inverse"),
+        ),
+        step(
+            "units-map-chained-104",
+            "units-map-chained",
+            refuse(104, 3, &[("/refusal/fix_cmd/verb", s("units cards"))]),
+        ),
+        step(
+            "units-map-preview-only-346",
+            "units-map-preview-only",
+            refuse(346, 2, &[("/refusal/fix_cmd/verb", s("units map"))]),
+        ),
+        step(
+            "units-unchanged",
+            "units-unchanged",
+            expect(0, &[("/partition_unchanged", JsonValue::Bool(true))]),
+        ),
+    ]
+}
+
+/// Insert the `units map` steps before `check-envelopes`, after the main partition's checks, and
+/// name them in the description.
+pub fn splice_units_steps(script: &mut Script) {
+    let at = script
+        .steps
+        .iter()
+        .position(|s| s.name == "check-envelopes")
+        .unwrap_or(script.steps.len());
+    script.steps.splice(at..at, units_steps());
+    script.description.push_str(
+        "; units map on two Sim cooler-probe readings through CONST-DEG-F-TO-C forward and inverse, \
+         a chaining card refusing 104, a call without --dry-run refusing 346, and that partition's \
+         bytes unchanged",
+    );
+}
+
 /// Insert the claim steps before `head-unchanged`, so the head and partition-byte checks cover
 /// every claim read, and name them in the description.
 pub fn splice_claim_steps(script: &mut Script) {
@@ -363,6 +494,53 @@ mod tests {
         let dir = Path::new("/nonexistent");
         assert_eq!(claim_argv("verify", dir), Ok(None));
         assert!(claim_argv("claim-show", dir).is_err());
+    }
+
+    #[test]
+    fn units_phases_read_their_probe_from_the_seed_and_run_after_the_byte_checks() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/test-tmp")
+            .join(format!("m0-reads-units-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(units_argv("units-map", &dir).is_err(), "no seed, no argv");
+        let (p1, p2) = ("1".repeat(64), "2".repeat(64));
+        fs::write(
+            dir.join("ids.txt"),
+            format!("probe_p1={p1}\nprobe_p2={p2}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            units_argv("units-map-inverse", &dir).unwrap(),
+            [
+                "units",
+                "map",
+                &p2,
+                "--card",
+                "CONST-DEG-F-TO-C",
+                "--dry-run"
+            ]
+        );
+        assert_eq!(
+            units_argv("units-map-preview-only", &dir).unwrap(),
+            ["units", "map", &p1, "--card", "CONST-DEG-F-TO-C"]
+        );
+        assert!(units_argv("units-show", &dir).is_err());
+        for step in units_steps() {
+            let phase = step.argv.last().unwrap();
+            let fixture = ["units-seed", "units-unchanged"].contains(&phase.as_str());
+            assert!(fixture || is_units_phase(phase), "{phase}");
+            assert!(
+                claim_argv(phase, &dir).unwrap().is_none(),
+                "{phase} is not a claim phase"
+            );
+        }
+        let script = crate::e2e::script::m0_reads_core_e2e_script();
+        let names: Vec<&str> = script.steps.iter().map(|s| s.name.as_str()).collect();
+        let audit = names.iter().position(|n| *n == "audit-no-writes").unwrap();
+        let seed = names.iter().position(|n| *n == "units-seed").unwrap();
+        assert!(audit < seed);
+        assert_eq!(names[seed + units_steps().len() - 1], "units-unchanged");
+        assert_eq!(names[seed + units_steps().len()], "check-envelopes");
     }
 
     #[test]

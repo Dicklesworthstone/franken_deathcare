@@ -25,7 +25,10 @@ const EPOCH: &str = "8640000";
 /// Every `fdcare` call appends its decision trace here (evidence for the e2e log).
 pub const TRACE_LOG: &str = "m0-reads/fdcare-trace.jsonl";
 
-const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|head-cell|unknown-flag|cas-get|cas-verify|cas-get-certificate|cas-verify-certificate|cas-unknown|cert-show|cert-show-altered|cert-not-certificate|replay-good|replay-whole|replay-tampered|anchor|rules-show|rules-show-waiting|rules-coverage|rules-coverage-elsewhere|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|claim-show|claim-show-card|claim-show-as-of|claim-show-not-available|claim-show-outside-validity|claim-why|claim-why-absence|claim-trace|claim-trace-leaf|claim-absence|claim-absence-decayed|claim-absence-none|claim-forged|claim-unknown|units-show|units-show-count|time-show|time-show-leaf|head-after|audit> (reference-read phases: xtask::m0_reads_ref)\n";
+const USAGE: &str = "Usage: xtask m0-reads-fixture <seed|head-baseline|verify|verify-cell|verify-unknown-cell|head-cell|unknown-flag|cas-get|cas-verify|cas-get-certificate|cas-verify-certificate|cas-unknown|cert-show|cert-show-altered|cert-not-certificate|replay-good|replay-whole|replay-tampered|anchor|rules-show|rules-show-waiting|rules-coverage|rules-coverage-elsewhere|rules-evaluate-08|rules-evaluate-09|rules-stale|rules-unknown-topic|rules-invalid-input|claim-show|claim-show-card|claim-show-as-of|claim-show-not-available|claim-show-outside-validity|claim-why|claim-why-absence|claim-trace|claim-trace-leaf|claim-absence|claim-absence-decayed|claim-absence-none|claim-forged|claim-unknown|units-show|units-show-count|time-show|time-show-leaf|head-after|audit|units-seed|units-map|units-map-inverse|units-map-chained|units-map-preview-only|units-unchanged> (reference-read phases: xtask::m0_reads_ref)\n";
+/// Sub-root of the `units map` partition: its own `CELL-SITE` and `CELL-CLAIM` holding the
+/// cooler-probe readings (`fdcare-lab --m0-reads-seed <dir> --units-probe`).
+const UNITS: &str = "units";
 
 /// Digests the `seed` phase stored, read back by later phases.
 struct Ids {
@@ -259,6 +262,39 @@ fn audit(root: &Path) -> Result<String, String> {
     ))
 }
 
+/// Seed the cooler-probe partition under `units` and record its byte digest for `units-unchanged`.
+fn units_seed(units: &Path, repo_root: &Path) -> Result<(i32, String, String), String> {
+    let out = seed(units, repo_root, Path::new("--units-probe"))?;
+    if out.0 == 0 {
+        fs::write(units.join("seeded.digest"), partition_digest(units)?).map_err(err)?;
+    }
+    Ok(out)
+}
+
+/// Run a `units map` phase against the cooler-probe partition.
+fn units_phase(
+    units: &Path,
+    phase: &str,
+    fdcare_bin: Option<&Path>,
+) -> Result<(i32, String, String), String> {
+    let binary = fdcare_bin.ok_or("units map phases require FDCARE_BIN")?;
+    let argv = crate::m0_reads_claims::units_argv(phase, &units.join(DIR))?;
+    invoke(units, binary, &argv)
+}
+
+/// The cooler-probe partition holds exactly the bytes it was seeded with.
+fn units_unchanged(units: &Path) -> Result<(i32, String, String), String> {
+    let seeded = fs::read_to_string(units.join("seeded.digest")).map_err(err)?;
+    let unchanged = seeded == partition_digest(units)?;
+    Ok((
+        if unchanged { 0 } else { 1 },
+        format!(
+            "{{\"ok\":{unchanged},\"phase\":\"units-unchanged\",\"partition_unchanged\":{unchanged}}}\n"
+        ),
+        String::new(),
+    ))
+}
+
 /// Execute a fixture phase against an explicit e2e sandbox, without modifying process globals.
 pub fn execute_in_sandbox(
     args: &[String],
@@ -282,6 +318,11 @@ pub fn execute_in_sandbox(
             archive_page(&root.join("documented"), fdcare_bin, phase == "archive-skip")
         }
         "audit" => audit(&root).map(|out| (0, out, String::new())),
+        "units-seed" => units_seed(&root.join(UNITS), repo_root),
+        "units-unchanged" => units_unchanged(&root.join(UNITS)),
+        _ if crate::m0_reads_claims::is_units_phase(phase) => {
+            units_phase(&root.join(UNITS), phase, fdcare_bin)
+        }
         _ if crate::m0_reads_ref::handles(phase) => {
             crate::m0_reads_ref::run(&root, repo_root, phase, fdcare_bin)
         }

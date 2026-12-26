@@ -9,7 +9,7 @@ format = "FMT-VERBS-1"
 owner = "§28"
 edit = "curated"
 milestone = "M0"
-digest = "652154a0f9fe9540df8da7c96bfb5f4f45e0c92b213dcfd3315672924b0b02bf"
+digest = "83f4cdb07fa2073be7a06698272d3eb4c73a2703ed814d13149b32a54bb343cc"
 
 [[verb]]
 id = "verb-doctor"
@@ -1330,21 +1330,21 @@ latency = "instant"
 default_timeout_s = 5
 pagination = false
 batch_stdin = false
-refusals = [101, 104, 325, 346, 524]
+refusals = [104, 107, 208, 231, 232, 233, 235, 238, 244, 248, 308, 325, 345, 346, 524]
 exits = [0]
 idempotency = "naturally_idempotent"
-dry_run = "supported"
+dry_run = "required"
 confirm_digest = false
 grant_flags = []
 args = ["<claim>"]
 flags = ["--card", "--dry-run", "--json", "--world"]
-summary = "Convert a Claim's value only through a registered conversion card inside its validity box."
+summary = "Preview a committed Claim's interval value converted through one registered conversion card, rounded outward so it encloses the original; records nothing."
 examples = ["fdcare units map <claim> --card <id> --dry-run --json"]
-mistakes = ["typing in a conversion factor instead of naming a registered card (104)"]
-dont = ["never convert silently"]
-mcp = { cluster = "claim", profile = "default" }
+mistakes = ["typing in a conversion factor instead of naming a registered card (104)", "leaving off --dry-run: at M0 units map only previews (346)"]
+dont = ["never convert silently", "never treat the preview as a recorded claim in the new unit"]
+mcp = { cluster = "claim", profile = "extended" }
 bead = "BD-058"
-status = "proposed"
+status = "active"
 
 [[verb]]
 id = "verb-money-show"

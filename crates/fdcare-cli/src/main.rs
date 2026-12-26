@@ -1270,7 +1270,7 @@ fn dispatch_active_verb(row: &VerbRow) -> Option<VerbHandler> {
             Some(reference_read::handle)
         }
         "verb-claim-show" | "verb-claim-why" | "verb-claim-trace" | "verb-claim-absence"
-        | "verb-units-show" | "verb-time-show" => Some(claim_read::handle),
+        | "verb-units-show" | "verb-units-map" | "verb-time-show" => Some(claim_read::handle),
         "verb-case-show"
         | "verb-case-board"
         | "verb-ops-snapshot"

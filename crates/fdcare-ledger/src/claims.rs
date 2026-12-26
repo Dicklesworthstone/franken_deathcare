@@ -8,8 +8,8 @@
 //! re-derives every computed field (a caller-set class, colour, state or label refuses `238`).
 //!
 //! Writes go only through [`commit_claim`]. At M0 the one writer is the never-shipped Sim seed,
-//! through [`seed_week_1_claims`]; [`ClaimLedgerView`] reads a dependency-closed anchor and never
-//! writes.
+//! through [`seed_week_1_claims`] and [`seed_cooler_probe_claims`]; [`ClaimLedgerView`] reads a
+//! dependency-closed anchor and never writes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,12 +23,13 @@ use fdcare_claim::{
     SensitivityTier, Support, SupportUnit, TemporalSupport, TransformSpec, UuTerm, Validity,
 };
 use fdcare_core::ids::{
-    ClaimId, Digest32, MeasurandId, RegisterRef, SourceId, SubjectId, WorldKind, WorldRef,
+    ClaimId, Digest32, MeasurandId, RegisterRef, SiteId, SourceId, SubjectId, TenantId, VintageRef,
+    WorldKind, WorldRef,
 };
 use fdcare_core::kernelctl::DeterminismClass;
 use fdcare_core::registry::SourceRow;
-use fdcare_core::rights::DocRef;
 use fdcare_core::rights::vintage::{SourcePolicy, source_policy};
+use fdcare_core::rights::{DocRef, SourceRights};
 use fdcare_core::time::{CivilDate, DcInstant, Interval, RecordRef, TemporalStamp};
 
 use crate::cas::MetadataContract;
@@ -958,6 +959,152 @@ fn forge_colour(claim: &Claim, colour: Color) -> Result<Vec<u8>, ClaimSeedError>
     }
 }
 
+/// Measurand of the Sim cooler-probe readings [`seed_cooler_probe_claims`] commits.
+pub const MEASURAND_COOLER_TEMP: &str = "cooler-temp";
+
+/// One Sim cooler-probe display: its `CELL-SITE` witness body and the enclosure it reads as.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoolerProbe {
+    /// Probe name inside the witness body.
+    pub probe: &'static str,
+    /// The witness body appended to `CELL-SITE`.
+    pub witness: &'static [u8],
+    /// Unit of the display.
+    pub unit: &'static str,
+    /// Lower and upper bound of the displayed reading at its resolution.
+    pub bounds: (f64, f64),
+}
+
+/// The two Sim readings at site S-10, either side of the plan's 40 degF holding boundary (§8.4).
+/// P-1 shows 40.0 degF at 0.25 degF resolution; both bounds are exact binary fractions. P-2 shows
+/// 4.4 degC at 0.1 degC resolution, the [4.35, 4.45] degC fixture whose `f64` bounds are not exact
+/// and which straddles 40 degF. Sim only; they name no real site or instrument.
+pub const COOLER_PROBES: [CoolerProbe; 2] = [
+    CoolerProbe {
+        probe: "P-1",
+        witness: b"fdcare.sim.cooler-probe/1\nsite=S-10\nprobe=P-1\ndisplay=40.0 degF\nresolution=0.25 degF\n",
+        unit: "degF",
+        bounds: (39.75, 40.25),
+    },
+    CoolerProbe {
+        probe: "P-2",
+        witness: b"fdcare.sim.cooler-probe/1\nsite=S-10\nprobe=P-2\ndisplay=4.4 degC\nresolution=0.1 degC\n",
+        unit: "degC",
+        bounds: (4.35, 4.45),
+    },
+];
+
+/// A committed cooler-probe claim and the `CELL-SITE` record it was read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProbeClaim {
+    /// The probe the reading came from.
+    pub probe: &'static str,
+    /// The claim id (the record's CAS address).
+    pub id: ClaimId,
+    /// The `CELL-SITE` sequence of the witnessed display.
+    pub witness_seq: u64,
+}
+
+/// Commit the Sim cooler-probe readings [`COOLER_PROBES`] (BD-058): a `Witness` record of each
+/// display in `CELL-SITE`, then one leaf claim per display in `CELL-CLAIM` read from that register:
+/// `cooler-temp`, a temperature in the display's unit on a `calibrated_probe` basis, the displayed
+/// enclosure, tenant-confidential to `tenant`. They are the subjects `units map` converts, since no
+/// week-1 tape claim has a unit a registered constant converts.
+///
+/// The partition must provision `CELL-SITE` and `CELL-CLAIM` and hold neither yet.
+pub fn seed_cooler_probe_claims<S: Store>(
+    store: &mut S,
+    world: &WorldRef,
+    tenant: &TenantId,
+    at: DcInstant,
+    sink: &mut dyn TraceSink,
+) -> Result<Vec<ProbeClaim>, ClaimSeedError> {
+    let kind = world.kind();
+    let recorded = recorded_at(at)?;
+    let mut site = LedgerWriter::open(store, kind, CellId::Site, 1, sink)?;
+    let mut witnesses = Vec::with_capacity(COOLER_PROBES.len());
+    for probe in &COOLER_PROBES {
+        let request = AppendRequest {
+            world: kind,
+            kind: RecordKind::Witness,
+            body_bytes: probe.witness.to_vec(),
+            deps: vec![],
+            recorded: recorded.clone(),
+            metadata: MetadataContract::non_personal(),
+            expected_seq: None,
+        };
+        witnesses.push((probe, site.append(store, request, sink)?.record));
+    }
+    site.close(store)?;
+    let vintage = VintageRef::mint("sim-cooler-probe-v1").map_err(invalid)?;
+    let register = RegisterRef::mint(CellId::Site.canonical_id()).map_err(invalid)?;
+    let terms = Digest32::blake3(b"fdcare Sim cooler-probe terms");
+    let mut writer = LedgerWriter::open(store, kind, CellId::Claim, 1, sink)?;
+    let mut out = Vec::with_capacity(witnesses.len());
+    for (probe, witness) in witnesses {
+        let (lo, hi) = probe.bounds;
+        let claim = Claim::derive_leaf(LeafClaimInput {
+            world: world.clone(),
+            subject: SubjectId::Manifest(witness.body),
+            measurand: MeasurandId::mint(MEASURAND_COOLER_TEMP).map_err(invalid)?,
+            family: MeasurandFamily::World,
+            qty: QtySpec::new(
+                "temperature",
+                probe.unit,
+                "calibrated_probe",
+                vintage.as_str(),
+            ),
+            support: Support::new(
+                SupportUnit::Site(SiteId::mint(10)),
+                TemporalSupport::Instant,
+                None,
+            ),
+            additivity: Additivity::NonAdditive { rule: None },
+            repr: Representation::Interval {
+                lo: Bound::Finite(lo),
+                hi: Bound::Finite(hi),
+                kind: IntervalKind::Enclosure,
+            },
+            epistemic: EpistemicStatus::KnownKnown,
+            source_kind: LeafEvidenceSource::AuthenticatedRegisterLog,
+            absence: None,
+            uu: None,
+            validity: Validity::new(at, at, AoaStatus::Inside, "cooler-probe"),
+            provenance: ProvenanceNode {
+                input_set_digest: Some(witness.body),
+                ..ProvenanceNode::leaf("sim.cooler-probe/v1", vec![], vec![])
+            },
+            confidentiality: ClaimConfidentiality::new(
+                SourceRights::public_core(witness.body, terms),
+                BTreeSet::from([tenant.clone()]),
+                SensitivityTier::Tenant,
+                BTreeSet::new(),
+            ),
+            producer: Producer::Register(register.clone()),
+            forecast: None,
+            time: TemporalStamp {
+                valid: Interval::new(at, at).map_err(invalid)?,
+                collected: Some(at),
+                available: at,
+                recorded: RecordRef::new(CellId::Site.canonical_id(), witness.seq, at, None)
+                    .map_err(invalid)?,
+                vintage: Some(vintage.clone()),
+            },
+            determinism: DeterminismClass::Exact,
+            supersedes: None,
+        })?;
+        let deps = vec![(CellId::Site, witness.seq)];
+        commit_claim(store, &mut writer, &claim, deps, recorded.clone(), sink)?;
+        out.push(ProbeClaim {
+            probe: probe.probe,
+            id: claim.id(),
+            witness_seq: witness.seq,
+        });
+    }
+    writer.close(store)?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use fdcare_core::ids::WorldInstance;
@@ -1061,5 +1208,64 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code(), 235, "{err}");
+    }
+
+    #[test]
+    fn seeds_cooler_probe_claims_read_back_from_their_site_register() {
+        let mut store = InMemoryFaultStore::new(b"probe-test");
+        for (cell, byte) in [(CellId::Site, 0x61), (CellId::Claim, 0x62)] {
+            store.set_cell_mac_key(WorldKind::Sim, cell, CellMacKey::from_bytes([byte; 32]));
+        }
+        let world = WorldRef::new(WorldKind::Sim, WorldInstance::mint("W-units").unwrap());
+        let tenant = TenantId::mint("operator-units").unwrap();
+        let at = DcInstant::from_secs(8_600_000).unwrap();
+        let probes =
+            seed_cooler_probe_claims(&mut store, &world, &tenant, at, &mut NoopTraceSink).unwrap();
+        assert_eq!(
+            probes
+                .iter()
+                .map(|p| (p.probe, p.witness_seq))
+                .collect::<Vec<_>>(),
+            [("P-1", 0), ("P-2", 1)]
+        );
+        let cells = [CellId::Claim, CellId::Site];
+        let view =
+            ClaimLedgerView::open(&mut store, WorldKind::Sim, &cells, &mut NoopTraceSink).unwrap();
+        let mut ids = view.ids().collect::<Vec<_>>();
+        ids.sort_unstable();
+        let mut want = probes.iter().map(|p| p.id).collect::<Vec<_>>();
+        want.sort_unstable();
+        assert_eq!(ids, want);
+        for (probe, seeded) in COOLER_PROBES.iter().zip(&probes) {
+            let claim = view.read(&store, seeded.id).unwrap();
+            assert_eq!(claim.evidence(), EvidenceClass::Measured);
+            assert_eq!(
+                (claim.qty().quantity.as_str(), claim.qty().unit.as_str()),
+                ("temperature", probe.unit)
+            );
+            assert_eq!(
+                claim.repr(),
+                &Representation::Interval {
+                    lo: Bound::Finite(probe.bounds.0),
+                    hi: Bound::Finite(probe.bounds.1),
+                    kind: IntervalKind::Enclosure,
+                }
+            );
+            let witness = Digest32::blake3(probe.witness);
+            assert_eq!(claim.provenance().input_set_digest, Some(witness));
+            assert_eq!(
+                claim.confidentiality().tenants,
+                BTreeSet::from([tenant.clone()])
+            );
+        }
+        // Each claim depends on its CELL-SITE record, so an anchor without that register is not
+        // closed (INV-LEDGER-6) and no view opens.
+        let bare = ClaimLedgerView::open(
+            &mut store,
+            WorldKind::Sim,
+            &[CellId::Claim],
+            &mut NoopTraceSink,
+        );
+        assert!(bare.is_err());
     }
 }

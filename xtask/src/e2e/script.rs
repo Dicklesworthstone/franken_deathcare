@@ -2642,6 +2642,7 @@ pub fn m0_reads_core_e2e_script() -> Script {
         .expect("m0-reads-core has a head-unchanged step");
     script.steps.splice(at..at, crate::m0_reads_ref::steps());
     crate::m0_reads_claims::splice_claim_steps(&mut script);
+    crate::m0_reads_claims::splice_units_steps(&mut script);
     script
 }
 
@@ -3483,7 +3484,7 @@ pub fn check_envelopes_e2e_script() -> Script {
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/gate", JsonValue::str("GATE-ENV-DC-01")))
         .and_then(|e| e.with_json_path("/format", JsonValue::str("FMT-ENV-1")))
-        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(61)))
+        .and_then(|e| e.with_json_path("/active_m0_verbs_checked", JsonValue::Int(62)))
         .and_then(|e| e.with_json_path("/freeze_vectors_checked", JsonValue::Int(7)))
         .and_then(|e| e.with_json_path("/reviewed_extras_checked", JsonValue::Int(3)))
         .and_then(|e| {

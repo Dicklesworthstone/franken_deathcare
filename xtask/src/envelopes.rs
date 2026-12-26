@@ -948,7 +948,7 @@ mod tests {
         let root = repo_root();
         let report = check_envelopes(&root)
             .unwrap_or_else(|e| panic!("live repo check-envelopes failed: {e}"));
-        assert_eq!(report.active_m0_verbs_checked, 61);
+        assert_eq!(report.active_m0_verbs_checked, 62);
         assert_eq!(report.reviewed_extras_checked, 3);
         assert_ne!(report.full_manifest_digest, report.goldens_manifest_digest);
         assert_eq!(

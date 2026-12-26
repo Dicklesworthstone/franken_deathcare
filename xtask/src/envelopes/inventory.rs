@@ -75,6 +75,7 @@ pub(crate) const REVIEWED_ACTIVE_M0: &[&str] = &[
     "triage",
     "units cards",
     "units dialect show",
+    "units map",
     "units show",
     "verify",
     "why",
@@ -656,7 +657,7 @@ mod tests {
     fn active_bijection_rejects_unsafe_duplicate_and_substituted_names() -> Result<(), Error> {
         let names = REVIEWED_ACTIVE_M0.iter().copied();
         let good = active_files(names.clone().rev())?;
-        assert_eq!(good.len(), 61);
+        assert_eq!(good.len(), 62);
         for &name in REVIEWED_ACTIVE_M0 {
             assert_eq!(good.get(&verb_golden_filename(name)), Some(&name));
             let missing = names.clone().filter(|&candidate| candidate != name);

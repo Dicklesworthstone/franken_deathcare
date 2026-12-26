@@ -1031,6 +1031,14 @@ sources and the verb and lift registries to the build, and checks for an absent 
 registry. A new edition requires its own review and positive reads. WP-06 exercises
 refusal 524 with the above-milestone `gym status` command.
 
+After its main partition's head and byte checks, `m0-reads-core` seeds a second Sim
+partition (`fdcare-lab --m0-reads-seed <dir> --units-probe`) under `units/` and runs
+`units map` on its two cooler-probe claims through CONST-DEG-F-TO-C: the 40.0 degF
+reading forward to [4.305555, 4.583334] degC and the 4.4 degC reading inverse to
+[39.829998, 40.010002] degF. A card that would chain through degC refuses 104 and a
+call without `--dry-run` refuses 346. The step `units-unchanged` compares that
+partition's bytes with the digest recorded at seeding.
+
 The `m0-reads-custody` fixture reads the four S0 cases and cooler in two pages
 with `--limit 3`. It passes the first response's cursor to the second invocation,
 checks the boundary case IDs, full-site hold and complete counts on both pages,

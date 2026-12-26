@@ -256,6 +256,10 @@
     `e2e:demand-source-selection`. It commits two synthetic residence releases and one occurrence release
     with original aggregate payload, terms and manifest dependencies. The same original bytes populate
     a pinned aggregate archive under `archive/` for independent replay. It refuses an existing ledger.
+  - `fdcare-lab --m0-reads-seed <dir> --units-probe` provisions a separate Sim partition (`sim:W-reads`, keys
+    for `CELL-SITE` and `CELL-CLAIM` only) holding the two cooler-probe readings
+    `fdcare_ledger::claims::seed_cooler_probe_claims` commits, and records their ids in `ids.txt` (`probe_p1`,
+    `probe_p2`). `e2e:m0-reads-core` reads it with `units map`. It refuses an existing ledger.
   - `fdcare-lab --m0-reads-custody-seed <dir>` (BD-307, binary-private module `lab/m0_reads_custody.rs`): provisions
     the Sim partition `e2e:m0-reads-custody` reads. It writes `catalog.toml` (`sim:W-custody`), `keys.toml`
     (`CELL-OPJ` and the five register cells) and a `FilesystemStore` partition whose case and custody cells hold the
