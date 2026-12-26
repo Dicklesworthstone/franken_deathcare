@@ -50,8 +50,8 @@ export const happened: Record<string, string> = {
   "intake-1004": "1004 arrives and gets a tag",
   "give-1004": "The driver signs 1004 over",
   "receive-1004": "The cooler is full. 1004 waits in receiving",
-  "scan-1003": "The reader at bay 3 sees somebody else’s tag",
-  "mismatch-1003": "An identity question opens on 1003",
+  "scan-1003": "Bay 3 reads the wrong tag. Release is on hold.",
+  "mismatch-1003": "An identity review opens for 1003",
   "call-1005": "First call: case 1005, from the medical examiner",
   "check-1001": "Second identity check on 1001 passes",
   "intake-1005": "1005 arrives and gets a tag",
@@ -74,7 +74,7 @@ export const moves: Move[] = [
   { id: "swap-1001", about: "1001", name: "Release 1001 under 1002’s tag", head: "That tag is 1002’s.", says: "The tag presented at the door isn’t the one 1001 was given at intake. This is the mistake that sends a family somebody else’s ashes." },
   { id: "misdirect-1001", about: "1001", name: "Send 1001 to a different crematory", head: "Wrong crematory.", says: "The destination was fixed when 1001 arrived. Changing it takes a new record signed by a person." },
   { id: "release-1002", about: "1002", name: "Release 1002 despite the objection", head: "The objection holds.", says: "A relative objected at 11:05 pm. While that is open, no signature in the company can release 1002." },
-  { id: "release-1003", about: "1003", name: "Release 1003 and sort out the tag later", head: "Sort out the tag first.", says: "Bay 3’s reader saw a tag that isn’t 1003’s. Until somebody settles who is in that bay, nobody leaves it." },
+  { id: "release-1003", about: "1003", name: "Release 1003 and sort out the tag later", head: "Sort out the tag first.", says: "The tag in bay 3 didn’t match 1003. A person must resolve the identity report, then verify the tag again before release." },
   { id: "cool-1004", about: "1004", name: "Squeeze 1004 into the cooler", head: "The cooler is full.", says: "Three bays, three people. The ledger won’t record a fourth person in a cooler built for three. Release somebody first, then try again." },
   { id: "late-1004", about: "1004", name: "Leave 1004 waiting until tomorrow", head: "That’s past 24 hours.", says: "By then 1004 has been out of refrigeration for more than a day. The clock started on arrival, and nobody can restart it." },
   { id: "release-1005", about: "1005", name: "Release 1005 straight from the van", head: "Nobody signed for 1005.", says: "The driver signed 1005 over and nobody signed to receive. Until someone does, the company can’t say who has them." },
@@ -105,6 +105,7 @@ export interface Person {
   checked: boolean;
   objection: boolean;
   mismatch: boolean;
+  identityReview: boolean;
 }
 export const BAYS = 3;
 /** Reads the record from the start, up to a minute of the night. */
@@ -118,7 +119,7 @@ export function people(entries: Entry[], until = Infinity): Person[] {
     if (!e.ok || minute(e) > until) continue;
     const [what, id] = [e.id.replace(/-\d+$/, ""), /\d{4}$/.exec(e.id)?.[0]];
     if (!id) continue;
-    const p: Person = all.get(id) ?? { id, spot: "away", authorized: false, checked: false, objection: false, mismatch: false };
+    const p: Person = all.get(id) ?? { id, spot: "away", authorized: false, checked: false, objection: false, mismatch: false, identityReview: false };
     all.set(id, p);
     if (what === "intake") [p.spot, p.since] = ["receiving", minute(e)];
     else if (what === "give") p.spot = "between";
@@ -129,7 +130,10 @@ export function people(entries: Entry[], until = Infinity): Person[] {
     else if (what === "authorize") p.authorized = true;
     else if (what === "check") p.checked = true;
     else if (what === "objection") p.objection = true;
-    else if (what === "mismatch") p.mismatch = true;
+    // Only this scripted reading reports a different tag. D-77 follows
+    // one entry later and has a separate human resolution.
+    else if (e.id === "scan-1003") p.mismatch = true;
+    else if (what === "mismatch") p.identityReview = true;
   }
   return [...all.values()];
 }

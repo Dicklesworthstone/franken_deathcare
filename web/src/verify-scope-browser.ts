@@ -117,6 +117,17 @@ try {
     console.log(kind, await audit.locator(".v-head").textContent());
   };
   await check("verify", true);
+  const tagHold = shift.locator(".bay.full").nth(2).locator(".soul.no");
+  assert.equal(await tagHold.locator("b").innerText(), "1003");
+  assert.equal(await tagHold.locator("span").textContent(), "Tag mismatch under review");
+  const accepted = () => shift.locator("[data-link]").evaluateAll((links) => links.map((el) => el.getAttribute("aria-label")));
+  const beforeRefusal = await accepted();
+  assert.equal(beforeRefusal.length, 36);
+  assert(beforeRefusal.some((entry) => entry?.includes("Bay 3 reads the wrong tag")));
+  await move("release-1003", "Refusal 129");
+  assert.match(await shift.locator(".verdict").innerText(), /resolve the identity report, then verify the tag again/);
+  assert.deepEqual(await accepted(), beforeRefusal);
+  await bays(3);
   await move("cool-1004", "Refusal 123");
   await bays(3);
   await move("release-1001", "1001 leaves in Sim.");
@@ -881,6 +892,16 @@ try {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   await snap("home", page.locator(".hero-copy"), 1360);
   await snap("home-mobile", page.locator(".hero-copy"), 375);
+  const night = await activate("night");
+  const timeOfNight = night.getByRole("slider", { name: "Time of night" });
+  for (const minute of [494, 495, 496, 495, 494]) {
+    await timeOfNight.fill(String(minute));
+    assert.equal(await timeOfNight.getAttribute("aria-valuetext"), `2:${minute - 480} am`);
+    const tape = await night.locator("[data-tape]").textContent();
+    assert.equal(tape?.includes("Release is on hold"), minute >= 495);
+    assert.equal(tape?.includes("An identity review opens for 1003"), minute >= 496);
+    assert.equal(await night.locator("[data-stats] dd").nth(1).textContent(), "3 of 3");
+  }
   assert.deepEqual(issues, []);
 } finally {
   try {

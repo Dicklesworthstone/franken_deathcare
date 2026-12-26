@@ -13,6 +13,7 @@ const waited = (p: Person) => {
 };
 function standing(p: Person): [tone: string, text: string] {
   if (p.spot === "released") return ["done", "Released to the crematory"];
+  if (p.identityReview) return ["no", p.mismatch ? "Tag mismatch under review" : "Identity under review"];
   if (p.mismatch) return ["no", "Wrong tag seen at the bay"];
   if (p.objection) return ["no", "A relative objects"];
   if (p.spot === "between") return ["sign", "One signature of two"];

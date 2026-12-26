@@ -41,10 +41,12 @@ export function moment(entries: Entry[], drives: Trip[], now: number): Moment {
     return { place: t.place, along: back ? (now - t.leave) / (t.home - t.leave) : Math.min(1, (now - t.out) / (t.door - t.out)), back };
   });
   const full = outside > 0 && cooled >= BAYS;
+  const alert = all.find((p) => typeof p.spot === "number" && (p.mismatch || p.identityReview));
+  const cooler = alert ? `Cooler · bay ${alert.spot} on hold` : "Cooler";
   const held = all.some((p) => p.objection);
   const sold = entries.some((e) => e.id === "grave-sold" && minute(e) <= now);
   const pins: Moment["pins"] = [
-    ["cooler", 6.4, full ? "no" : "cold", "Cooler", full ? `Full, ${outside} waiting outside` : `${cooled} of ${BAYS} bays in use`],
+    ["cooler", 6.4, full || alert ? "no" : "cold", cooler, full ? `Full, ${outside} waiting outside` : `${cooled} of ${BAYS} bays in use`],
     ["crematory", 7.6, held ? "no" : "sign", "Crematory", held ? "1002 is on hold: a relative objects" : "Opens for a signed release"],
     ["grave", 4, "may", "Grave 214", sold ? "Sold once" : "Surveyed"],
   ];

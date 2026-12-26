@@ -2,7 +2,9 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { treemap } from "../chapters/inside";
 import { refusal } from "../data";
+import { view } from "../figures/shift";
 import { company, night } from "../kernel";
+import { moment } from "../scene/night";
 import { explain, happened, minute, moves, NIGHT, people, trips } from "./shift";
 
 // Each step runs the whole engine, and other work may be sharing the processor.
@@ -24,6 +26,30 @@ describe("the night", () => {
   test("ends with a full cooler, one person outside it and one between signatures", () => {
     expect(people(night.entries).map((p) => [p.id, p.spot])).toEqual([["1001", 1], ["1002", 2], ["1003", 3], ["1004", "receiving"], ["1005", "between"]]);
   });
+  test("the wrong tag holds bay 3 from the reading, a minute before the review opens", () => {
+    const { entries } = night;
+    const drives = trips(entries);
+    const reading = entries.find((e) => e.id === "scan-1003")!;
+    const review = entries.find((e) => e.id === "mismatch-1003")!;
+    expect([minute(reading), minute(review)]).toEqual([495, 496]);
+    expect(people(entries, minute(reading)).find((p) => p.id === "1003")?.mismatch).toBe(true);
+    for (const now of [494, 495, 495.99, 496, 495, 494]) {
+      const all = people(entries, now);
+      expect(all.find((p) => p.id === "1003")).toMatchObject({
+        spot: 3, mismatch: now >= 495, identityReview: now >= 496, checked: false,
+      });
+      expect(all.filter((p) => p.id !== "1003" && (p.mismatch || p.identityReview))).toEqual([]);
+      const frame = moment(entries, drives, now);
+      expect(frame.live.occupied).toBe(3);
+      expect(frame.pins.find(([place]) => place === "cooler")?.slice(3)).toEqual([
+        now >= 495 ? "Cooler · bay 3 on hold" : "Cooler", "Full, 1 waiting outside",
+      ]);
+    }
+    const beforeReview = entries.filter((e) => minute(e) <= minute(reading));
+    expect(view({ entries: beforeReview }, [], {})).toContain("Wrong tag seen at the bay");
+    expect(view(night, [], {})).toContain("Tag mismatch under review");
+    expect(people(entries).find((p) => p.id === "1001")).toMatchObject({ checked: true, mismatch: false, identityReview: false });
+  });
   test("never puts a van in two places", () => {
     const all = trips(night.entries);
     expect(all.length).toBe(5);
@@ -41,6 +67,22 @@ describe("moves", () => {
       expect(refusal(codes[m.id]!).name.length).toBeGreaterThan(0);
     }
     expect(c.fdcare(["ledger", "head"]).out).toBe(before);
+  });
+  test("a refused release leaves both identity holds and the cooler intact", () => {
+    const c = company();
+    const head = () => {
+      const r = c.fdcare(["ledger", "head"]);
+      expect(r.code).toBe(0);
+      return r.out;
+    };
+    const before = head();
+    const refused = c.move("release-1003");
+    expect(refused).toMatchObject({ ok: false, code: 129 });
+    expect(people([...c.night.entries, refused])).toEqual(people(c.night.entries));
+    const html = view(c.night, [refused], {}, refused.id, refused);
+    expect(html).toContain("Tag mismatch under review");
+    expect(html).toContain("resolve the identity report, then verify the tag again");
+    expect(head()).toBe(before);
   });
   test("whatever order they come in, the words match the engine's answer", () => {
     const c = company();
