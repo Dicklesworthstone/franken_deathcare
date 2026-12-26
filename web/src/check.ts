@@ -1,12 +1,13 @@
 /**
  * Checks a private build. Every page has one h1 and a title, no template leaked
  * `undefined` or `NaN`, ids are unique, every in-page anchor has a target, and every local href or
- * src resolves to a built file.
+ * src resolves to a built file, and every green headline word draws in the serif subset it ships.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { currentSite } from "./distribution";
 import { checkSiteScope } from "./check-scope";
+import { serifGaps, serifSha256 } from "./serif";
 
 const root = join(import.meta.dir, "..");
 const out = currentSite(root);
@@ -34,6 +35,7 @@ for (const page of pages) {
   const name = relative(out, page);
   // Script bodies are code and JSON: the checks below are about markup.
   const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+  for (const gap of serifGaps(markup)) problems.push(`${name}: ${gap}`);
   const h1 = markup.match(/<h1\b/g)?.length ?? 0;
   if (h1 !== 1) problems.push(`${name}: ${h1} h1 elements`);
   if (!/<title>[^<]+<\/title>/.test(html)) problems.push(`${name}: no title`);
@@ -67,6 +69,9 @@ for (const css of files.filter((f) => f.endsWith(".css"))) {
     }
   }
 }
+
+const serif = new Bun.CryptoHasher("sha256").update(await Bun.file(join(out, "fonts/serif-italic.woff2")).arrayBuffer()).digest("hex");
+if (serif !== serifSha256) problems.push("fonts/serif-italic.woff2 is not the subset tools/serif.py recorded in media/fonts/serif-italic.json");
 
 checkSiteScope(out, files.map((file) => relative(out, file)));
 if (problems.length) {

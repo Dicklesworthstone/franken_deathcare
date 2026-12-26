@@ -23,6 +23,7 @@ import { moves } from "./model/shift";
 import { outcome, recovery } from "./nation";
 import { grouped, ICONS, title } from "./parts";
 import { serve } from "./serve";
+import { serifGaps } from "./serif";
 import { currentSite } from "./distribution";
 import { headline, scopeAt } from "./scope";
 import { studio, working, type MachineShot, type Still } from "./stills";
@@ -123,6 +124,7 @@ const jobs = [
   ...chapters.map((c) => ({ id: c.id, number: c.number, label: scopeAt(c.id), headline: c.title })),
 ].filter((j) => !only.size || only.has(j.id));
 for (const j of jobs) if (!cards[j.id]) throw Error(`No card for ${j.id}`);
+for (const j of jobs) for (const gap of serifGaps(title(j.headline))) throw Error(`${j.id} headline: ${gap}`);
 
 /* ---------- The card ---------- */
 const style = `
@@ -212,7 +214,7 @@ const html = (j: (typeof jobs)[number], card: Card, base: string, shot: string) 
 /** Lowers the headline's size until the card holds everything and no word is wider than its column. */
 const fit = (page: Page) =>
   page.evaluate(async () => {
-    await Promise.all(["800 80px Inter", "italic 500 80px 'Source Serif'", "500 18px 'JetBrains Mono'"].map((f) => document.fonts.load(f)));
+    await Promise.all(["800 80px Inter", "italic 500 80px 'FDC Serif'", "500 18px 'JetBrains Mono'"].map((f) => document.fonts.load(f)));
     const card = document.querySelector<HTMLElement>(".card")!;
     const h = document.querySelector("h1")!;
     const say = document.querySelector<HTMLElement>(".say")!;

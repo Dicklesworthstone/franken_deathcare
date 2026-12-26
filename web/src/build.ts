@@ -9,6 +9,7 @@ import { moduleBytes, modules } from "./kernel";
 import { origin, shell, type Shell } from "./layout";
 import { icon } from "./parts";
 import { scopeAt } from "./scope";
+import { serifFont } from "./serif";
 
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 1 || args[0] !== "--serve")) denyDistribution();
@@ -218,13 +219,14 @@ for (const name of ["home", ...chapters.map(c => c.id)]) {
     if (existsSync(join(root, image))) copyAsset(image);
   }
 }
+// The serif draws only the green headline words, so it ships as a subset of its latin file (tools/serif.py).
 for (const [font, pkg, file] of [
-  ["serif-italic", "source-serif-4", "source-serif-4-latin-opsz-italic"],
-  ["inter-latin", "inter", "inter-latin-wght-normal"],
-  ["mono-latin", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
+  ["serif-italic", "source-serif-4", serifFont],
+  ["inter-latin", "inter", "files/inter-latin-wght-normal.woff2"],
+  ["mono-latin", "jetbrains-mono", "files/jetbrains-mono-latin-wght-normal.woff2"],
 ] as const) {
   const dir = join(root, "node_modules/@fontsource-variable", pkg);
-  emit(`fonts/${font}.woff2`, readFileSync(join(dir, "files", `${file}.woff2`)));
+  emit(`fonts/${font}.woff2`, readFileSync(file === serifFont ? join(root, file) : join(dir, file)));
   emit(`fonts/${pkg}-license.txt`, readFileSync(join(dir, "LICENSE")));
 }
 emit(
