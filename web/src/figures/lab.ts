@@ -112,6 +112,11 @@ type Mode = "winter" | "circle" | "county";
 
 function disable(root: HTMLElement) {
   for (const control of $$<HTMLButtonElement | HTMLInputElement>(root, "button,input")) control.disabled = true;
+  for (const list of $$(root, "[data-list]")) {
+    list.replaceChildren();
+    list.removeAttribute("aria-busy");
+  }
+  for (const note of $$(root, "[data-tried]")) note.textContent = "Comparison unavailable";
   const lab = $(root, ".lab");
   lab.removeAttribute("aria-busy");
   if (lab.hasAttribute("data-pending")) {
@@ -432,23 +437,45 @@ async function start(root: HTMLElement) {
       if (clear) l.list.push({ name: name[i]!, out: n, i });
     }
     l.note.textContent = `${fmt(lost.length)} tried in ${took(ms)}`;
-    mark();
+    mark(which);
+    l.el.removeAttribute("aria-busy");
   };
-  const mark = () => {
-    lists.circle.el.innerHTML = worstView(lists.circle.list, lists.circle.list.find((w) => lat[w.i] === spot.lat && lon[w.i] === spot.lon)?.i ?? -1);
-    lists.county.el.innerHTML = worstView(lists.county.list, county);
-  };
-  const search = async () => {
-    const km = miles * KM;
-    const [{ out: lost }, ms] = await ask("circles", { km, lat, lon });
-    if (km === miles * KM) rank("circle", lost, ms, km * 1.4);
+  const mark = (which = mode) => {
+    if (failed || which === "winter") return;
+    const { el, list } = lists[which];
+    const on = which === "county" ? county : list.find((w) => lat[w.i] === spot.lat && lon[w.i] === spot.lon)?.i ?? -1;
+    el.innerHTML = worstView(list, on);
   };
   let later = 0;
+  const search = async (which: "circle" | "county") => {
+    if (failed) return;
+    if (which === "county") {
+      const [{ out: lost }, ms] = await ask("sweep", { counties: name.length });
+      return rank(which, lost, ms);
+    }
+    const request = later;
+    const km = miles * KM;
+    const [{ out: lost }, ms] = await ask("circles", { km, lat, lon });
+    if (request === later && km === miles * KM) rank(which, lost, ms, km * 1.4);
+  };
   range(root, "miles", (v) => `${v} miles`, (v) => {
+    if (failed || miles === v) return;
     miles = v;
-    void answer();
+    // The old buttons belong to a different radius. Clear their source too:
+    // moving the pin during the wait calls mark() again.
+    const l = lists.circle;
+    l.list = [];
+    l.el.replaceChildren();
     clearTimeout(later);
-    later = window.setTimeout(() => void search().catch(unavailable), 260);
+    l.note.textContent = `Checking ${miles} miles…`;
+    if (mode !== "circle") {
+      // A restored hidden slider needs no sweep until the reader opens it.
+      l.el.removeAttribute("aria-busy");
+      return;
+    }
+    l.el.setAttribute("aria-busy", "true");
+    void answer();
+    later = window.setTimeout(() => void search("circle").catch(unavailable), 260);
   });
   for (const which of ["circle", "county"] as const)
     lists[which].el.addEventListener("click", (e) => {
@@ -551,8 +578,10 @@ async function start(root: HTMLElement) {
     else canvas.removeAttribute("tabindex");
     for (const d of decks) d.hidden = d.dataset.deck !== m;
     if (apply) void answer(true);
-    if (m === "circle" && !lists.circle.list.length) void search().catch(unavailable);
-    if (m === "county" && !lists.county.list.length) void ask("sweep", { counties: name.length }).then(([{ out: lost }, ms]) => rank("county", lost, ms)).catch(unavailable);
+    if (m !== "winter" && !lists[m].list.length && !lists[m].el.hasAttribute("aria-busy")) {
+      lists[m].el.setAttribute("aria-busy", "true");
+      void search(m).catch(unavailable);
+    }
   }
   const room = range(root, "extra", (v) => `${v}%`, (v) => {
     extra = v;

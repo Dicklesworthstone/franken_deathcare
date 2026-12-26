@@ -491,14 +491,18 @@ html:not(.js) .lab-wait,
   letter-spacing: -0.02em;
 }
 .lab-worst > p span {
+  min-width: 25ch;
+  text-align: end;
   color: var(--ok);
   font: 500 0.78rem/1.4 var(--mono);
 }
 .lab-worst ol {
+  /* Keep room for the six choices while the worker compares a new radius. */
+  --choice-height: 2.8rem;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(var(--choice-height), auto));
   gap: 0.5rem;
-  min-height: 6.1rem;
 }
 .lab-worst button {
   position: relative;
@@ -507,7 +511,7 @@ html:not(.js) .lab-wait,
   justify-content: space-between;
   gap: 0.6rem;
   width: 100%;
-  min-height: 2.8rem;
+  min-height: var(--choice-height);
   padding: 0.3rem 0.8rem;
   border: 1px solid var(--line-2);
   border-radius: 0.75rem;
@@ -566,6 +570,7 @@ html:not(.js) .lab-wait,
   }
   .lab-worst ol {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(var(--choice-height), auto));
   }
 }
 @media (min-width: 641px) and (max-width: 1000px) {
@@ -594,6 +599,7 @@ html:not(.js) .lab-wait,
   }
   .lab-worst ol {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(6, minmax(var(--choice-height), auto));
     gap: 0.4rem;
   }
   .lab-rules {

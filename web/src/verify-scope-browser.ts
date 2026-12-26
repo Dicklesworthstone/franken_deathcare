@@ -139,6 +139,42 @@ try {
   const day = await activate("day");
   const schedule = await day.locator("[data-out]").textContent();
   const lab = await activate("lab");
+  // Each ranking belongs to just one radius. Check the same turn as the
+  // slider edits so even a fast worker cannot conceal old, clickable totals.
+  await page.setViewportSize({ width: 375, height: 950 });
+  await lab.locator("[data-seg=mode] [data-v=circle]").click();
+  const choices = lab.locator("[data-list=circle]");
+  const leader = choices.locator("button").first();
+  await leader.waitFor();
+  assert.equal(await leader.locator("span").textContent(), "New York County, NY");
+  assert.equal(await leader.locator("b").textContent(), "16.6M");
+  const during = await lab.evaluate((el) => {
+    const list = el.querySelector("[data-list=circle]")!;
+    const input = el.querySelector<HTMLInputElement>("[data-range=miles] input")!;
+    const height = list.getBoundingClientRect().height;
+    const edits = ["150", "5"].map((value) => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const count = list.childElementCount;
+      el.querySelector("canvas")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+      return [count, list.childElementCount, list.getAttribute("aria-busy"), list.getBoundingClientRect().height];
+    });
+    return { height, edits };
+  });
+  assert(during.height > 0);
+  assert.deepEqual(during.edits, [[0, 0, "true", during.height], [0, 0, "true", during.height]]);
+  await leader.waitFor();
+  assert.equal(await choices.getAttribute("aria-busy"), null);
+  assert.equal(await choices.evaluate((el) => el.getBoundingClientRect().height), during.height);
+  assert.equal(await choices.locator("button").count(), 6);
+  assert.match(await lab.locator("[data-tried=circle]").innerText(), /3,144 tried in/);
+  assert.equal(await leader.locator("span").textContent(), "Washoe County, NV");
+  assert.equal(await leader.locator("b").textContent(), "457K");
+  await leader.click();
+  await lab.locator('.lab-big b[aria-label="457,319"]').waitFor();
+  assert.match(await lab.locator("[data-when]").innerText(), /within 5 miles/);
+  assert.equal(await leader.getAttribute("aria-pressed"), "true");
+  await page.setViewportSize({ width: 1360, height: 1024 });
   await lab.locator("[data-seg=mode] [data-v=county]").click();
   await lab.locator("[data-range=extra] input").fill("80");
   await lab.locator("[data-compare]").click();
