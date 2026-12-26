@@ -470,6 +470,10 @@
   - `cli_reads` (`xtask/src/cli_reads.rs`, BD-059/BD-060, `cli-reads-fixture`): `e2e:m0-ask-list` pages `ask list`
     against identities scanned from the registry text, through a later and a forged registry; `e2e:m0-firewall-cli`
     compares `data verify-firewall` with the builder's own arm runs, then with a planted false allow and false denial.
+    The steps that compare (`ask-frankensim`, `ask-accounting`, `firewall-full`, `firewall-arms`) print
+    `inputs_digest`, a BLAKE3 over the `fdcare` that answered, the registry digests its envelope's anchor names and
+    the three registries the expected side was read from, and log it with the compiled `xtask`'s digest
+    (`compiled_xtask_and_inputs`).
   - `linked_reads` (`xtask/src/linked_reads.rs`, WP-23, `linked-reads-fixture`, `e2e:m0-linked-reads`): files synthetic
     WONDER releases of two bases and four forecasts from literal tables, then follows the printed commands from source
     status to histories, the last revision and rights, from Tape status to captures, and from forecast lanes to the due

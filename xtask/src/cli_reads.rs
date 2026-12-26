@@ -74,6 +74,25 @@ fn registries_digest(repo_root: &Path) -> Result<String, String> {
     Ok(Digest32::blake3(&bytes).to_hex())
 }
 
+/// What a step compared, for its log (`Step::with_provenance`): the `fdcare` that answered, the
+/// registries its envelope's anchor names, and the registries the expected side was read from.
+fn inputs_digest(binary: Option<&Path>, stdout: &str, repo_root: &Path) -> Result<String, String> {
+    let program = binary.ok_or("the compiled fdcare binary is required (FDCARE_BIN)")?;
+    let program = Digest32::blake3(&fs::read(program).map_err(err)?).to_hex();
+    let envelope = parse_json(stdout.trim()).map_err(err)?;
+    let anchored = at(&envelope, &["anchor", "heads"])
+        .and_then(JsonValue::as_array)
+        .filter(|heads| !heads.is_empty())
+        .ok_or("the envelope names no anchor")?
+        .iter()
+        .map(|head| text(head, &["digest"]))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(",");
+    let expected = registries_digest(repo_root)?;
+    let preimage = format!("fdcare:cli-reads-inputs:v1:{program}:{anchored}:{expected}");
+    Ok(Digest32::blake3(preimage.as_bytes()).to_hex())
+}
+
 /// `doc` in canonical form with its own digest.
 fn stamped(doc: &TomlDocument) -> String {
     canonicalize_toml(doc).replacen(
@@ -250,6 +269,8 @@ struct Walk {
     ids: Vec<String>,
     pages: usize,
     first_cursor: Option<String>,
+    /// The first page as printed.
+    first_page: String,
 }
 
 /// Follow the continuation command the binary prints until it offers none.
@@ -264,6 +285,7 @@ fn walk(
         ids: Vec::new(),
         pages: 0,
         first_cursor: None,
+        first_page: String::new(),
     };
     while out.pages < 100 {
         let mut call = vec!["ask", "list"];
@@ -275,6 +297,9 @@ fn walk(
                 "page {} left with exit {exit}: {stdout}",
                 out.pages
             ));
+        }
+        if out.pages == 1 {
+            out.first_page.clone_from(&stdout);
         }
         let envelope = parse_json(stdout.trim()).map_err(err)?;
         for row in at(&envelope, &["data", "ask", "asks"])
@@ -318,10 +343,11 @@ fn ask_repo(
     Ok((
         i32::from(!ok) * 8,
         format!(
-            "{{\"ok\":{ok},\"repo\":\"{repo}\",\"registered\":{},\"listed\":{},\"pages\":{},\"same_ids_in_order\":{same}}}\n",
+            "{{\"ok\":{ok},\"repo\":\"{repo}\",\"registered\":{},\"listed\":{},\"pages\":{},\"same_ids_in_order\":{same},\"inputs_digest\":\"{}\"}}\n",
             want.len(),
             got.ids.len(),
-            got.pages
+            got.pages,
+            inputs_digest(binary, &got.first_page, repo_root)?
         ),
         String::new(),
     ))
@@ -441,15 +467,16 @@ fn firewall_full(root: &Path, repo_root: &Path, binary: Option<&Path>) -> Result
     Ok((
         i32::from(!same) * 8,
         format!(
-            "{{\"ok\":{same},\"same_as_builder\":{same},{}}}\n",
-            denominators.join(",")
+            "{{\"ok\":{same},\"same_as_builder\":{same},{},\"inputs_digest\":\"{}\"}}\n",
+            denominators.join(","),
+            inputs_digest(binary, &out.1, repo_root)?
         ),
         String::new(),
     ))
 }
 
 /// Four single-arm calls add up to the full run and none of them claims full coverage.
-fn firewall_arms(root: &Path, binary: Option<&Path>) -> Result<Output, String> {
+fn firewall_arms(root: &Path, repo_root: &Path, binary: Option<&Path>) -> Result<Output, String> {
     let call = |selection: &str| {
         fdcare(
             root,
@@ -481,7 +508,8 @@ fn firewall_arms(root: &Path, binary: Option<&Path>) -> Result<Output, String> {
     Ok((
         i32::from(!ok) * 8,
         format!(
-            "{{\"ok\":{ok},\"checks\":\"{total}\",\"sum_of_arms\":\"{sum}\",\"partial_claims_full\":{partial_claims_full}}}\n"
+            "{{\"ok\":{ok},\"checks\":\"{total}\",\"sum_of_arms\":\"{sum}\",\"partial_claims_full\":{partial_claims_full},\"inputs_digest\":\"{}\"}}\n",
+            inputs_digest(binary, &full, repo_root)?
         ),
         String::new(),
     ))
@@ -602,7 +630,7 @@ fn run(
         "neg-ask-repo" => ask(None, &["--repo", "frankensimm"]),
         "neg-ask-real" => ask(None, &["--repo", "frankensim", "--world", "real:closed"]),
         "firewall-full" => firewall_full(root, repo_root, binary),
-        "firewall-arms" => firewall_arms(root, binary),
+        "firewall-arms" => firewall_arms(root, repo_root, binary),
         "firewall-diagnostic" => firewall_diagnostic(root, repo_root),
         "neg-false-allow" => broken_policy(root, binary, "false-allow"),
         "neg-false-denial" => broken_policy(root, binary, "false-denial"),
@@ -711,8 +739,8 @@ pub fn ask_script() -> Script {
         seed: 1101,
         steps: vec![
             step("seed", Expect::ok(), &[("/ok", yes()), ("/provenance", s("Sim"))]),
-            step("ask-frankensim", Expect::ok(), &listed),
-            step("ask-accounting", Expect::ok(), &listed),
+            step("ask-frankensim", Expect::ok(), &listed).with_provenance(),
+            step("ask-accounting", Expect::ok(), &listed).with_provenance(),
             step(
                 "ask-others",
                 Expect::ok(),
@@ -768,7 +796,8 @@ pub fn firewall_script() -> Script {
                     ("/arm-c", s("47")),
                     ("/arm-d", s("9")),
                 ],
-            ),
+            )
+            .with_provenance(),
             step(
                 "firewall-arms",
                 Expect::ok(),
@@ -777,7 +806,8 @@ pub fn firewall_script() -> Script {
                     ("/sum_of_arms", s("664")),
                     ("/partial_claims_full", no()),
                 ],
-            ),
+            )
+            .with_provenance(),
             step(
                 "firewall-diagnostic",
                 Expect::ok(),
@@ -869,5 +899,50 @@ mod tests {
             let digest = |raw: &str| canonical_digest(&parse_toml(raw).unwrap());
             assert_eq!(digest(&planted) == digest(&live), same, "{folder}/{name}");
         }
+    }
+
+    /// The digest a step logs names the program that answered and the registries on both sides.
+    #[test]
+    fn the_inputs_digest_follows_the_program_and_the_anchored_registry() {
+        let dir = repo()
+            .join("target/test-tmp/cli-reads-inputs")
+            .join(std::process::id().to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("fdcare");
+        fs::write(&program, b"one build").unwrap();
+        let page = |digest: &str| {
+            format!(
+                "{{\"anchor\":{{\"heads\":[{{\"cell\":\"CELL-REG\",\"seq\":1,\"digest\":\"{digest}\"}}]}}}}\n"
+            )
+        };
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let digest = |stdout: &str| inputs_digest(Some(program.as_path()), stdout, &repo());
+        let first = digest(&page(&a)).unwrap();
+        assert!(crate::e2e::log::is_hex64(&first));
+        assert_eq!(digest(&page(&a)).unwrap(), first);
+        assert_ne!(digest(&page(&b)).unwrap(), first);
+        fs::write(&program, b"another build").unwrap();
+        assert_ne!(digest(&page(&a)).unwrap(), first);
+        assert!(digest("{\"anchor\":{\"heads\":[]}}").is_err());
+        assert!(digest("{\"data\":{}}").is_err());
+        assert!(inputs_digest(None, &page(&a), &repo()).is_err());
+    }
+
+    /// The steps that compare `fdcare` with the registries record that build and those inputs.
+    #[test]
+    fn the_comparing_steps_record_their_build_and_inputs() {
+        let recorded = |script: Script| {
+            script
+                .steps
+                .iter()
+                .filter(|step| step.provenance)
+                .map(|step| step.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(recorded(ask_script()), ["ask-frankensim", "ask-accounting"]);
+        assert_eq!(
+            recorded(firewall_script()),
+            ["firewall-full", "firewall-arms"]
+        );
     }
 }
