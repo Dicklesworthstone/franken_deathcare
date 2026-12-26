@@ -436,10 +436,55 @@ fn check_builds(b: &Builds, recorded: &ClosureTrust) -> Vec<TrustFailure> {
     out
 }
 
-fn read_registry(repo_root: &Path) -> Result<Vec<ClosureTrust>, TrustFailure> {
+/// The registry as recorded, with the digest of the bytes it was decoded from.
+fn read_registry_and_digest(
+    repo_root: &Path,
+) -> Result<(Vec<ClosureTrust>, Digest32), TrustFailure> {
     let text = std::fs::read_to_string(repo_root.join(TRUST_BASE_REGISTRY))
         .map_err(|e| TrustFailure::malformed(format!("{TRUST_BASE_REGISTRY}: {e}")))?;
-    decode(&text)
+    Ok((decode(&text)?, Digest32::blake3(text.as_bytes())))
+}
+
+/// What a check read, as one digest: the bytes of the registry it compared against, and a canonical text of what it
+/// observed in the sources that would be compiled. Both commands print it as `inputs_digest` when they pass, and
+/// `e2e:trust-base-profile` records it with the build that printed it.
+fn inputs_digest(registry: &Digest32, observed: &str) -> String {
+    Digest32::blake3(
+        format!(
+            "fdcare:trust-base-inputs:v1:{}:{}",
+            registry.to_hex(),
+            Digest32::blake3(observed.as_bytes()).to_hex()
+        )
+        .as_bytes(),
+    )
+    .to_hex()
+}
+
+/// A canonical text of the observed builds, for [`inputs_digest`]: every dimension `check-profile` compares.
+fn builds_text(builds: &[Builds]) -> String {
+    let profile = |p: &Profile| {
+        format!(
+            "{} {} {} {} {}",
+            p.features.to_hex(),
+            p.panic,
+            p.opt_level,
+            p.target,
+            p.allocator
+        )
+    };
+    builds
+        .iter()
+        .map(|b| {
+            format!(
+                "{} {} lab {} shipped {} differing {}\n",
+                b.closure,
+                b.shared_packages,
+                profile(&b.lab),
+                profile(&b.shipped),
+                b.differing.join(",")
+            )
+        })
+        .collect()
 }
 
 fn quoted(s: &str) -> String {
@@ -599,13 +644,18 @@ fn check_trust_base(args: &[String], repo_root: &Path) -> (i32, String, String) 
             Err(e) => (5, String::new(), format!("{TRUST_BASE_REGISTRY}: {e}\n")),
         };
     }
-    let recorded = match read_registry(repo_root) {
-        Ok(recorded) => recorded,
+    let (recorded, registry) = match read_registry_and_digest(repo_root) {
+        Ok(read) => read,
         Err(e) => return verdict(NAME, "", &[e]),
     };
+    let inputs = inputs_digest(&registry, &encode(&seen));
     let failures = against(&recorded, &seen);
     if mode == "check" || !failures.is_empty() {
-        return verdict(NAME, &counts(&seen), &failures);
+        return verdict(
+            NAME,
+            &format!("{},\"inputs_digest\":\"{inputs}\"", counts(&seen)),
+            &failures,
+        );
     }
     let cases: Vec<(&str, u16)> = one_defect_each(&recorded)
         .iter()
@@ -621,7 +671,7 @@ fn check_trust_base(args: &[String], repo_root: &Path) -> (i32, String, String) 
         .map(|(name, code)| format!("\"{name}\":{code}"))
         .collect();
     let stdout = format!(
-        "{{\"ok\":{},\"command\":\"{NAME}\",\"planted\":{},\"missed\":{missed},\"codes\":{{{}}}}}\n",
+        "{{\"ok\":{},\"command\":\"{NAME}\",\"planted\":{},\"missed\":{missed},\"codes\":{{{}}},\"inputs_digest\":\"{inputs}\"}}\n",
         missed == 0,
         cases.len(),
         list.join(",")
@@ -642,8 +692,8 @@ fn check_profile(args: &[String], repo_root: &Path) -> (i32, String, String) {
             );
         }
     };
-    let recorded = match read_registry(repo_root) {
-        Ok(recorded) => recorded,
+    let (recorded, registry) = match read_registry_and_digest(repo_root) {
+        Ok(read) => read,
         Err(e) => return verdict(NAME, "", &[e]),
     };
     let builds = match CLOSURES
@@ -654,6 +704,7 @@ fn check_profile(args: &[String], repo_root: &Path) -> (i32, String, String) {
         Ok(builds) => builds,
         Err(e) => return unobserved(NAME, e),
     };
+    let inputs = inputs_digest(&registry, &builds_text(&builds));
     let failures: Vec<TrustFailure> = builds
         .iter()
         .zip(&recorded)
@@ -676,7 +727,10 @@ fn check_profile(args: &[String], repo_root: &Path) -> (i32, String, String) {
             .collect();
         return verdict(
             NAME,
-            &format!(",\"closures\":{{{}}}", facts.join(",")),
+            &format!(
+                ",\"closures\":{{{}}},\"inputs_digest\":\"{inputs}\"",
+                facts.join(",")
+            ),
             &failures,
         );
     }
@@ -689,7 +743,7 @@ fn check_profile(args: &[String], repo_root: &Path) -> (i32, String, String) {
         Err(e) => return unobserved(NAME, e),
     };
     let stdout = format!(
-        "{{\"ok\":{},\"command\":\"{NAME}\",\"planted\":{},\"missed\":{},\"second_runtime\":{runtime}}}\n",
+        "{{\"ok\":{},\"command\":\"{NAME}\",\"planted\":{},\"missed\":{},\"second_runtime\":{runtime},\"inputs_digest\":\"{inputs}\"}}\n",
         missed.is_empty(),
         builds.len() * DIMENSIONS.len(),
         missed.len()
@@ -758,7 +812,8 @@ pub fn script() -> Script {
             .chain(argv.iter().copied())
             .map(ToOwned::to_owned)
             .collect();
-        Step::new(name, argv, expect)
+        // Each check's record says which build ran it and on which inputs.
+        Step::new(name, argv, expect).with_provenance()
     };
     let yes = || JsonValue::Bool(true);
     let codes: Vec<(String, JsonValue)> = [
@@ -1164,7 +1219,10 @@ mod tests {
         }
         std::fs::create_dir_all(registry.parent().expect("registries")).expect("registries");
         std::fs::write(&registry, encode(&both())).expect("registry");
-        assert_eq!(read_registry(&root), Ok(both()));
+        assert_eq!(
+            read_registry_and_digest(&root),
+            Ok((both(), Digest32::blake3(encode(&both()).as_bytes())))
+        );
         refused(check_trust_base(&[], &root), "check-trust-base with a registry");
         for mode in [vec![], flag("--planted")] {
             refused(check_profile(&mode, &root), &format!("check-profile {mode:?}"));
@@ -1220,5 +1278,50 @@ mod tests {
         let mut other = recorded[1].clone();
         other.profile.features = Digest32::blake3(b"other");
         assert_eq!(check_builds(&builds[1], &other)[0].code, 512);
+    }
+
+    /// The digest both commands print names their inputs: it is the same for the same registry bytes and the same
+    /// observation, and changes with the registry, with any recorded part of a closure, and with each dimension of a
+    /// build that `check-profile` compares.
+    #[test]
+    fn the_inputs_digest_follows_the_registry_and_what_was_observed() {
+        let registry = Digest32::blake3(encode(&both()).as_bytes());
+        let digest = inputs_digest(&registry, &encode(&both()));
+        assert!(crate::e2e::log::is_hex64(&digest), "{digest}");
+        assert_eq!(digest, inputs_digest(&registry, &encode(&both())));
+        assert_ne!(
+            digest,
+            inputs_digest(&Digest32::blake3(b"another registry"), &encode(&both()))
+        );
+        for (name, bad) in one_defect_each(&both()) {
+            assert_ne!(digest, inputs_digest(&registry, &encode(&bad)), "{name}");
+        }
+
+        let recorded = both();
+        let builds: Vec<Builds> = recorded
+            .iter()
+            .map(|r| Builds {
+                closure: r.closure.clone(),
+                lab: r.profile.clone(),
+                shipped: r.profile.clone(),
+                shared_packages: 5,
+                differing: Vec::new(),
+            })
+            .collect();
+        let text = builds_text(&builds);
+        for (what, change) in DIMENSIONS {
+            let mut other: Vec<Builds> = builds
+                .iter()
+                .map(|b| Builds {
+                    closure: b.closure.clone(),
+                    lab: b.lab.clone(),
+                    shipped: b.shipped.clone(),
+                    shared_packages: b.shared_packages,
+                    differing: b.differing.clone(),
+                })
+                .collect();
+            change(&mut other[1]);
+            assert_ne!(text, builds_text(&other), "{what}");
+        }
     }
 }

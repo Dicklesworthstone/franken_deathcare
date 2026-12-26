@@ -213,6 +213,9 @@ pub struct Step {
     pub argv: Vec<String>,
     pub stdin: Option<Bytes>,
     pub expect: Expect,
+    /// The step's record also says what was run on what: the revision, the compiled xtask's BLAKE3 and the
+    /// `inputs_digest` the command prints, as one assertion that fails when the binary or the digest is missing.
+    pub provenance: bool,
 }
 
 impl Step {
@@ -223,12 +226,20 @@ impl Step {
             argv,
             stdin: None,
             expect,
+            provenance: false,
         }
     }
 
     #[must_use]
     pub fn with_stdin(mut self, stdin: Bytes) -> Self {
         self.stdin = Some(stdin);
+        self
+    }
+
+    /// Records the build and the command's `inputs_digest` with the step (see [`Step::provenance`]).
+    #[must_use]
+    pub fn with_provenance(mut self) -> Self {
+        self.provenance = true;
         self
     }
 }
@@ -3496,15 +3507,18 @@ pub fn check_envelopes_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/fuzz_untrusted_escapes", JsonValue::Int(0)))
         .expect("check-envelopes clean expectation");
 
-    let mut steps = vec![Step::new(
-        "live-repo-gate-env-dc-01",
-        vec![
-            "xtask".to_owned(),
-            "check-envelopes".to_owned(),
-            "--json".to_owned(),
-        ],
-        clean_expect,
-    )];
+    let mut steps = vec![
+        Step::new(
+            "live-repo-gate-env-dc-01",
+            vec![
+                "xtask".to_owned(),
+                "check-envelopes".to_owned(),
+                "--json".to_owned(),
+            ],
+            clean_expect,
+        )
+        .with_provenance(),
+    ];
 
     let log = "target/test-logs/check-envelopes-freeze.jsonl";
     steps.push(Step::new(

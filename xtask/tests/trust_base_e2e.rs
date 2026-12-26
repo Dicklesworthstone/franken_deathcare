@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use xtask::e2e::{RunOptions, find_script, replay_named, run_named};
+use xtask::e2e::{JsonValue, RunOptions, find_script, parse_test_log, replay_named, run_named};
 use xtask::trust_base::{TRUST_BASE_REGISTRY, decode};
 
 fn repo_root() -> &'static Path {
@@ -94,6 +94,46 @@ fn both_checks_run_through_the_harness_and_replay() {
         first.log_path, first.summary.failed_assertions
     );
     assert_eq!(first.summary.passed, script.steps.len());
+
+    // Each check's record names the build that ran it and the inputs it read. The two runs of one command read the
+    // same inputs, and the two commands read different ones. The usage error prints no verdict and records neither.
+    let raw = std::fs::read_to_string(&first.full_log_path).expect("trust-base-profile log");
+    let (steps, _) = parse_test_log(&raw).expect("FMT-E2E-LOG-1 log");
+    let mut inputs = std::collections::BTreeMap::new();
+    for step in &steps {
+        let provenance = step.assertions.iter().find(|a| {
+            a.expect
+                .as_object()
+                .is_some_and(|o| o.contains_key("compiled_xtask_and_inputs"))
+        });
+        if step.step == "neg-usage" {
+            assert!(provenance.is_none(), "{}", step.step);
+            continue;
+        }
+        let recorded = provenance.unwrap_or_else(|| panic!("{} records no build", step.step));
+        assert!(recorded.ok, "{}: {:?}", step.step, recorded.observed);
+        let observed = recorded.observed.as_object().expect("observed object");
+        let hex = |key: &str| {
+            let value = observed
+                .get(key)
+                .and_then(JsonValue::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            assert!(
+                value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{}: {key} = {value:?}",
+                step.step
+            );
+            value
+        };
+        hex("binary_blake3");
+        inputs.insert(step.step.clone(), hex("inputs_digest"));
+    }
+    assert_eq!(inputs.len(), 4, "{inputs:?}");
+    assert_eq!(inputs["trust-base"], inputs["trust-base-planted"]);
+    assert_eq!(inputs["profile"], inputs["profile-planted"]);
+    assert_ne!(inputs["trust-base"], inputs["profile"]);
+
     let replay = replay_named(repo_root(), name, &opts).expect("replay");
     assert!(replay.matched, "{}", first.log_path);
     assert_eq!(first.summary.log_digest, replay.replayed_digest);

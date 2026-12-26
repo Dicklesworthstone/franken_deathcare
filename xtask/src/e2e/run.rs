@@ -746,7 +746,7 @@ fn execute_single_step(
 
     let mut assertions = Vec::new();
 
-    if test_id == "e2e:check-envelopes" && step.name == "live-repo-gate-env-dc-01" {
+    if step.provenance {
         // Keep build provenance in the harness, outside the deterministic gate receipt.
         // Offloaded source snapshots may not contain Git metadata.
         let revision = Command::new("git")

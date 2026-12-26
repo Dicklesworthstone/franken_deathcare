@@ -558,7 +558,11 @@
     drops, changes or swaps each part. `check-profile` compares Cargo's build plan of the lab and the shipped programs
     (features, panic strategy, optimization, target, allocator; `512`). `--planted` changes each in turn, and puts the
     ingest closure's older `asupersync` into main's graph and lock file, beside the pinned one and instead of it
-    (KILL-SUB-1, `510`). No claim: a recorded boundary is not a sound one, and only this target is read.
+    (KILL-SUB-1, `510`). Both commands, passing, print `inputs_digest`: BLAKE3 over the bytes of the registry they
+    compared against and a canonical text of what they observed (the inventory `--write` would record; each build
+    dimension `check-profile` compares). Each check step of `e2e:trust-base-profile` records it with the revision and
+    the compiled xtask's BLAKE3 (`Step::with_provenance`, the assertion `check-envelopes` already made), and fails
+    without them. No claim: a recorded boundary is not a sound one, and only this target is read.
   - `formats` (`xtask/src/formats.rs`, `BD-034`, `ADR-LEDGER-03`, `golden:formats-m0`, `e2e:formats-freeze`):
     `DEFAULT_FORMATS_LOG_RELPATH`, `FORMATS_REGISTRY_RELPATH`, `FORMATS_GOLDENS_RELDIR`,
     `FORMATS_MANIFEST_RELPATH`, `FROZEN_M0_TEXT_FORMATS`, `BINARY_FORMAT_CRATES`, `PERSISTED_FORMAT_CRATES`,
