@@ -130,10 +130,53 @@ try {
   await bays(3);
   await move("cool-1004", "Refusal 123");
   await bays(3);
+  const terminal = await activate("terminal");
+  const replies = terminal.locator(".ran");
+  const readReply = async (action: Locator, exit: number) => {
+    const count = await replies.count();
+    await action.click();
+    const reply = replies.nth(count);
+    await reply.locator(".term-meta").waitFor();
+    assert.equal(await reply.locator(".term-meta b").innerText(), "exit " + exit);
+    assert.equal(await replies.count(), count + 1);
+    assert.doesNotMatch(await reply.innerText(), /cu1:/);
+    return reply;
+  };
+  const listed = replies.first().getByRole("button", { name: "fdcare case show C-1-1003", exact: true }).first();
+  const command = await listed.getAttribute("data-run");
+  assert(command && command.includes("--world sim:W-night --limit 16 --cursor cu1:"));
+  const heldCase = await readReply(listed, 0);
+  assert.match(await heldCase.locator("pre").innerText(), /D-77 identity_mismatch/);
   await move("release-1001", "1001 leaves in Sim.");
   await bays(2);
   assert.equal(await audit.locator(".finding.idle").count(), 1);
-  const terminal = await activate("terminal");
+  // The original reply is still in the terminal. Reusing its page after
+  // the ledger changes must refuse, including when recalled with ArrowUp.
+  const stale = await readReply(listed, 2);
+  assert.match(await stale.locator("pre").innerText(), /FDCARE-REF-346.*stale custody cursor/s);
+  const prompt = terminal.locator("form input");
+  await prompt.press("ArrowUp");
+  assert.equal(await prompt.inputValue(), command);
+  await page.setViewportSize({ width: 375, height: 950 });
+  const again = await readReply(terminal.locator("form button"), 2);
+  assert.match(await again.locator("pre").innerText(), /FDCARE-REF-346/);
+  await snap("terminal-stale-mobile", terminal, 375);
+  const refresh = again.getByRole("button", { name: "Read the current case" });
+  assert(await refresh.evaluate((el) => {
+    const screen = el.closest("[data-screen]")!;
+    const bounds = screen.getBoundingClientRect();
+    const button = el.getBoundingClientRect();
+    return screen.scrollWidth === screen.clientWidth && button.top >= bounds.top && button.bottom <= bounds.bottom;
+  }), "The current-case button must fit inside the mobile terminal");
+  const current = await readReply(refresh, 0);
+  assert.match(await current.locator("pre").innerText(), /D-77 identity_mismatch/);
+  const refreshed = await readReply(terminal.locator('.term-starts [data-run="next"]'), 4);
+  const fresh = refreshed.getByRole("button", { name: "fdcare case show C-1-1003", exact: true }).first();
+  assert.notEqual(await fresh.getAttribute("data-run"), command);
+  const linked = await readReply(fresh, 0);
+  assert.equal(await linked.locator("pre").innerText(), await current.locator("pre").innerText());
+  await page.setViewportSize({ width: 1360, height: 1024 });
+  console.log("Retained case page, stale click, history recall and explicit refresh passed");
   const capacity = async (n: number) => {
     const count = await terminal.locator(".ran").count();
     await terminal.locator('.term-starts [data-run="ops capacity show --site S-10"]').click();

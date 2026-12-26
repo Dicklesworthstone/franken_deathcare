@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Run } from "../client/wasi";
 import { need, repoRoot, verbs, type Row } from "../data";
-import { starts } from "../figures/terminal";
+import { entry, starts } from "../figures/terminal";
 import { company, night } from "../kernel";
 
 const registry = (name: string) => Bun.TOML.parse(readFileSync(join(repoRoot, "registries", `${name}.toml`), "utf8")) as Row;
@@ -14,6 +14,7 @@ const data = (r: Run) => {
   expect(r.code).toBe(0);
   return JSON.parse(r.out).data as Row;
 };
+const caseLinks = (html: string) => Array.from(html.matchAll(/data-run="(case show [^"]+)"/g), (m) => m[1]!);
 
 describe("the books", () => {
   test("one flipped bit is caught wherever it is, and undoing it clears the check", () => {
@@ -35,6 +36,66 @@ describe("the books", () => {
       expect([command, [0, 4].includes(r.code)]).toEqual([command, true]);
       if (command.startsWith("replay")) expect(r.out).toContain(night.output);
     }
+  }, 60_000);
+  test("next and triage buttons keep the page the CLI selected, even after a move", () => {
+    const c = company();
+    const ledger = () => data(c.fdcare(["ledger", "verify", "--json"]));
+    const before = ledger();
+    const links = (command: string) => {
+      const run = c.fdcare(command.split(" "));
+      expect(run.code).toBe(4);
+      const printed = Array.from(run.out.matchAll(/fdcare (case show C-1-\d+ --world sim:W-night --json --limit \d+ --cursor \S+)/g), (m) => m[1]!);
+      expect(printed.length).toBeGreaterThan(0);
+      const html = entry({ command, run });
+      const actions = caseLinks(html);
+      expect(actions).toEqual(printed.map((cmd) => cmd.replace(" --json", "")));
+      expect(html.replace(/data-run="[^"]*"/g, "")).not.toContain("cu1:");
+      return need(actions.find((cmd) => cmd.startsWith("case show C-1-1003 ")), "the bay 3 link");
+    };
+    const page = links("next");
+    expect(links("triage --focus custody")).toBe(page);
+    const follow = (cmd: string) => c.fdcare(cmd.split(" "));
+    const original = follow(page);
+    expect(original.code).toBe(0);
+    expect(original.out).toContain("D-77 identity_mismatch");
+    expect(c.move("release-1003")).toMatchObject({ ok: false, code: 129 });
+    expect(follow(page).out).toBe(original.out);
+    expect(ledger()).toEqual(before);
+
+    expect(c.move("release-1001").ok).toBe(true);
+    const changed = ledger();
+    expect(changed).not.toEqual(before);
+    const stale = follow(page);
+    expect(stale.code).toBe(2);
+    expect(stale.err).toContain("FDCARE-REF-346");
+    const notice = entry({ command: page, run: stale });
+    expect(notice).toContain('data-run="why 346"');
+    expect(notice).not.toContain("cu1:");
+    expect(caseLinks(notice)).toEqual(["case show C-1-1003"]);
+    const fresh = links("next");
+    expect(fresh).not.toBe(page);
+    const refreshed = follow(fresh);
+    const current = follow(caseLinks(notice)[0]!);
+    expect(refreshed.code).toBe(0);
+    expect(current.code).toBe(0);
+    expect(current.out).toContain("D-77 identity_mismatch");
+    expect(refreshed.out).toBe(current.out);
+    expect(ledger()).toEqual(changed);
+  }, 60_000);
+  test("an incomplete or unfamiliar case link never becomes a different command", () => {
+    const run = company().fdcare(["next"]);
+    const page = need(run.out.match(/fdcare case show C-1-1003 [^\n]*?--cursor \S+/)?.[0], "printed case page");
+    const show = (out: string) => entry({ command: "next", run: { ...run, out } });
+    for (const unrecognized of [
+      page.split(" --cursor")[0]!, page.slice(0, -1), page.replace("W-night", "W-other"),
+      page + " --unknown", page + '" <extra>&',
+    ]) {
+      expect(caseLinks(show(unrecognized))).toEqual([]);
+    }
+    expect(show(page + '" <extra>&')).toContain("&quot; &lt;extra&gt;&amp;");
+    expect(caseLinks(show("fdcare case show C-1-1002"))).toEqual(["case show C-1-1002"]);
+    const otherPage = page.replace("--limit 16", "--limit 7").replace(/:\d+:0$/, ":1796212800000001us:7");
+    expect(caseLinks(show(otherPage))).toEqual([otherPage.replace("fdcare ", "").replace(" --json", "")]);
   }, 60_000);
   test("the packaged command line was compiled from the commands and refusals this site lists", () => {
     const { versions } = data(company().fdcare(["capabilities", "--json"])).capabilities;
