@@ -19,7 +19,8 @@ use fdcare_ledger::registers::{
 };
 use fdcare_world::registers::{
     CaseChannel, CaseEvent, CustodyEvent, CustodyLocation, CustodyState, DiscrepancyKind,
-    LineageEventId, ProviderCaseId, RegisterPayload, RemainsForm, SpaceEvent, WorldRegisterProjection,
+    LineageEventId, ProviderCaseId, RegisterPayload, RemainsForm, SpaceEvent,
+    WorldRegisterProjection,
 };
 
 fn tenant() -> TenantId {
@@ -397,6 +398,41 @@ fn all_tied_stage2_acts_are_spent_before_a_later_tag_conflict() {
         assert_eq!(s.replay(&held), pending);
         assert_eq!(s.replay(&confirmed), prefix);
     }
+}
+
+#[test]
+fn a_redundant_first_witness_can_still_be_recorded_without_clearing_the_hold() {
+    let mut s = Scenario::ready();
+    let unit = RemainsUnitId::mint(1);
+    s.commit("observed", &[conflicting_observation(2)], 2);
+    let held = s.anchor();
+    let before = s.replay(&held);
+    let repeat = RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
+        unit,
+        tag: tag(1),
+        act_ref: act_ref(),
+        at: time(2),
+    });
+    s.commit("repeat", &[repeat], 2);
+    let repeated = s.anchor();
+    let pending = s.replay(&repeated);
+    assert_eq!(pending.total_applied(), before.total_applied() + 1);
+    assert!(pending.units[&unit].requires_tag_recheck());
+    s.assert_refused_without_writes(&pair(1, 1, 0), 121);
+
+    let [burial, occupancy] = pair(1, 1, 0);
+    s.commit(
+        "refused-interment",
+        &[confirmation(1, 5, 2), burial, occupancy],
+        2,
+    );
+    let end = s.anchor();
+    assert_eq!(
+        s.replay(&end).units[&unit].custody,
+        CustodyState::Interred { space: space(1) }
+    );
+    assert_eq!(s.replay(&repeated), pending);
+    assert_eq!(s.replay(&held), before);
 }
 
 #[test]

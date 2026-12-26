@@ -725,7 +725,10 @@ impl RegisterPreview {
         fold: impl FnOnce(&mut WorldRegisterProjection) -> Result<Digest32, RegisterRefusal>,
     ) -> Result<Self, RegisterRefusal> {
         let pending = |state: &WorldRegisterProjection, unit: &RemainsUnitId| {
-            state.units.get(unit).is_some_and(|u| u.requires_tag_recheck())
+            state
+                .units
+                .get(unit)
+                .is_some_and(|u| u.requires_tag_recheck())
         };
         let repeated = match payload {
             RegisterPayload::Custody(CustodyEvent::RecordStage2Identity {
