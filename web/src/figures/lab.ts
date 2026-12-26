@@ -110,17 +110,21 @@ export const winterText = (kind: Hazard, threshold: number) => rules[kind].find(
 
 type Mode = "winter" | "circle" | "county";
 
+function disable(root: HTMLElement) {
+  for (const control of $$<HTMLButtonElement | HTMLInputElement>(root, "button,input")) control.disabled = true;
+  const lab = $(root, ".lab");
+  lab.removeAttribute("aria-busy");
+  if (lab.hasAttribute("data-pending")) {
+    $(root, "[data-out]").textContent = "No result for this selection. Reload to try the model again.";
+    $(root, "[data-plan]").replaceChildren();
+  }
+}
+
 export default async function mount(root: HTMLElement) {
   try {
     await start(root);
   } catch (error) {
-    for (const control of $$<HTMLButtonElement | HTMLInputElement>(root, "button,input")) control.disabled = true;
-    const lab = $(root, ".lab");
-    lab.removeAttribute("aria-busy");
-    if (lab.hasAttribute("data-pending")) {
-      $(root, "[data-out]").textContent = "No result for this selection. Reload to try the model again.";
-      $(root, "[data-plan]").replaceChildren();
-    }
+    disable(root);
     throw error;
   }
 }
@@ -199,6 +203,22 @@ async function start(root: HTMLElement) {
   let extra = EXTRA;
   let playing = false;
   let outcome: Outcome | undefined;
+  let failed = false;
+
+  // After startup there is no figure loader waiting for a rejected worker
+  // request. Stop playback and withhold the last map and proof on failure.
+  function unavailable() {
+    if (failed) return;
+    failed = true;
+    touched = true;
+    playing = false;
+    selection++;
+    play.setAttribute("aria-pressed", "false");
+    play.setAttribute("aria-label", "Play the winter");
+    label.textContent = "Map unavailable";
+    lab.setAttribute("data-pending", "");
+    disable(root);
+  }
 
   /* ---------- Drawing ---------- */
   let queued = 0;
@@ -256,49 +276,70 @@ async function start(root: HTMLElement) {
     }
     return best;
   }
-  /** Only the newest question matters: a drag or a slider can ask faster than the twin answers. */
-  let [busy, again]: [boolean, { spread: boolean; replan?: boolean } | undefined] = [false, undefined];
+  // The worker solves for the last closure it applied. Keep one caller in
+  // charge of both steps and let edits replace the pending closure in place.
+  let pending: { spread: boolean } | undefined;
+  let running: Promise<void> | undefined;
   let slow = false;
   let spent = 0;
-  async function answer(spread = false, replan = false) {
-    if (busy) {
-      again = { spread, replan: replan && (again?.replan ?? true) };
-      return;
-    }
-    busy = true;
-    try {
-      let next: typeof again = { spread, replan };
-      while (next) {
-        again = undefined;
-        if (!next.replan || !outcome) {
-          const e = event();
-          const heading = title();
-          const [[{ outcome: o, state }, ms], sky] = await Promise.all([ask("apply", { event: e }), e.kind === "cold" || e.kind === "snow" ? ask("readings", { kind: e.kind, day: e.day }) : undefined]);
-          outcome = o;
-          nation.field = sky && { kind: (e as { kind: Hazard }).kind, values: sky[0].values };
-          nation.marks = e.kind === "circle" ? [{ lat: e.lat, lon: e.lon, km: e.km }] : e.kind === "county" ? [{ lat: lat[e.county]!, lon: lon[e.county]!, label: name[e.county]! }] : [];
-          const from = e.kind === "circle" ? e : { lat: lat[county]!, lon: lon[county]!, km: 60 };
-          nation.show(state, undefined, next.spread && !reduced && mode !== "winter" ? from : undefined);
-          label.innerHTML = heading;
-          spent = ms;
-          paint();
-        }
-        // While the winter plays, the plan is worked out only if this device can keep up.
-        if (outcome.closed && !(playing && slow)) {
-          const [{ recovery, share }, ms] = await ask("recover", { extra });
-          slow = ms > 70;
-          nation.placed(share);
-          out.innerHTML = readout(outcome, recovery, spent);
-          plan.innerHTML = planView(outcome, recovery, ms);
-        } else {
-          out.innerHTML = readout(outcome, undefined, spent);
-          plan.innerHTML = outcome.closed ? '<p class="plan-say">Pause to solve this day.</p>' : planView(outcome, { extra, best: 0, nearest: 0, cut: 0, reachable: 0 });
-        }
-        paint();
-        next = again;
+  function answer(spread = false, replan = false) {
+    if (failed) return;
+    if (!replan || (!pending && !outcome)) pending = { spread };
+    return running ??= update().catch((error) => {
+      if (!outcome) throw error; // The initial answer is awaited by mount.
+      unavailable();
+    }).finally(() => {
+      running = undefined;
+      lab.removeAttribute("aria-busy");
+    });
+  }
+  async function update() {
+    lab.setAttribute("aria-busy", "true");
+    for (;;) {
+      const next = pending;
+      const e = event();
+      const heading = title();
+      const weather = e.kind === "cold" || e.kind === "snow" ? e : undefined;
+      const applied = next && await Promise.all([
+        ask("apply", { event: e }),
+        weather && ask("readings", { kind: weather.kind, day: weather.day }),
+      ]);
+      if (failed) return;
+      if (next !== pending) continue;
+      const result = applied?.[0][0].outcome ?? outcome!;
+      // A room edit needs only a new plan. During playback a slow device
+      // shows the unallocated counts until the reader pauses.
+      let room, solved;
+      do {
+        room = extra;
+        solved = result.closed && !(playing && slow) ? await ask("recover", { extra: room }) : undefined;
+      } while (!failed && next === pending && room !== extra);
+      if (failed) return;
+      if (next !== pending) continue;
+
+      // Publish the date, map, counts and cut together, with no worker
+      // round trip during which the previous day's totals could show.
+      const share = solved?.[0].share;
+      if (applied) {
+        const [[{ state }, ms], sky] = applied;
+        outcome = result;
+        spent = ms;
+        nation.field = weather && sky ? { kind: weather.kind, values: sky[0].values } : undefined;
+        nation.marks = e.kind === "circle" ? [{ lat: e.lat, lon: e.lon, km: e.km }] : e.kind === "county" ? [{ lat: lat[e.county]!, lon: lon[e.county]!, label: name[e.county]! }] : [];
+        const from = e.kind === "circle" ? e : { lat: lat[county]!, lon: lon[county]!, km: 60 };
+        nation.show(state, share, next.spread && !reduced && !weather ? from : undefined);
+        label.innerHTML = heading;
+      } else nation.placed(share);
+      out.innerHTML = readout(result, solved?.[0].recovery, spent);
+      if (solved) {
+        slow = solved[1] > 70;
+        plan.innerHTML = planView(result, solved[0].recovery, solved[1]);
+      } else {
+        plan.innerHTML = result.closed ? '<p class="plan-say">Pause to solve this day.</p>' : planView(result, { extra, best: 0, nearest: 0, cut: 0, reachable: 0 });
       }
-    } finally {
-      busy = false;
+      paint();
+      pending = undefined;
+      return;
     }
   }
 
@@ -307,7 +348,7 @@ async function start(root: HTMLElement) {
   async function year() {
     const chosen = { kind, threshold: threshold[kind] };
     const [{ out: days }] = await ask("season", chosen);
-    if (kind !== chosen.kind || threshold[kind] !== chosen.threshold) return day;
+    if (failed || kind !== chosen.kind || threshold[kind] !== chosen.threshold) return day;
     chart.innerHTML = season(days);
     return peaks(days)[0]?.[1] ?? PEAK;
   }
@@ -349,8 +390,8 @@ async function start(root: HTMLElement) {
     else run(day, meta.days - 1);
   });
   const ruleButtons = $$(root, '[data-seg="rule"] button');
-  const rule = seg(root, "rule", (v) => void change(kind, Number(v)));
-  const hazard = seg(root, "hazard", (v) => void change(v as Hazard, threshold[v as Hazard]));
+  const rule = seg(root, "rule", (v) => void change(kind, Number(v)).catch(unavailable));
+  const hazard = seg(root, "hazard", (v) => void change(v as Hazard, threshold[v as Hazard]).catch(unavailable));
   async function change(k: Hazard, t: number, fixedDay?: number) {
     touched = true;
     stop();
@@ -382,6 +423,7 @@ async function start(root: HTMLElement) {
     county: { el: $(root, '[data-list="county"]'), note: $(root, '[data-tried="county"]'), list: [] },
   };
   const rank = (which: "circle" | "county", lost: number[], ms: number, apart = 0) => {
+    if (failed) return;
     const l = lists[which];
     l.list = [];
     for (const [n, i] of lost.map((n, i) => [n, i] as const).sort((a, b) => b[0] - a[0])) {
@@ -406,7 +448,7 @@ async function start(root: HTMLElement) {
     miles = v;
     void answer();
     clearTimeout(later);
-    later = window.setTimeout(() => void search(), 260);
+    later = window.setTimeout(() => void search().catch(unavailable), 260);
   });
   for (const which of ["circle", "county"] as const)
     lists[which].el.addEventListener("click", (e) => {
@@ -509,8 +551,8 @@ async function start(root: HTMLElement) {
     else canvas.removeAttribute("tabindex");
     for (const d of decks) d.hidden = d.dataset.deck !== m;
     if (apply) void answer(true);
-    if (m === "circle" && !lists.circle.list.length) void search();
-    if (m === "county" && !lists.county.list.length) void ask("sweep", { counties: name.length }).then(([{ out: lost }, ms]) => rank("county", lost, ms));
+    if (m === "circle" && !lists.circle.list.length) void search().catch(unavailable);
+    if (m === "county" && !lists.county.list.length) void ask("sweep", { counties: name.length }).then(([{ out: lost }, ms]) => rank("county", lost, ms)).catch(unavailable);
   }
   const room = range(root, "extra", (v) => `${v}%`, (v) => {
     extra = v;
@@ -524,7 +566,7 @@ async function start(root: HTMLElement) {
     extra = EXTRA;
     room.set(extra);
     if (mode !== "winter") enter("winter", false);
-    void change("cold", 3, fixedDay);
+    void change("cold", 3, fixedDay).catch(unavailable);
   }
 
   /* ---------- Starting ---------- */
@@ -573,13 +615,14 @@ async function start(root: HTMLElement) {
   if (Number(scrub.value) !== day) pick(Number(scrub.value));
   live = true;
   await answer();
+  if (failed) return;
   lab.removeAttribute("data-pending");
-  lab.removeAttribute("aria-busy");
   play.disabled = false;
   for (const button of $$<HTMLButtonElement>(root, "[data-seg] button")) button.disabled = false;
   wait.hidden = true;
-  void year();
+  void year().catch(unavailable);
   onFind("lab", (id) => {
+    if (failed) return;
     modes.set(id);
     enter(id as Mode);
     if (id === "winter" && !reduced) run(1, meta.days - 1);

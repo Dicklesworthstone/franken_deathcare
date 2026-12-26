@@ -145,7 +145,10 @@
 }
 /* Keep the space for the answer while loading a different date. The
    January 23 picture, totals and flow belong to the original selection. */
-.lab[data-pending] .lab-plate {
+.lab[data-pending] .lab-plate,
+.lab[data-pending] .lab-plate > * {
+  /* Even the reduced-motion duration delays visibility until a later paint. */
+  transition-property: none;
   visibility: hidden;
 }
 .lab[data-pending] .lab-wait {

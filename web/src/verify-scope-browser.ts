@@ -682,6 +682,7 @@ try {
     assert.equal(await lab.locator("[data-when] b").textContent(), date);
     assert.equal(await lab.locator(".lab").getAttribute("aria-busy"), "true");
     assert.equal(await lab.locator(".lab-big,.plan-proof").count(), 0);
+    assert.equal(await lab.locator(".lab-plate").isVisible(), false);
     assert.equal(await lab.locator("[data-play]:enabled,[data-seg] button:enabled").count(), 0);
   };
   const network = (tag: string, edit: () => Promise<void>, deny = false) =>
@@ -715,6 +716,69 @@ try {
   assert.equal(await lab.locator(".lab-big b").getAttribute("aria-label"), "439,844");
   assert.match(await lab.locator(".lab-closed").innerText(), /96 of 19,726 listings closed/);
   assert.match(await lab.locator(".plan-proof").innerText(), /188,295 residents/);
+  // A correct final answer can hide a frame with today's date over yesterday's
+  // counts. Observe every publication, including two edits in one browser task.
+  const publications = await lab.evaluateHandle((el) => {
+    const rows: (string | undefined | null)[][] = [];
+    const watch = new MutationObserver(() => {
+      rows.push([
+        el.querySelector("[data-when] b")?.textContent,
+        el.querySelector(".lab-big b")?.getAttribute("aria-label"),
+        el.querySelector(".plan-proof")?.textContent?.match(/of ([\d,]+) residents/)?.[1],
+      ]);
+    });
+    for (const box of el.querySelectorAll("[data-when], [data-out], [data-plan]")) watch.observe(box, { childList: true });
+    return () => { watch.disconnect(); return rows; };
+  });
+  await calendar.fill("21");
+  await lab.locator(".plan-proof").filter({ hasText: "8,134,704 residents" }).waitFor();
+  await calendar.evaluate((el: HTMLInputElement) => {
+    for (const day of ["54", "45"]) {
+      el.value = day;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await lab.locator(".plan-proof").filter({ hasText: "2,166,910 residents" }).waitFor();
+  assert.deepEqual(await publications.evaluate((finish) => finish()), [
+    ["Wednesday, January 22", "73,364,433", "8,134,704"],
+    ["Saturday, February 15", "23,590,581", "2,166,910"],
+  ]);
+  await publications.dispose();
+  assert.equal(await lab.locator(".lab").getAttribute("aria-busy"), null);
+  // Lose the live solver after a successful plan. The next selection must
+  // never inherit the last proof. Account for the one planted exception.
+  const solver = page.workers().find((w) => new URL(w.url()).pathname.startsWith("/assets/twin-"));
+  assert(solver);
+  const beforeFault = issues.length;
+  const fault = "Planted winter solver error";
+  const reported = page.waitForEvent("pageerror", (e) => e.message === fault);
+  await solver.evaluate((message) => { setTimeout(() => { throw Error(message); }, 0); }, fault);
+  await reported;
+  assert.deepEqual(issues.splice(beforeFault), [fault]);
+  // Sample at the DOM change itself. Even a very short CSS transition
+  // can keep the obsolete map visible for another frame.
+  const firstNotice = await lab.evaluateHandle((el) => {
+    let visibility: string[] = [];
+    const watch = new MutationObserver(() => {
+      visibility = Array.from(el.querySelectorAll(".lab-plate, .lab-plate > *"), (node) => getComputedStyle(node).visibility);
+      watch.disconnect();
+    });
+    watch.observe(el.querySelector("[data-out]")!, { childList: true });
+    return () => visibility;
+  });
+  await calendar.fill("54");
+  await lab.locator("[data-out]").filter({ hasText: "No result for this selection" }).waitFor();
+  assert.deepEqual(await firstNotice.evaluate((read) => read()), ["hidden", "hidden", "hidden"]);
+  await firstNotice.dispose();
+  assert.equal(await lab.locator("input:enabled,button:enabled,.lab-big,.plan-proof,[aria-busy=true]").count(), 0);
+  assert.equal(await lab.locator(".lab-plate").isVisible(), false);
+  assert.equal(await lab.locator("[data-when]").textContent(), "Map unavailable");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await activate("lab");
+  await lab.locator("[data-compare]").click();
+  await lab.locator(".plan-proof").filter({ hasText: "8,134,704 residents" }).waitFor();
+  assert.equal(await lab.locator(".lab-big b").getAttribute("aria-label"), "73,364,433");
+  assert.equal(await lab.locator(".lab-plate").isVisible(), true);
   const previousErrors = issues.length;
   await network("offline", async () => {
     await calendar.fill("42");
@@ -726,7 +790,7 @@ try {
   assert.equal(await lab.locator("input:enabled,button:enabled").count(), 0);
   assert.equal(await lab.locator(".lab-big,.plan-proof").count(), 0);
   assert.match(await lab.locator("[data-out]").innerText(), /No result for this selection/);
-  console.log("Winter comparison, latest day, restored calendar and unavailable network verified");
+  console.log("Winter comparison, live edits, calendar restoration, solver failure, reload and offline startup verified");
 
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
   await snap("home", page.locator(".hero-copy"), 1360);
