@@ -88,6 +88,10 @@ export default function mount(root: HTMLElement) {
   const took = root.querySelector("[data-took]");
   let worker: Worker | undefined;
   let revision = 0;
+  // The answer usually comes back within a frame or two. Shown at once, the one line saying so stood in for the chart
+  // for that frame, and on a phone slowed four times the figure fell from 791 px to 393 and back. The chart stays
+  // until the answer replaces it. An answer slower than a tenth of a second brings the line, at the chart's height.
+  let slow = 0;
   const notice = (message: string, invalid = false) => {
     const p = document.createElement("p");
     p.className = "wait-say";
@@ -95,12 +99,17 @@ export default function mount(root: HTMLElement) {
     out.replaceChildren(p);
     if (invalid) input.setAttribute("aria-invalid", "true");
   };
+  const settled = () => {
+    clearTimeout(slow);
+    out.style.minHeight = "";
+    out.removeAttribute("aria-busy");
+  };
   const unavailable = () => {
     worker?.terminate();
     worker = undefined;
     if (out.getAttribute("aria-busy") !== "true") return;
     notice("The clock calculator couldn’t load. Choose a time to try again.");
-    out.removeAttribute("aria-busy");
+    settled();
   };
   function startWorker() {
     const w = new Worker(moduleUrl("clock"), { type: "module" });
@@ -114,7 +123,7 @@ export default function mount(root: HTMLElement) {
         out.innerHTML = view(data.answer);
         showTook(took, data.ms);
       }
-      out.removeAttribute("aria-busy");
+      settled();
     };
     w.onerror = w.onmessageerror = () => {
       if (worker === w) unavailable();
@@ -129,11 +138,17 @@ export default function mount(root: HTMLElement) {
     input.removeAttribute("aria-invalid");
     if (!question) {
       notice("Enter a complete Central date and time from 2007 through 2060, to the minute.", true);
-      out.removeAttribute("aria-busy");
+      settled();
       return;
     }
     out.setAttribute("aria-busy", "true");
-    if (!initial) notice("Calculating the wait…");
+    clearTimeout(slow);
+    if (!initial)
+      slow = window.setTimeout(() => {
+        if (n !== revision) return;
+        out.style.minHeight = `${out.getBoundingClientRect().height}px`;
+        notice("Calculating the wait…");
+      }, 100);
     try {
       const module = worker ? undefined : await engineModule();
       if (n !== revision) return;
