@@ -300,6 +300,20 @@ try {
     await shift.locator(".shift-out").filter({ hasText: "Restart failed" }).waitFor();
     assert.equal(await shift.locator("[data-move]:disabled").count(), 11);
     assert.equal(await audit.locator("[data-at]:disabled").count(), 128);
+    // A link in the printed preview can outlive a failed company download.
+    // No CLI ran, so show the failure without an exit code or a live cursor.
+    await activate("terminal");
+    const attempts = denied;
+    const before = await replies.count();
+    await listed.click();
+    const failed = replies.nth(before);
+    await failed.locator("pre").waitFor();
+    assert(denied > attempts);
+    assert.equal(await replies.count(), before + 1);
+    assert.match(await failed.locator("pre").innerText(), /failed to fetch/i);
+    assert.doesNotMatch(await failed.innerText(), /cu1:/);
+    assert.equal(await failed.locator(".term-wait, .term-meta, button").count(), 0);
+    assert.equal(await shift.locator("[data-move]:disabled").count(), 11);
   } finally {
     blockedCompany = "";
   }
@@ -344,6 +358,10 @@ try {
   const auditCount = async () => (await audit.locator(".cells li b").allTextContents())
     .reduce((sum, count) => sum + Number(count), 0);
   assert.equal(await auditCount(), 72);
+  assert.equal(await listed.getAttribute("data-run"), command);
+  const retried = await readReply(listed, 0);
+  assert.match(await retried.locator("pre").innerText(), /D-77 identity_mismatch/);
+  console.log("Printed case link recovered after company download failure");
   const originalLink = await shift.locator("[data-link-out]").innerText();
   await move("cool-1004", "Refusal 123");
   await move("release-1001", "1001 leaves in Sim.");
