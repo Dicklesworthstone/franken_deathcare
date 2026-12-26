@@ -37,6 +37,11 @@ function board(all: Person[], soldTwice: boolean) {
 }
 
 const short = (digest: string) => `${digest.slice(0, 8)}…${digest.slice(-6)}`;
+// Until the practice ledger loads, the answer's place is shaped like the engine's first answer (verdict, below), so the
+// figure keeps its height when the shift starts. As a bare line of text it was 150 px shorter on a phone and 113 on a
+// desktop, and a reader who reloaded below it was put back that far from where they had been. Its heading and its
+// sentence break into as many lines as the first answer's at every width from 320 to 1920 px: new words need the same.
+const preview = `<div class="verdict idle"><p class="micro">The engine’s answer</p><p class="v-head">The scripted preview.</p><p>Moves open when the practice ledger loads in this tab. Then the engine records each move, or refuses it with its code.</p></div>`;
 export function verdict(m: Move | undefined, e: (Entry & { ms?: number }) | undefined, codes: Codes, count: number) {
   if (!m || !e)
     return `<div class="verdict idle"><p class="micro">The engine’s answer</p><p class="v-head">Your shift starts now.</p><p>Five people came in overnight. Two of these moves are safe this minute. Find out what the ledger does with the others.</p></div>`;
@@ -71,7 +76,7 @@ export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes
           .join("")}</div>`,
     )
     .join("")}</div>
-<div class="shift-out" aria-live="polite">${done ? verdict(options.find((m) => m.id === chosen), last, codes, entries.length) : "Moves open when the practice ledger loads in this tab."}</div>
+<div class="shift-out" aria-live="polite">${done ? verdict(options.find((m) => m.id === chosen), last, codes, entries.length) : preview}</div>
 <div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries.at(-1)!, entries.length - 1)}</p></div></div>`;
 }
 

@@ -54,8 +54,11 @@ function verifiedCells(out: string, original: Night, changes: Entry[]) {
 
 export type Check = "preview" | "idle" | "verify" | "replay";
 export function finding(what: Check, r?: Run, flipped = 0, expected?: Night, changes: Entry[] = []) {
+  // Shaped like the auditor's first answer (below), so the figure keeps its height when the ledger loads: in two lines
+  // it was 99 px shorter on a phone. Its heading and its sentence break into as many lines as the first answer's at
+  // every width from 320 to 1920 px: new words need the same.
   if (what === "preview")
-    return `<div class="finding idle"><p class="v-head">Scripted preview</p><p>Editing and checks open when the ledger loads in this tab.</p></div>`;
+    return `<div class="finding idle"><p class="micro">The auditor</p><p class="v-head">Read-only preview.</p><p>Editing and checks open when the custody ledger loads in this tab. Then you can flip one bit of any byte and ask the command line to check the books.</p></div>`;
   if (what === "idle" || !r)
     return `<div class="finding idle"><p class="micro">The auditor</p><p class="v-head">Go on, change one.</p><p>These are the real bytes of the custody ledger you just worked in. Press any of them to flip one bit, then ask the command line to check the books.</p></div>`;
   if (r.code && (!flipped || r.code !== 8 || !r.err.startsWith("FDCARE-REF-235 ")))
