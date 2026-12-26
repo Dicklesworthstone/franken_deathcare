@@ -112,17 +112,15 @@ export class Twin {
   readonly #cells: Uint16Array;
   /** Tracts whose nearest listing is in a cell, before anything happens. */
   readonly base: Float64Array;
-  /** Tracts with each cell in their list, for events that touch only a few cells. */
-  readonly #tractsFirst: Int32Array;
-  readonly #tracts: Int32Array;
+  /** Each cell heads a list of the tracts for which it is nearest. */
+  readonly #firstTract: Int32Array;
+  readonly #nextTract: Int32Array;
   readonly #countyCells = new Map<number, number[]>();
   readonly closed: Uint8Array;
   readonly state: Uint8Array;
   /** After `recover`, how much of each displaced tract found room, from 0 to 255. */
   readonly share: Uint8Array;
-  readonly #seen: Int32Array;
-  readonly #gone: Int32Array;
-  #round = 0;
+  readonly #gone: Uint8Array;
   #event: Event = { kind: "none" };
   readonly within: number;
 
@@ -154,8 +152,9 @@ export class Twin {
     this.closed = new Uint8Array(cells);
     this.state = new Uint8Array(tracts);
     this.share = new Uint8Array(tracts);
-    this.#seen = new Int32Array(tracts);
-    this.#gone = new Int32Array(cells);
+    this.#firstTract = new Int32Array(cells).fill(-1);
+    this.#nextTract = new Int32Array(tracts);
+    this.#gone = new Uint8Array(cells);
     this.base = new Float64Array(cells);
 
     /* Neighbors within ten miles, from buckets a fifth of a degree on a side. */
@@ -216,19 +215,15 @@ export class Twin {
       used += n;
       this.#first[i + 1] = used;
       if (n) {
-        this.base[found[0]!]! += this.people[i]!;
+        const nearest = found[0]!;
+        this.base[nearest]! += this.people[i]!;
+        this.#nextTract[i] = this.#firstTract[nearest]!;
+        this.#firstTract[nearest] = i;
         within += this.people[i]!;
       }
     }
     this.#cells = near.slice(0, used);
     this.within = within;
-
-    this.#tractsFirst = new Int32Array(cells + 1);
-    for (const j of this.#cells) this.#tractsFirst[j + 1]!++;
-    for (let j = 0; j < cells; j++) this.#tractsFirst[j + 1]! += this.#tractsFirst[j]!;
-    this.#tracts = new Int32Array(used);
-    const next = this.#tractsFirst.slice(0, cells);
-    for (let i = 0; i < tracts; i++) for (let e = this.#first[i]!; e < this.#first[i + 1]!; e++) this.#tracts[next[this.#cells[e]!]!++] = i;
   }
 
   /** How many tract-to-listing pairs are within ten miles. */
@@ -329,20 +324,19 @@ export class Twin {
     return OUT;
   }
 
-  /** Residents who lose every listing within ten miles when these cells close. Looks only at tracts that could notice. */
+  /** A tract can lose every listing only if its nearest cell closes. Visit
+   * it once under that cell, then check the rest of its choices. The sweep
+   * uses its own flags so the map and its recovery plan stay intact. */
   #lose(cells: number[]) {
-    const round = ++this.#round;
-    for (const j of cells) this.#gone[j] = round;
+    for (const j of cells) this.#gone[j] = 1;
     let out = 0;
     for (const j of cells)
-      for (let k = this.#tractsFirst[j]!; k < this.#tractsFirst[j + 1]!; k++) {
-        const i = this.#tracts[k]!;
-        if (this.#seen[i] === round) continue;
-        this.#seen[i] = round;
+      for (let i = this.#firstTract[j]!; i !== -1; i = this.#nextTract[i]!) {
         let open = false;
-        for (let e = this.#first[i]!; !open && e < this.#first[i + 1]!; e++) open = this.#gone[this.#cells[e]!] !== round;
+        for (let e = this.#first[i]! + 1; !open && e < this.#first[i + 1]!; e++) open = !this.#gone[this.#cells[e]!];
         if (!open) out += this.people[i]!;
       }
+    for (const j of cells) this.#gone[j] = 0;
     return out;
   }
   loseCounty(county: number) {

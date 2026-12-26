@@ -65,6 +65,24 @@ test("the county sweep gives what losing the county gives", () => {
   }
 });
 
+test("overlapping outage searches count each tract once and leave the displayed plan intact", () => {
+  twin.apply({ kind: "cold", day: 21, threshold: 3 });
+  const plan = twin.recover(25);
+  const closed = twin.closed.slice(), state = twin.state.slice(), share = twin.share.slice();
+  for (const { ask, outside } of check.answers) {
+    if (ask.kind !== "circle" && ask.kind !== "county") continue;
+    // Closing every cell visits even tracts with hundreds of nearby cells.
+    // A leftover closure flag would also change the next, local answer.
+    expect(twin.loseCircle(0, 0, 21_000)).toBe(twin.within);
+    const lost = ask.kind === "circle" ? twin.loseCircle(ask.lat!, ask.lon!, ask.km!) : twin.loseCounty(ask.county!);
+    expect(lost).toBe(outside);
+  }
+  expect(twin.closed).toEqual(closed);
+  expect(twin.state).toEqual(state);
+  expect(twin.share).toEqual(share);
+  expect(twin.recover(25)).toEqual(plan);
+});
+
 test("a circle loses the same people either way", () => {
   for (const [lat, lon, km] of [[29.76, -95.37, 60], [41.88, -87.63, 40], [61.2, -149.9, 90]] as const)
     expect(twin.loseCircle(lat, lon, km)).toBe(twin.apply({ kind: "circle", lat, lon, km }).out);
