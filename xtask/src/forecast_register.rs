@@ -5,6 +5,7 @@
 //! `fdcare-lab --forecast-register-seed` (`xtask` never links `fdcare-runtime` per `INV-CX-1`),
 //! then invokes the compiled `fdcare` binary across every acceptance path of `BD-061`:
 //! - idempotent historical retry AND live double registration (identical digest, single ledger entry);
+//! - certified lane coverage and both linked queues at the same live forecast heads and instant;
 //! - late registration (`221`), missing baseline (`222`), below-`min_mass` probability (`228`) before resolution;
 //! - cross-lane pooled scoring refusal (`226`) vs fresh single-lane score (`0`);
 //! - `tape show` & `tape status` read-only with vintage/digests (`0` fresh, exit `4` `Stale` when past max age);
@@ -21,7 +22,7 @@ use std::process::Command;
 use fdcare_claim::envelope::{
     Envelope, JsonObject, JsonValue as Field, VerifyOptions, parse_dc_instant_rfc3339,
 };
-use fdcare_core::ids::Digest32;
+use fdcare_core::ids::{Digest32, WorldKind};
 use fdcare_core::registry::{TomlValue, parse_toml};
 
 use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step, parse_json};
@@ -571,6 +572,202 @@ fn run_queue_filters(root: &Path, fdcare_bin: &Path) -> Result<(i32, String, Str
     Ok((if ok { 0 } else { 8 }, out, String::new()))
 }
 
+// A different world or observation can have all the same rows. Compare the full
+// cut as well as the contents, even when the difference is just one second.
+fn same_selection(lanes: &Envelope, direct: &Envelope, linked: &Envelope) -> bool {
+    [direct, linked].iter().all(|page| {
+        page.world() == lanes.world() && page.anchor() == lanes.anchor() && page.exit() == 0
+    }) && linked.verb() == direct.verb()
+        && linked.data() == direct.data()
+}
+
+fn coverage_page(
+    root: &Path,
+    fdcare_bin: &Path,
+    args: &[&str],
+    when: i64,
+    exit: i32,
+) -> Result<Envelope, String> {
+    let (code, out, stderr) = invoke_fdcare(root, fdcare_bin, args, Some(&when.to_string()))?;
+    if code != exit || !stderr.is_empty() {
+        return Err(format!(
+            "forecast coverage read exited {code}, expected {exit} and quiet stderr"
+        ));
+    }
+    let page = Envelope::decode_and_verify(
+        out.trim(),
+        &VerifyOptions {
+            require_certificate: true,
+            ..Default::default()
+        },
+    )
+    .map_err(err)?;
+    if i32::from(page.exit()) != exit
+        || out != format!("{}\n", page.to_canonical_json())
+        || !page
+            .page()
+            .and_then(|p| p.list.as_ref())
+            .is_some_and(|p| !p.truncated && p.next_cursor.is_none())
+    {
+        return Err("expected a complete canonical forecast page and matching exit".into());
+    }
+    Ok(page)
+}
+
+fn observed_at(page: &Envelope, seconds: i64) -> Result<&str, String> {
+    let as_of = page
+        .anchor()
+        .as_of
+        .as_deref()
+        .ok_or("missing forecast observation")?;
+    let micros = parse_dc_instant_rfc3339(as_of, "forecast")
+        .map_err(err)?
+        .as_micros();
+    if seconds.checked_mul(1_000_000) != Some(micros) {
+        return Err(format!("{} answered at the wrong instant", page.verb()));
+    }
+    Ok(as_of)
+}
+
+/// The registrations are real writes. Their times change the forecast head,
+/// certificates and cursors on every fresh store. Check those bytes within the
+/// store, then report the entire lane data and the results of both commands.
+fn run_lanes(root: &Path, fdcare_bin: &Path) -> Result<(i32, String, String), String> {
+    let epoch = fs::read_to_string(root.join(DIR).join("after-cutoff.txt")).map_err(err)?;
+    let at = epoch.parse::<i64>().map_err(err)?;
+    let args = ["forecast", "lanes", "--world", WORLD];
+    let lanes = coverage_page(root, fdcare_bin, &args, at, 4)?;
+    let as_of = observed_at(&lanes, at)?;
+    if lanes.verb() != "forecast lanes"
+        || !lanes.world().is_some_and(|w| {
+            w.kind == WorldKind::Sim
+                && WORLD.strip_prefix("sim:") == Some(w.instance.as_str())
+                && w.tenant.as_deref() == Some(TENANT)
+        })
+        || lanes.anchor().heads.is_empty()
+    {
+        return Err("forecast lanes lost its verb, world or heads".into());
+    }
+    let [Field::Object(lane)] = lanes
+        .data()
+        .get("lanes")
+        .and_then(Field::as_array)
+        .ok_or("missing forecast lanes")?
+    else {
+        return Err("expected one WONDER forecast lane".into());
+    };
+    let mut result = JsonObject::new();
+    result.insert("verb", Field::Str(lanes.verb().to_owned()));
+    result.insert("data", Field::Object(lanes.data().clone()));
+    result.insert("as_of", Field::Str(as_of.to_owned()));
+    for (name, count, field) in [
+        ("ledger", "registration_count", "linked_ledger"),
+        ("due", "due_count", "linked_due"),
+    ] {
+        let n = linked_count(root, fdcare_bin, &lanes, lane, name, at)?;
+        if lane
+            .get(count)
+            .and_then(Field::as_str)
+            .and_then(|s| s.parse::<usize>().ok())
+            != Some(n)
+        {
+            return Err(format!(
+                "forecast {name} count disagrees with lane coverage"
+            ));
+        }
+        result.insert(field, Field::Int(i64::try_from(n).map_err(err)?));
+    }
+    let repeated = coverage_page(root, fdcare_bin, &args, at, 4)?;
+    if repeated.to_canonical_json() != lanes.to_canonical_json() {
+        return Err("lane response changed while following the queue links".into());
+    }
+    Ok((
+        i32::from(lanes.exit()),
+        format!("{}\n", Field::Object(result).to_canonical_json()),
+        String::new(),
+    ))
+}
+
+fn linked_count(
+    root: &Path,
+    fdcare_bin: &Path,
+    lanes: &Envelope,
+    lane: &JsonObject,
+    name: &str,
+    at: i64,
+) -> Result<usize, String> {
+    let later = at.checked_add(1).ok_or("invalid forecast cutoff")?;
+    let handle = lane
+        .get("lane_handle")
+        .and_then(Field::as_str)
+        .ok_or("missing lane handle")?;
+    let verb = format!("forecast {name}");
+    let command = lanes
+        .next_actions()
+        .iter()
+        .map(|a| &a.command)
+        .find(|c| c.verb == verb)
+        .ok_or_else(|| format!("missing {verb} command"))?;
+    let flag = |key: &str| {
+        command.argv.windows(2).find_map(|pair| match pair {
+            [flag, value] if flag == key => Some(value.as_str()),
+            _ => None,
+        })
+    };
+    let cursor = flag("--cursor").ok_or_else(|| format!("missing {verb} cursor"))?;
+    if command.program != "fdcare"
+        || flag("--world") != Some(WORLD)
+        || flag("--lane") != Some(handle)
+        || !command.argv.iter().any(|a| a == "--json")
+    {
+        return Err(format!("{verb} command lost the displayed lane or world"));
+    }
+    let argv: Vec<_> = command
+        .verb
+        .split_whitespace()
+        .chain(command.argv.iter().map(String::as_str))
+        .collect();
+    let direct = coverage_page(root, fdcare_bin, &["forecast", name], at, 0)?;
+    let linked = coverage_page(root, fdcare_bin, &argv, later, 0)?;
+    if direct.verb() != verb
+        || !same_selection(lanes, &direct, &linked)
+        || linked
+            .page()
+            .and_then(|p| p.list.as_ref())
+            .and_then(|p| p.cursor.as_deref())
+            != Some(cursor)
+    {
+        return Err(format!(
+            "linked {verb} disagrees with the original lane selection"
+        ));
+    }
+    let rows = linked
+        .data()
+        .get("registrations")
+        .and_then(Field::as_array)
+        .ok_or_else(|| format!("missing {verb} registrations"))?;
+    if rows
+        .iter()
+        .any(|row| row.as_object().and_then(|r| r.get("lane")) != lane.get("lane"))
+    {
+        return Err(format!("{verb} rows disagree with lane coverage"));
+    }
+    // A fresh unbound read one second later has identical data but must
+    // fail the very comparison used for the cursor-bound read.
+    let fresh = coverage_page(root, fdcare_bin, &["forecast", name], later, 0)?;
+    observed_at(&fresh, later)?;
+    if fresh.data() != linked.data()
+        || fresh.anchor().heads != lanes.anchor().heads
+        || fresh.world() != lanes.world()
+        || fresh.verb() != verb
+        || fresh.anchor().freshness != lanes.anchor().freshness
+        || same_selection(lanes, &direct, &fresh)
+    {
+        return Err(format!("{verb} did not distinguish the later observation"));
+    }
+    Ok(rows.len())
+}
+
 /// CLI entrypoint for `xtask forecast-register-fixture <phase>`.
 #[must_use]
 pub fn execute_subcommand(args: &[String], repo_root: &Path) -> (i32, String, String) {
@@ -715,8 +912,7 @@ pub fn execute_in_sandbox(
             None,
         ),
         "queue-filters" => run_queue_filters(sandbox_root, bin),
-        // `e2e:statcan-stale` asks the same of its own world, which has another lane.
-        "lanes" => invoke_fdcare(sandbox_root, bin, &["forecast", "lanes", "--world", WORLD], None),
+        "lanes" => run_lanes(sandbox_root, bin),
         "key-show-and-audit" => run_key_show_and_audit(sandbox_root, bin),
         // `e2e:kpi-register` freezes a batch and registers it in this store.
         "kpi-vector" => crate::sci::kpi::live(sandbox_root, &dir.join("ledger"), |argv| {
@@ -901,10 +1097,14 @@ pub fn e2e_script() -> Script {
                     Expect::ok().with_exit(4),
                     &[
                         ("/verb", s("forecast lanes")),
+                        ("/as_of", s("2099-01-01T00:00:01Z")),
                         ("/data/lanes/0/lane", s("wonder-provisional-residence")),
                         ("/data/lanes/0/registration_count", s("3")),
                         ("/data/lanes/0/unresolved_count", s("2")),
+                        ("/data/lanes/0/due_count", s("2")),
                         ("/data/lanes/0/source_state", s("Stale")),
+                        ("/linked_ledger", JsonValue::Int(3)),
+                        ("/linked_due", JsonValue::Int(2)),
                     ],
                 ),
             ),

@@ -197,6 +197,13 @@
     cutoff from the registration receipt, triage must offer both unresolved scores.
     Following its `forecast due` link one second later must reproduce the original
     clock, ledger heads and two IDs, excluding the resolved historical forecast.
+    One second past the cutoff, `forecast lanes` must report three registrations and
+    two due. The scenario follows both lane links a second later. Their certified
+    answers must match the original time, world, heads and complete ledger and due
+    selections. Fresh reads with the same rows at the later time fail that comparison.
+    Within each store the full lane reply must repeat byte for byte. Across stores
+    the shared log compares the full lane data, observation time and linked counts.
+    The CLI traces must show separately timed live registrations.
   - `e2e:register-operation-retry` runs the Sim-only filesystem probe through the separate
     `fdcare-lab` process. Seed 190 fixes two operation identities. The harness checks a single
     decision and trust event for the retry, 5,000 before and after it, 10,000 after the second
