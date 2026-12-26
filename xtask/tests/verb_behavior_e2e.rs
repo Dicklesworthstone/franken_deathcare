@@ -88,6 +88,23 @@ fn verb_behavior_passes_and_replays_byte_identically() {
         hex(&provenance.observed, "inputs_digest"),
         hex(report, "inputs_digest")
     );
+    // Every read left fdcare's data as it found it, and forecast-register's two retries
+    // (hist-retry-2 and the second live registration) answered as before over the data they found.
+    let field = |key: &str| report.as_object().and_then(|o| o.get(key)).cloned();
+    let number = |key: &str| field(key).and_then(|n| n.as_i128()).unwrap_or_default();
+    assert!(number("read_runs") > 0, "{}", report.to_canonical_json());
+    for key in [
+        "reads_that_wrote",
+        "reads_unmeasured",
+        "retries_that_differed",
+    ] {
+        assert_eq!(field(key), Some(JsonValue::Array(Vec::new())), "{key}");
+    }
+    assert!(
+        number("prepare_retries") >= 2,
+        "prepare_retries = {}",
+        number("prepare_retries")
+    );
     let replay = replay_named(&root, NAME, &opts)
         .unwrap_or_else(|e| panic!("e2e:{NAME} replay failed: {e}"));
     assert!(

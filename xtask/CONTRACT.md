@@ -521,7 +521,12 @@
     nor a refusal, are listed under `strays` and fail the run. The report names the `fdcare` it ran
     (`fdcare_blake3`) and prints `inputs_digest`, a BLAKE3 over the verb registry's digest, that program's and
     the scenarios in their order; `e2e:m0-verb-behavior` records it in its log with the digest of the `xtask`
-    that printed it (`compiled_xtask_and_inputs`). A failed scenario's reason, with each failed
+    that printed it (`compiled_xtask_and_inputs`). Each traced process also digests `fdcare`'s data before and
+    after it ran (`state_before`, `state_after`, see `fdcare-cli`'s contract). A run of a `read` row that changed
+    them is listed under `reads_that_wrote`, and one whose data could not be digested under `reads_unmeasured`;
+    either fails the run, and `read_runs` counts the reads compared. A `prepare` answer to the input of an earlier
+    answer in the same scenario, over the data that one left, is a retry (`prepare_retries`); one that answers or
+    exits otherwise or changes the data is listed under `retries_that_differed` and fails the run. A failed scenario's reason, with each failed
     step's last words, goes to standard error. `--timing` adds a line with the slowest
     first and repeated run of each verb and its largest answer, and exits 8 when a run exceeds the row's
     `default_timeout_s`. That is a few runs of an unoptimized build on one machine, not a throughput figure.

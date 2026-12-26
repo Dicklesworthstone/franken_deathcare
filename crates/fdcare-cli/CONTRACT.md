@@ -149,7 +149,11 @@ requiring the combined diagnostic to remain degraded for their Assumed/Synthetic
   which test harnesses set, it also has BLAKE3 digests under that key: of the program's own path, of the arguments
   without `--json` and `--world`, and of the envelope's `data`; and `named`, the verbs of the next commands the
   answer offers and then of its refusal's fix, so a harness can check that each is an active command.
-  A plain digest of a case id could be searched for.
+  A plain digest of a case id could be searched for. `state_before` and `state_after` digest, under the same key,
+  the trees that `FDCARE_STORE_ROOT`, `FDCARE_INGEST_ROOT`, `FDCARE_ATLAS_ROOT`, `FDCARE_LAW_SNAPSHOT_ROOT` and
+  `FDCARE_WORLD_CATALOG` name, by path, kind, content and link target (not mode or time), outside the measured
+  microseconds; null when a file cannot be read or the roots hold more than 64 MiB or 20 000 entries. The session
+  file of `world open` and a `--out` file lie outside them.
 - **Does not own:** Domain kernels (`fdcare-law`, `fdcare-world`, `fdcare-gym`), runtime internals (`fdcare-runtime`),
   sealed truth (`fdcare-sealer`), reserved human-act execution (`fdcare-authd`, M2), or MCP server crate
   (`fdcare-mcp`, M2 — absent at M0 per `GATE-SCOPE-01`).

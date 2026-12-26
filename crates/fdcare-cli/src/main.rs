@@ -60,6 +60,7 @@ mod rights_atlas;
 mod rights_native;
 mod rights_read;
 mod rules_read;
+mod state_digest;
 mod store_read;
 mod tape_read;
 mod triage;
@@ -273,6 +274,13 @@ impl CliRegistries {
 }
 
 fn main() -> ProcessExitCode {
+    let trace_path = env::var("FDCARE_TRACE_LOG")
+        .ok()
+        .filter(|path| !path.trim().is_empty());
+    let key = env::var("FDCARE_TRACE_KEY").unwrap_or_default();
+    // A keyed trace also has the data before and after the command, outside the time it took.
+    let state_before =
+        (trace_path.is_some() && !key.is_empty()).then(|| state_digest::of_process(&key));
     let started = std::time::Instant::now();
     let args: Vec<String> = env::args().skip(1).collect();
     let cli_env = CliEnv::from_process_env();
@@ -281,11 +289,13 @@ fn main() -> ProcessExitCode {
     let result = dispatch_with_env(&args, &regs, &cli_env);
     let took = started.elapsed();
 
-    if let Ok(trace_path) = env::var("FDCARE_TRACE_LOG")
-        && !trace_path.trim().is_empty()
-    {
-        let key = env::var("FDCARE_TRACE_KEY").unwrap_or_default();
-        let line = format!("{}\n{}", result.trace_event, result_event(&args, &result, took, &key));
+    if let Some(trace_path) = trace_path {
+        let state = state_before.map(|before| [before, state_digest::of_process(&key)]);
+        let line = format!(
+            "{}\n{}",
+            result.trace_event,
+            result_event(&args, &result, took, &key, state.as_ref())
+        );
         let _ = append_trace_line(Path::new(&trace_path), &line);
     }
 
@@ -339,9 +349,16 @@ fn asked(args: &[String]) -> Vec<&str> {
 
 /// How this process ended, the size of its answer and the time it took. With a key also which
 /// program it was, what it was asked and what it answered, as keyed digests, from which a harness
-/// can show that an answer follows its input. Without a key the log has none of them: a case id is
-/// short enough to be found again from a plain digest (`INV-ID-4`).
-fn result_event(args: &[String], result: &CliResult, took: std::time::Duration, key: &str) -> String {
+/// can show that an answer follows its input, and `state` before and after the command (see
+/// [`state_digest::state_digest`]), null where it could not be taken. Without a key the log has none
+/// of them: a case id is short enough to be found again from a plain digest (`INV-ID-4`).
+fn result_event(
+    args: &[String],
+    result: &CliResult,
+    took: std::time::Duration,
+    key: &str,
+    state: Option<&[Option<String>; 2]>,
+) -> String {
     let asked = asked(args);
     let help = asked.iter().any(|arg| matches!(*arg, "-h" | "--help"));
     let mut line = format!(
@@ -362,8 +379,14 @@ fn result_event(args: &[String], result: &CliResult, took: std::time::Duration, 
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_or_else(|_| "null".to_owned(), |p| format!("\"{}\"", digest(&p.to_string_lossy())));
+        let [before, after] = [0, 1].map(|at| {
+            state
+                .and_then(|state| state[at].as_deref())
+                .map_or_else(|| "null".to_owned(), |state| format!("\"{state}\""))
+        });
         line.push_str(&format!(
-            ",\"program\":{program},\"args_digest\":\"{}\",\"data_digest\":{data},\"named\":{}",
+            ",\"program\":{program},\"args_digest\":\"{}\",\"data_digest\":{data},\
+             \"state_before\":{before},\"state_after\":{after},\"named\":{}",
             digest(&asked.join("\u{1f}")),
             named_verbs(frame),
         ));
@@ -2924,7 +2947,13 @@ mod tests {
             trace_event: String::new(),
         };
         let line = |key: &str, args: &[String]| {
-            result_event(args, &result, std::time::Duration::from_micros(5), key)
+            result_event(
+                args,
+                &result,
+                std::time::Duration::from_micros(5),
+                key,
+                None,
+            )
         };
         assert_eq!(
             line("", &args),
@@ -2945,7 +2974,13 @@ mod tests {
             stderr: String::new(),
             trace_event: String::new(),
         };
-        let named = result_event(&args, &offered, std::time::Duration::from_micros(5), "one");
+        let named = result_event(
+            &args,
+            &offered,
+            std::time::Duration::from_micros(5),
+            "one",
+            None,
+        );
         assert!(named.ends_with(",\"named\":[\"case board\",\"world list\"]}"), "{named}");
         assert!(!line("", &args).contains("named"));
         let plain = Digest32::blake3("case\u{1f}show\u{1f}C-1-3".as_bytes()).to_hex();
@@ -2965,6 +3000,32 @@ mod tests {
             assert_eq!(keyed, line("one", &placed), "{world:?}");
         }
         assert_ne!(keyed, line("one", &args[..2]));
+    }
+
+    /// A harness compares the data before and after a read; without a key there is no digest of it.
+    #[test]
+    fn a_keyed_trace_has_the_data_before_and_after_the_command() {
+        let args = ["world", "list", "--json"].map(str::to_owned);
+        let result = CliResult {
+            exit_code: 0,
+            stdout: "{\"data\":{\"worlds\":[]}}".to_owned(),
+            stderr: String::new(),
+            trace_event: String::new(),
+        };
+        let took = std::time::Duration::from_micros(5);
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let both = [Some(a.clone()), Some(b.clone())];
+        let line = result_event(&args, &result, took, "one", Some(&both));
+        let fields = format!(",\"state_before\":\"{a}\",\"state_after\":\"{b}\",\"named\":[]}}");
+        assert!(line.ends_with(&fields), "{line}");
+        let unread = result_event(&args, &result, took, "one", Some(&[Some(a.clone()), None]));
+        let half = format!("\"state_before\":\"{a}\",\"state_after\":null,");
+        assert!(unread.contains(&half), "{unread}");
+        let untaken = result_event(&args, &result, took, "one", None);
+        let neither = "\"state_before\":null,\"state_after\":null,";
+        assert!(untaken.contains(neither), "{untaken}");
+        let plain = result_event(&args, &result, took, "", Some(&both));
+        assert!(!plain.contains("state_") && !plain.contains(&a), "{plain}");
     }
 
     pub(super) fn verify_sealed_envelope(raw: &str) -> Envelope {

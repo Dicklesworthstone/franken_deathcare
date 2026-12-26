@@ -113,6 +113,9 @@ pub struct ActiveVerb {
     pub takes_input: bool,
     /// The row's `default_timeout_s`.
     pub limit_s: u8,
+    /// The row's `kind`. A `read` leaves the data as it found it, and a `prepare` asked again over
+    /// the data it left answers the same and changes nothing.
+    pub kind: String,
 }
 
 /// The rows compiled at M0. A name that occurs twice is an error, since it would be counted once.
@@ -167,6 +170,7 @@ pub fn active_verbs(raw: &str) -> Result<Vec<ActiveVerb>, String> {
                 .and_then(|row| row.get("default_timeout_s"))
                 .and_then(TomlValue::as_u8)
                 .ok_or("a verb row has no default_timeout_s")?,
+            kind: text("kind")?.to_owned(),
             name,
         });
     }
@@ -194,6 +198,8 @@ pub struct Dispatch {
     pub micros: u64,
     /// The verbs its answer offered as next commands, then its refusal's fix.
     pub named: Vec<String>,
+    /// Digests of `fdcare`'s data before and after it ran, where it could take them.
+    pub state: [Option<String>; 2],
 }
 
 /// Pair each `cli_result` line with the `cli_dispatch` line of the same process. Lines of other
@@ -247,6 +253,7 @@ pub fn dispatches(lines: &[String], checked: bool, step: &str) -> Result<Vec<Dis
                                 .collect::<Option<Vec<_>>>()
                         })
                         .ok_or_else(|| format!("{step}: a result has no list of named verbs"))?,
+                    state: [text("state_before"), text("state_after")],
                 });
             }
             _ => {}
@@ -311,6 +318,16 @@ pub struct Coverage {
     /// `verb -> FDCARE-REF-…` for each refusal its registry row does not declare, and
     /// `verb -> exit N without a refusal` for an exit that is neither an answer nor a refusal.
     pub strays: BTreeSet<String>,
+    /// Runs of `read` rows whose data was compared before and after.
+    pub reads: usize,
+    /// `verb in scenario/step` for each of them that changed it,
+    pub writes: BTreeSet<String>,
+    /// and for each run of a `read` row whose data `fdcare` could not digest.
+    pub unmeasured: BTreeSet<String>,
+    /// Answers of a `prepare` row to the input of an earlier answer, over the data that one left.
+    pub retries: usize,
+    /// `verb in scenario/step` for each that answered otherwise, exited otherwise or changed the data.
+    pub retry_breaks: BTreeSet<String>,
 }
 
 impl Coverage {
@@ -377,11 +394,13 @@ pub fn reduce(active: &[ActiveVerb], seen: &[Dispatch], program: &str) -> Result
     let mut names = BTreeSet::new();
     let mut verbs = Vec::with_capacity(active.len());
     let mut strays = BTreeSet::new();
+    let mut data = DataChecks::default();
     for verb in active {
         if !names.insert(verb.name.as_str()) {
             return Err(format!("`{}` is listed twice", verb.name));
         }
         let runs = by_verb.remove(verb.name.as_str()).unwrap_or_default();
+        data.add(verb, &runs);
         // An agent reads a verb's refusals from robot-docs, which lists the row's: any other is a surprise.
         for run in runs.iter().filter(|run| !run.help) {
             match &run.refusal {
@@ -462,7 +481,71 @@ pub fn reduce(active: &[ActiveVerb], seen: &[Dispatch], program: &str) -> Result
         unmatched: by_verb.into_keys().map(str::to_owned).collect(),
         dangling,
         strays,
+        reads: data.reads,
+        writes: data.writes,
+        unmeasured: data.unmeasured,
+        retries: data.retries,
+        retry_breaks: data.retry_breaks,
     })
+}
+
+/// What the data digests in a row's runs show, by its kind.
+#[derive(Default)]
+struct DataChecks {
+    reads: usize,
+    writes: BTreeSet<String>,
+    unmeasured: BTreeSet<String>,
+    retries: usize,
+    retry_breaks: BTreeSet<String>,
+}
+
+impl DataChecks {
+    fn add(&mut self, verb: &ActiveVerb, runs: &[&Dispatch]) {
+        let at = |run: &Dispatch| format!("{} in {}", verb.name, run.step);
+        match verb.kind.as_str() {
+            // Help and refusals included: no answer of a read changes anything.
+            "read" => {
+                for &run in runs {
+                    match &run.state {
+                        [Some(before), Some(after)] => {
+                            self.reads += 1;
+                            if before != after {
+                                self.writes.insert(at(run));
+                            }
+                        }
+                        _ => {
+                            self.unmeasured.insert(at(run));
+                        }
+                    }
+                }
+            }
+            "prepare" => {
+                let answered: Vec<&Dispatch> = runs
+                    .iter()
+                    .copied()
+                    .filter(|run| !run.help && run.refusal.is_none())
+                    .collect();
+                for (index, run) in answered.iter().copied().enumerate() {
+                    let [Some(before), Some(after)] = &run.state else {
+                        continue;
+                    };
+                    // Another command may have changed the data in between; then it is no retry.
+                    let earlier = answered[..index].iter().find(|prior| {
+                        scenario(&prior.step) == scenario(&run.step)
+                            && prior.input == run.input
+                            && prior.state[1].as_ref() == Some(before)
+                    });
+                    if let Some(prior) = earlier {
+                        self.retries += 1;
+                        if prior.answer != run.answer || prior.exit != run.exit || before != after {
+                            self.retry_breaks.insert(at(run));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// What `fdcare` writes as `program` in its trace: a digest, under the harness's key, of the path it
@@ -717,7 +800,10 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
     let ok = failed.is_empty()
         && unproven.is_empty()
         && coverage.dangling.is_empty()
-        && coverage.strays.is_empty();
+        && coverage.strays.is_empty()
+        && coverage.writes.is_empty()
+        && coverage.unmeasured.is_empty()
+        && coverage.retry_breaks.is_empty();
     let rows = coverage.verbs.iter().map(|verb| {
         object([
             ("verb", JsonValue::str(&verb.verb)),
@@ -767,6 +853,20 @@ fn run(repo_root: &Path, log_dir: &Path, fdcare: &Path, timed: bool) -> Result<O
             texts(coverage.dangling.iter().map(String::as_str)),
         ),
         ("strays", texts(coverage.strays.iter().map(String::as_str))),
+        ("read_runs", count(coverage.reads)),
+        (
+            "reads_that_wrote",
+            texts(coverage.writes.iter().map(String::as_str)),
+        ),
+        (
+            "reads_unmeasured",
+            texts(coverage.unmeasured.iter().map(String::as_str)),
+        ),
+        ("prepare_retries", count(coverage.retries)),
+        (
+            "retries_that_differed",
+            texts(coverage.retry_breaks.iter().map(String::as_str)),
+        ),
         ("verbs", JsonValue::Array(rows.collect())),
     ]);
     let mut stdout = format!("{}\n", report.to_canonical_json());
@@ -856,6 +956,7 @@ mod tests {
             refusals: vec![325, 346, 524],
             takes_input,
             limit_s: 5,
+            kind: "read".to_owned(),
         }
     }
 
@@ -873,6 +974,7 @@ mod tests {
             bytes: 10,
             micros: 20,
             named: Vec::new(),
+            state: [None, None],
         }
     }
 
@@ -1197,6 +1299,113 @@ mod tests {
         assert_eq!(strays(&seen), BTreeSet::from(["units show -> FDCARE-REF-310".to_owned()]));
     }
 
+    /// A read is held to leave the data as it found it, help and refusals included, and a read whose
+    /// data `fdcare` could not digest is not taken to have left it. Other kinds may change it.
+    #[test]
+    fn a_read_that_changed_the_data_or_could_not_digest_it_is_reported() {
+        let execute = ActiveVerb {
+            kind: "execute".to_owned(),
+            ..verb("demand vintage import", true)
+        };
+        let active = [verb("units show", true), execute];
+        let with = |name: &str, step: &str, before: Option<&str>, after: Option<&str>| Dispatch {
+            step: step.to_owned(),
+            state: [before.map(str::to_owned), after.map(str::to_owned)],
+            ..answer(name, step, step)
+        };
+        let still = with("units show", "s/one", Some("d1"), Some("d1"));
+        let refused = Dispatch {
+            exit: 2,
+            refusal: Some("FDCARE-REF-346".to_owned()),
+            answer: None,
+            ..with("units show", "s/two", Some("d1"), Some("d1"))
+        };
+        let imported = with("demand vintage import", "s/three", Some("d1"), Some("d2"));
+        let clean = [still, refused, imported];
+        let coverage = reduce(&active, &clean, PROGRAM).unwrap();
+        assert_eq!(coverage.reads, 2);
+        assert!(coverage.writes.is_empty() && coverage.unmeasured.is_empty());
+        let wrote = Dispatch {
+            help: true,
+            ..with("units show", "s/four", Some("d2"), Some("d3"))
+        };
+        let blind = with("units show", "s/five", Some("d3"), None);
+        let mut seen = clean.to_vec();
+        seen.extend([wrote, blind]);
+        let coverage = reduce(&active, &seen, PROGRAM).unwrap();
+        assert_eq!(coverage.reads, 3);
+        let one = |at: &str| BTreeSet::from([format!("units show in {at}")]);
+        assert_eq!(coverage.writes, one("s/four"));
+        assert_eq!(coverage.unmeasured, one("s/five"));
+    }
+
+    /// A prepare asked again with the same input over the data it left answers the same and changes
+    /// nothing. When something else changed the data in between, it is not a retry.
+    #[test]
+    fn a_prepare_asked_again_over_its_own_data_answers_the_same_and_changes_nothing() {
+        let active = [ActiveVerb {
+            kind: "prepare".to_owned(),
+            ..verb("forecast register", true)
+        }];
+        let ask = |step: &str, input: &str, answered: &str, before: &str, after: &str| Dispatch {
+            step: step.to_owned(),
+            state: [Some(before.to_owned()), Some(after.to_owned())],
+            ..answer("forecast register", input, answered)
+        };
+        let check = |seen: &[Dispatch]| {
+            let coverage = reduce(&active, seen, PROGRAM).unwrap();
+            let breaks: Vec<String> = coverage.retry_breaks.into_iter().collect();
+            (coverage.retries, breaks)
+        };
+        let first = ask("s/first", "a", "r1", "d0", "d1");
+        let after = |then: Dispatch| check(&[first.clone(), then]);
+        let broken = || (1, vec!["forecast register in s/again".to_owned()]);
+        assert_eq!(after(ask("s/again", "a", "r1", "d1", "d1")), (1, vec![]));
+        assert_eq!(after(ask("s/again", "a", "r1", "d1", "d2")), broken());
+        assert_eq!(after(ask("s/again", "a", "r2", "d1", "d1")), broken());
+        let degraded = Dispatch {
+            exit: 4,
+            ..ask("s/again", "a", "r1", "d1", "d1")
+        };
+        assert_eq!(after(degraded), broken());
+        // Another input, other data, another scenario: no retry.
+        assert_eq!(after(ask("s/again", "b", "r2", "d1", "d2")), (0, vec![]));
+        assert_eq!(after(ask("s/again", "a", "r2", "d5", "d6")), (0, vec![]));
+        assert_eq!(after(ask("t/again", "a", "r2", "d1", "d2")), (0, vec![]));
+        // A refusal is not an answer that a retry repeats.
+        let refused = Dispatch {
+            exit: 2,
+            refusal: Some("FDCARE-REF-346".to_owned()),
+            answer: None,
+            ..first.clone()
+        };
+        let again = ask("s/again", "a", "r1", "d1", "d1");
+        assert_eq!(check(&[refused, again]), (0, vec![]));
+        // Two retries of one answer are each held to it.
+        let again = ask("s/again", "a", "r1", "d1", "d1");
+        assert_eq!(check(&[first, again.clone(), again]), (2, vec![]));
+    }
+
+    #[test]
+    fn a_trace_carries_the_data_before_and_after_where_fdcare_took_it() {
+        let dispatch =
+            r#"{"event":"cli_dispatch","verb":"world list","exit":0,"code":null}"#.to_owned();
+        let parse = |state: &str| {
+            let result = format!(
+                r#"{{"event":"cli_result","help":false,"program":"p1","args_digest":"a","exit":0,"data_digest":"1","bytes":1,"micros":1,{state}"named":[]}}"#
+            );
+            dispatches(&[dispatch.clone(), result], true, "s/one").unwrap()[0]
+                .state
+                .clone()
+        };
+        let digest = |text: &str| Some(text.to_owned());
+        let both = r#""state_before":"d1","state_after":"d2","#;
+        assert_eq!(parse(both), [digest("d1"), digest("d2")]);
+        let half = r#""state_before":"d1","state_after":null,"#;
+        assert_eq!(parse(half), [digest("d1"), None]);
+        assert_eq!(parse(""), [None, None]);
+    }
+
     /// The denominator is the registry's own; `check-scope` compares it with the scope tables.
     #[test]
     fn the_registry_gives_every_active_row_once() {
@@ -1211,6 +1420,8 @@ mod tests {
         let of = |name: &str| active.iter().find(|verb| verb.name == name).unwrap();
         assert!(of("units show").takes_input);
         assert!(!of("scope status").takes_input);
+        assert_eq!(of("world list").kind, "read");
+        assert_eq!(of("forecast register").kind, "prepare");
         assert!(OPERATOR_ONLY.iter().all(|name| names.contains(name)));
         let row = raw.split("[[verb]]").nth(1).unwrap();
         assert!(active_verbs(&format!("{raw}\n[[verb]]{row}")).is_err());
