@@ -124,7 +124,7 @@ fn verb_behavior_passes_and_replays_byte_identically() {
             .and_then(JsonValue::as_object)
             .and_then(|o| o.get("verbs"))
             .and_then(JsonValue::as_array)
-            .cloned()
+            .map(<[JsonValue]>::to_vec)
             .unwrap_or_default();
         for verb in ["data status", "demand vintage list"] {
             assert!(
