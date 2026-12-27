@@ -16,6 +16,16 @@ export type Field = { kind: "cold" | "snow"; values: ArrayLike<number> };
 export type Mark = { lon: number; lat: number; km?: number; label?: string; faint?: boolean };
 /** Share of a displaced tract that found room, 0 to 255. Without a plan every displaced tract counts as placed. */
 type Share = Uint8Array | undefined;
+/** A field's weather sheet, and the grid it was worked out on (`near` is replaced on every resize). */
+type Sheet = { f: Field; near: object; image: ImageData; freeze?: Path2D };
+
+/** Runs stepped work to its end at once. */
+function finish<T>(work: Iterator<unknown, T>): T {
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
 
 /** Pixels across for one unit of the map, with the outline's box. */
 interface Frame {
@@ -278,14 +288,17 @@ export class Nation {
     yield* this.#finding(kind);
   }
 
-  /** The four stations nearest each point of the weather grid, found once per size. */
-  #neighbors(kind: string) {
-    const run = this.#finding(kind);
-    for (;;) {
-      const step = run.next();
-      if (step.done) return step.value;
-    }
+  /** Works out the sheet of `f` ahead of the paint that shows it, pausing every few thousand points so that a page
+   *  can spread it over frames (`spread`). Worked out in that paint, a day's sheet held the frame for about 40 ms on a
+   *  phone slowed four times, once a day during playback. A paint whose field was not worked out ahead, or was worked
+   *  out before a resize, works it out itself. */
+  *weathering(f: Field) {
+    // Before the map's first size there is no grid to work it out on.
+    if (!this.#land || this.#sheet === f || this.#ahead?.f === f) return;
+    const sheet = yield* this.#sheeting(f);
+    if (sheet.near === this.#near) this.#ahead = sheet;
   }
+  #ahead?: Sheet;
 
   *#finding(kind: string) {
     const known = this.#near[kind];
@@ -356,11 +369,23 @@ export class Nation {
     const f = this.#field!;
     if (this.#sheet === f) return;
     this.#sheet = f;
-    const { at, station, weight } = this.#neighbors(f.kind);
-    const [cols, rows] = [this.#cols, this.#rows];
+    const ahead = this.#ahead;
+    this.#ahead = undefined;
+    const { image, freeze } = ahead?.f === f && ahead.near === this.#near ? ahead : finish(this.#sheeting(f));
+    this.#sky.getContext("2d")!.putImageData(image, 0, 0);
+    this.#freeze = freeze;
+  }
+
+  /** The sheet of `f` at the grid's present size: its colours, and for the cold the freezing line. */
+  *#sheeting(f: Field): Generator<void, Sheet> {
+    // Read before the first pause: a resize meanwhile gives a sheet of the old size, which the paint will not use.
+    const [near, cols, rows, step] = [this.#near, this.#cols, this.#rows, this.#step];
+    const { at, station, weight } = yield* this.#finding(f.kind);
     const value = new Float32Array(cols * rows).fill(NaN);
     const image = new ImageData(cols, rows);
+    const px = image.data;
     for (let n = 0; n < at.length; n++) {
+      if (n % 4096 === 4095) yield;
       let [sum, all] = [0, 0];
       for (let k = n * 4; k < n * 4 + 4; k++) {
         const i = station[k]!;
@@ -376,20 +401,21 @@ export class Nation {
       if (f.kind === "cold") {
         // Deep blue at freezing, pale at twenty below.
         const t = Math.min(1, Math.max(0, -v / 22));
-        image.data[o] = 36 + 150 * t;
-        image.data[o + 1] = 92 + 122 * t;
-        image.data[o + 2] = 178 + 77 * t;
-        image.data[o + 3] = v > 3 ? 0 : 255 * Math.min(0.62, 0.2 + 0.42 * t) * Math.min(1, (3 - v) / 3);
+        px[o] = 36 + 150 * t;
+        px[o + 1] = 92 + 122 * t;
+        px[o + 2] = 178 + 77 * t;
+        px[o + 3] = v > 3 ? 0 : 255 * Math.min(0.62, 0.2 + 0.42 * t) * Math.min(1, (3 - v) / 3);
       } else {
         const t = 1 - Math.exp(-v / 22);
-        image.data[o] = 150 + 95 * t;
-        image.data[o + 1] = 180 + 70 * t;
-        image.data[o + 2] = 226 + 28 * t;
-        image.data[o + 3] = 255 * 0.72 * t;
+        px[o] = 150 + 95 * t;
+        px[o + 1] = 180 + 70 * t;
+        px[o + 2] = 226 + 28 * t;
+        px[o + 3] = 255 * 0.72 * t;
       }
     }
-    this.#sky.getContext("2d")!.putImageData(image, 0, 0);
-    this.#freeze = f.kind === "cold" ? contour(value, cols, rows, 0, this.#step) : undefined;
+    if (f.kind !== "cold") return { f, near, image };
+    yield;
+    return { f, near, image, freeze: contour(value, cols, rows, 0, step) };
   }
 
   paint(canvas: HTMLCanvasElement, now = performance.now()) {

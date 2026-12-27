@@ -323,6 +323,10 @@ async function start(root: HTMLElement) {
       if (failed) return;
       if (next !== pending) continue;
       const result = applied?.[0][0].outcome ?? outcome!;
+      const field = weather && applied?.[1] ? { kind: weather.kind, values: applied[1][0].values } : undefined;
+      // The day's weather, worked out a slice a frame while the worker finds the plan, so that the frame publishing
+      // the day only draws it.
+      const sheet = field && spread(nation.weathering(field));
       // A room edit needs only a new plan. During playback a slow device
       // shows the unallocated counts until the reader pauses.
       let room, solved;
@@ -330,6 +334,7 @@ async function start(root: HTMLElement) {
         room = extra;
         solved = result.closed && !(playing && slow) ? await ask("recover", { extra: room }) : undefined;
       } while (!failed && next === pending && room !== extra);
+      await sheet;
       if (failed) return;
       if (next !== pending) continue;
 
@@ -337,10 +342,10 @@ async function start(root: HTMLElement) {
       // round trip during which the previous day's totals could show.
       const share = solved?.[0].share;
       if (applied) {
-        const [[{ state }, ms], sky] = applied;
+        const [[{ state }, ms]] = applied;
         outcome = result;
         spent = ms;
-        nation.field = weather && sky ? { kind: weather.kind, values: sky[0].values } : undefined;
+        nation.field = field;
         nation.marks = e.kind === "circle" ? [{ lat: e.lat, lon: e.lon, km: e.km }] : e.kind === "county" ? [{ lat: lat[e.county]!, lon: lon[e.county]!, label: name[e.county]! }] : [];
         const from = e.kind === "circle" ? e : { lat: lat[county]!, lon: lon[county]!, km: 60 };
         nation.show(state, share, next.spread && !reduced && !weather ? from : undefined);
