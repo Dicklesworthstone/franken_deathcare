@@ -377,7 +377,7 @@ pub fn claim_steps() -> Vec<Step> {
 #[must_use]
 pub fn units_steps() -> Vec<Step> {
     let s = JsonValue::str;
-    let converted = |unit: &str, lo: &str, hi: &str, direction: &str| {
+    let converted = |unit: &'static str, lo: &'static str, hi: &'static str, direction: &'static str| {
         expect(
             0,
             &[
