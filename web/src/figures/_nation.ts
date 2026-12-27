@@ -90,8 +90,9 @@ export class Nation {
     while (!run.next().done);
   }
 
-  /** `resize` in four steps, pausing after each so that a page can give each its own frame (`spread`): on a phone
-   *  slowed four times they take 175 ms together. Nothing may paint before the last has run. */
+  /** `resize` in steps, pausing after each so that a page can spread them over frames (`spread`): on a phone slowed
+   *  four times they take 175 ms together. Placing the tracts, the first of four parts, took 84 ms of that in one
+   *  piece, so it pauses after every few thousand tracts. Nothing may paint before the last step has run. */
   *resizing(width: number, height: number, ratio: number, pad = 10, at?: [left: number, top: number, wide: number]) {
     const [x0, y0, x1, y1] = this.#box;
     const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
@@ -115,6 +116,7 @@ export class Nation {
     const slots = (this.#slots = new Int32Array(this.#x.length * per).fill(-1));
     const [xs, ys, { left, top }] = [this.#x, this.#y, this.#frame];
     for (let i = 0; i < xs.length; i++) {
+      if ((i & 0xfff) === 0xfff) yield;
       const px = Math.round(left + xs[i]! * scale);
       const py = Math.round(top + ys[i]! * scale);
       for (let k = 0; k < per; k++) {
@@ -269,15 +271,26 @@ export class Nation {
     this.#dots.getContext("2d")!.putImageData(this.#image, 0, 0);
   }
 
-  /** Finds the stations nearest the weather grid's points for `kind` now, as the first paint of its weather would. */
-  prepare(kind: Field["kind"]) {
-    this.#neighbors(kind);
+  /** Finds the stations nearest the weather grid's points for `kind` now, as the first paint of its weather would,
+   *  pausing every couple of thousand points so that a page can spread the search over frames (`spread`): on a phone
+   *  slowed four times it held one frame for 78 ms. */
+  *preparing(kind: Field["kind"]) {
+    yield* this.#finding(kind);
   }
 
   /** The four stations nearest each point of the weather grid, found once per size. */
   #neighbors(kind: string) {
+    const run = this.#finding(kind);
+    for (;;) {
+      const step = run.next();
+      if (step.done) return step.value;
+    }
+  }
+
+  *#finding(kind: string) {
     const known = this.#near[kind];
     if (known) return known;
+    const near = this.#near;
     const [sx, sy] = this.#stations[kind]!;
     const { left, top, scale } = this.#frame;
     const [px, py] = [Float32Array.from(sx, (x) => (left + x * scale) / this.#step), Float32Array.from(sy, (y) => (top + y * scale) / this.#step)];
@@ -297,6 +310,7 @@ export class Nation {
     const weight = new Float32Array(land.length * 4);
     const [who, gap] = [new Int32Array(4), new Float64Array(4)];
     for (let n = 0; n < land.length; n++) {
+      if ((n & 0x7ff) === 0x7ff) yield;
       const x = land[n]! % cols;
       const y = Math.floor(land[n]! / cols);
       const bx = Math.floor(x / SIDE);
@@ -331,7 +345,10 @@ export class Nation {
         weight[n * 4 + k] = 1 / (gap[k]! + 2);
       }
     }
-    return (this.#near[kind] = { at: Int32Array.from(land), station, weight });
+    const found = { at: Int32Array.from(land), station, weight };
+    // A resize while the search was spread over frames started a table for the new size: this answer is the old one's.
+    if (this.#near === near) near[kind] = found;
+    return found;
   }
 
   #freeze?: Path2D;

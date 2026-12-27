@@ -266,9 +266,10 @@ async function start(root: HTMLElement) {
   }
   built = true;
   if (size) {
-    // The stations nearest each point of the weather, which the first answer's paint would find in its own frame.
+    // The stations nearest each point of the weather, which the first answer's paint would find in its own frame,
+    // found a slice a frame after the map's last step.
     await afterFrame();
-    nation.prepare(kind);
+    await spread(nation.preparing(kind));
   }
 
   /* ---------- Asking ---------- */
