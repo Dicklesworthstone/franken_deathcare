@@ -27,9 +27,9 @@ use fdcare_core::refusal::{CommandTemplate, RefusalCatalog};
 use fdcare_core::registry::{TomlValue, canonical_digest, parse_toml};
 
 use crate::verbs::{
-    AGENT_AUTOMATION_FOOTER_LINES, PINNED_ALLOWLIST_TOML, PINNED_FORMATS_TOML,
-    PINNED_INTERLOCKS_TOML, PINNED_NO_CLAIM_WORDS_TOML, PINNED_RESERVED_ACTS_TOML, VerbRegistry,
-    VerbRow, fdcare_cmd, format_command_template, suggest_edit_distance_1,
+    AGENT_AUTOMATION_FOOTER_LINES, HELP_MAX_LINES, PINNED_ALLOWLIST_TOML, PINNED_FORMATS_TOML,
+    PINNED_INTERLOCKS_TOML, PINNED_NO_CLAIM_WORDS_TOML, PINNED_RESERVED_ACTS_TOML, VerbListing,
+    VerbRegistry, VerbRow, fdcare_cmd, format_command_template, suggest_edit_distance_1,
 };
 
 /// Canonical ordered list of all 12 §28.5 `fdcare robot-docs` topics.
@@ -296,31 +296,32 @@ fn render_guide(verbs: &VerbRegistry, catalog: &RefusalCatalog) -> RenderedRobot
     );
     lines.push("  - Never exit 1; non-TTY never prompts, pages, or emits ANSI color.".to_owned());
     lines.push(String::new());
-    lines.push(format!(
-        "ACTIVE VERBS ({}, generated from registries/verbs.toml):",
-        active.len()
-    ));
-    for row in &active {
-        let alias_s = if row.aliases.is_empty() {
-            String::new()
-        } else {
-            format!(" [aliases: {}]", row.aliases.join(", "))
-        };
-        lines.push(format!("  {:<16} {}{}", row.name, row.summary, alias_s));
-    }
-    lines.push(String::new());
-    lines.push(format!(
-        "ROBOT-DOCS TOPICS (12): {}",
-        ROBOT_DOCS_TOPICS.join(", ")
-    ));
-    lines.push(
+
+    let mut tail = vec![
+        String::new(),
+        format!("ROBOT-DOCS TOPICS (12): {}", ROBOT_DOCS_TOPICS.join(", ")),
         "EXIT CODES: 0 ok | 2 usage (346) | 3 input | 4 partial | 5 temp | 6 stale | 7 policy/safety | 8 verify/allowlist | 9 unknown-effect (reconcile)"
             .to_owned(),
-    );
-    lines.push(String::new());
-    for footer in AGENT_AUTOMATION_FOOTER_LINES {
-        lines.push(footer.to_owned());
-    }
+        String::new(),
+    ];
+    tail.extend(AGENT_AUTOMATION_FOOTER_LINES.map(str::to_owned));
+
+    // The listing gets what the header line, the lines above it and the tail leave.
+    let budget = HELP_MAX_LINES.saturating_sub(lines.len() + 1 + tail.len());
+    let (layout, listing) = verbs.active_verb_listing(budget);
+    lines.push(match layout {
+        VerbListing::PerVerb => format!(
+            "ACTIVE VERBS ({}, generated from registries/verbs.toml):",
+            active.len()
+        ),
+        VerbListing::ByCluster => format!(
+            "ACTIVE VERBS ({}) BY CLUSTER (generated from registries/verbs.toml; `fdcare <verb> \
+             --help` describes each):",
+            active.len()
+        ),
+    });
+    lines.extend(listing);
+    lines.extend(tail);
     let text = format!("{}\n", lines.join("\n"));
 
     let mut data = JsonObject::new();
@@ -1715,5 +1716,26 @@ fn render_examples(verbs: &VerbRegistry) -> RenderedRobotDoc {
             requires: "none".to_owned(),
         }],
         source_digest: verbs.digest().to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verbs::verify_help_budget_and_footer;
+
+    #[test]
+    fn guide_stays_under_80_lines_with_the_whole_m0_allowlist_active() {
+        let all = VerbRegistry::embedded_m0().with_proposed_rows_active();
+        let guide = render_guide(&all, RefusalCatalog::embedded_m0()).text;
+        verify_help_budget_and_footer("robot-docs guide", &guide).expect("guide < 80 + footer");
+        // One line per verb does not fit beside the fixed sections, so this is the other layout.
+        assert!(guide.contains(") BY CLUSTER (generated"), "{guide}");
+        for row in all.active_rows() {
+            assert!(guide.contains(&row.name), "guide missing {}", row.name);
+            for alias in &row.aliases {
+                assert!(guide.contains(alias.as_str()), "guide missing {alias}");
+            }
+        }
     }
 }

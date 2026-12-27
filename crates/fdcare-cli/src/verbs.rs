@@ -543,6 +543,15 @@ pub struct CompletionShellError {
     pub fix_cmd: CommandTemplate,
 }
 
+/// How [`VerbRegistry::active_verb_listing`] laid out the active verbs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerbListing {
+    /// One line per verb: its name, summary and aliases.
+    PerVerb,
+    /// One line per `cluster`, naming each of its verbs and their aliases in full.
+    ByCluster,
+}
+
 /// Compiled `FMT-VERBS-1` registry holding all rows (for `GATE-REG-01` `fix_cmd` parsing and `524`
 /// gating) plus the active milestone index driving CLI dispatch, completions, robot-docs, and MCP
 /// projection.
@@ -1395,30 +1404,80 @@ impl VerbRegistry {
             );
         }
         lines.push(String::new());
-        lines.push("ACTIVE VERBS (generated from registries/verbs.toml):".to_owned());
 
-        for row in self.active_rows() {
-            let alias_note = if row.aliases.is_empty() {
-                String::new()
-            } else {
-                format!(" [aliases: {}]", row.aliases.join(", "))
-            };
-            lines.push(format!("  {:<16} {}{}", row.name, row.summary, alias_note));
-        }
-
-        lines.push(String::new());
-        lines.push("GLOBAL OPTIONS:".to_owned());
-        lines.push("  --json            Emit sealed FMT-ENV-1 JSON envelope".to_owned());
-        lines.push(
+        let mut tail = vec![
+            String::new(),
+            "GLOBAL OPTIONS:".to_owned(),
+            "  --json            Emit sealed FMT-ENV-1 JSON envelope".to_owned(),
             "  --world <id>      Target Sim/Replay/Shadow world (Real refused: FDCARE-REF-325)"
                 .to_owned(),
-        );
-        lines.push("  -h, --help        Show this help (root or `<verb> --help`)".to_owned());
-        lines.push(String::new());
-        for footer in AGENT_AUTOMATION_FOOTER_LINES {
-            lines.push(footer.to_owned());
-        }
+            "  -h, --help        Show this help (root or `<verb> --help`)".to_owned(),
+            String::new(),
+        ];
+        tail.extend(AGENT_AUTOMATION_FOOTER_LINES.map(str::to_owned));
+
+        // The listing gets what the header line, the lines above it and the tail leave.
+        let budget = HELP_MAX_LINES.saturating_sub(lines.len() + 1 + tail.len());
+        let (layout, listing) = self.active_verb_listing(budget);
+        lines.push(match layout {
+            VerbListing::PerVerb => {
+                "ACTIVE VERBS (generated from registries/verbs.toml):".to_owned()
+            }
+            VerbListing::ByCluster => {
+                "ACTIVE VERBS BY CLUSTER (generated from registries/verbs.toml; \
+                 `fdcare <verb> --help` describes each):"
+                    .to_owned()
+            }
+        });
+        lines.extend(listing);
+        lines.extend(tail);
         format!("{}\n", lines.join("\n"))
+    }
+
+    /// Lay out the active verbs in at most `max_lines` lines for the root help and `robot-docs
+    /// guide`: one line per verb (name, summary, aliases) while that fits, else one line per
+    /// `cluster` in registry order. Both texts must stay under 80 lines (`GATE-PARITY-DC-01`),
+    /// and the M0 allowlist (§39.2) holds more verbs than fit one per line beside their fixed
+    /// sections. Either way every active name and alias appears in full.
+    #[must_use]
+    pub fn active_verb_listing(&self, max_lines: usize) -> (VerbListing, Vec<String>) {
+        let rows = self.active_rows();
+        if rows.len() <= max_lines {
+            let lines = rows
+                .iter()
+                .map(|row| format!("  {:<16} {}{}", row.name, row.summary, alias_note(row)))
+                .collect();
+            return (VerbListing::PerVerb, lines);
+        }
+        let mut clusters: Vec<(&str, Vec<String>)> = Vec::new();
+        for row in rows {
+            let entry = format!("{}{}", row.name, alias_note(row));
+            if let Some((_, entries)) = clusters.iter_mut().find(|(c, _)| *c == row.cluster) {
+                entries.push(entry);
+            } else {
+                clusters.push((row.cluster.as_str(), vec![entry]));
+            }
+        }
+        let lines = clusters
+            .into_iter()
+            .map(|(cluster, entries)| format!("  {cluster:<10} {}", entries.join("; ")))
+            .collect();
+        (VerbListing::ByCluster, lines)
+    }
+
+    /// This registry with every `proposed` row of its milestone made active, the operator rows
+    /// that must stay proposed (`ledger anchor`, `demand vintage import`) included: more verbs
+    /// than the M0 allowlist (§39.2) will ever list, so a line budget that holds here holds at M0.
+    #[cfg(test)]
+    pub(crate) fn with_proposed_rows_active(&self) -> Self {
+        let mut reg = self.clone();
+        let milestone = reg.active_milestone;
+        for row in &mut reg.rows {
+            if row.milestone == milestone && row.status == RowStatus::Proposed {
+                row.status = RowStatus::Active;
+            }
+        }
+        reg
     }
 
     /// Render per-verb `<verb> --help` strictly from `row`.
@@ -1490,6 +1549,15 @@ impl VerbRegistry {
             lines.push(footer.to_owned());
         }
         format!("{}\n", lines.join("\n"))
+    }
+}
+
+/// The ` [aliases: …]` note a verb's listing line carries, or nothing when it has none.
+fn alias_note(row: &VerbRow) -> String {
+    if row.aliases.is_empty() {
+        String::new()
+    } else {
+        format!(" [aliases: {}]", row.aliases.join(", "))
     }
 }
 
@@ -2634,6 +2702,61 @@ mod tests {
         for alias in ["disposition release", "custody transfer list", "reclaimed"] {
             load("aliases = []", &format!("aliases = [\"{alias}\"]"))
                 .unwrap_or_else(|e| panic!("{alias}: {e}"));
+        }
+    }
+
+    #[test]
+    fn active_verbs_list_one_per_line_while_they_fit_and_by_cluster_after() {
+        let reg = VerbRegistry::embedded_m0();
+        let rows = reg.active_rows();
+
+        let (layout, lines) = reg.active_verb_listing(rows.len());
+        assert_eq!(layout, VerbListing::PerVerb);
+        assert_eq!(lines.len(), rows.len());
+        for (line, row) in lines.iter().zip(&rows) {
+            assert!(
+                line.starts_with(&format!("  {:<16} {}", row.name, row.summary)),
+                "{line}"
+            );
+        }
+
+        // One line short of one per verb: one line per cluster, every name and alias in full.
+        let (layout, lines) = reg.active_verb_listing(rows.len() - 1);
+        assert_eq!(layout, VerbListing::ByCluster);
+        let clusters: Vec<&str> = rows.iter().fold(Vec::new(), |mut seen, row| {
+            if !seen.contains(&row.cluster.as_str()) {
+                seen.push(row.cluster.as_str());
+            }
+            seen
+        });
+        assert_eq!(lines.len(), clusters.len());
+        for (line, cluster) in lines.iter().zip(&clusters) {
+            let named: Vec<&str> = line
+                .strip_prefix(&format!("  {cluster:<10} "))
+                .unwrap_or_else(|| panic!("{line}"))
+                .split("; ")
+                .collect();
+            let expected: Vec<String> = rows
+                .iter()
+                .filter(|row| row.cluster == *cluster)
+                .map(|row| format!("{}{}", row.name, alias_note(row)))
+                .collect();
+            assert_eq!(named, expected, "cluster {cluster}");
+        }
+    }
+
+    #[test]
+    fn root_help_stays_under_80_lines_with_the_whole_m0_allowlist_active() {
+        let all = VerbRegistry::embedded_m0().with_proposed_rows_active();
+        let help = all.render_root_help();
+        verify_help_budget_and_footer("root --help", &help).expect("root help < 80 + footer");
+        // One line per verb does not fit beside the fixed sections, so this is the other layout.
+        assert!(help.contains("ACTIVE VERBS BY CLUSTER"), "{help}");
+        for row in all.active_rows() {
+            assert!(help.contains(&row.name), "root help missing {}", row.name);
+            for alias in &row.aliases {
+                assert!(help.contains(alias.as_str()), "root help missing {alias}");
+            }
         }
     }
 }
