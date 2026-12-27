@@ -2265,7 +2265,8 @@ impl ForecastRecord {
     ///
     /// The lag runs from the end of the period. A strict cutoff gives only its start, and the period
     /// is taken to end `horizon_days` later. An availability cutoff already is the earliest release.
-    /// A date too far off to be written down is never reached.
+    /// A date too far off to be written down is never reached. The sum is taken whole before that
+    /// limit applies, so a start before the epoch still reaches a release that can be written down.
     #[must_use]
     pub fn outcome_release_lo(&self) -> Option<DcInstant> {
         let OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks } = self.outcome_rule else {
@@ -2273,9 +2274,9 @@ impl ForecastRecord {
         };
         Some(match self.cutoff_rule {
             CutoffRule::StrictValidStart(start) => {
-                let days = i64::from(self.segment.horizon_days) + 7 * i64::from(weeks);
-                let wait = days.saturating_mul(MICROS_PER_DAY);
-                DcInstant::from_micros(start.as_micros().saturating_add(wait))
+                let days = i128::from(self.segment.horizon_days) + 7 * i128::from(weeks);
+                let release = i128::from(start.as_micros()) + days * i128::from(MICROS_PER_DAY);
+                DcInstant::from_micros(i64::try_from(release).unwrap_or(i64::MAX))
             }
             CutoffRule::AvailabilityLowerBound { lower_bound, .. } => lower_bound,
         })

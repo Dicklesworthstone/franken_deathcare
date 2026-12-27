@@ -638,6 +638,14 @@ fn the_wait_runs_from_the_end_of_the_period_where_the_rule_names_one() {
     record.cutoff_rule = CutoffRule::StrictValidStart(instant(100));
     let never = Some(DcInstant::from_micros(i64::MAX));
     assert_eq!(record.outcome_release_lo(), never);
+    // A start a day before the epoch: the wait alone is past the last instant, the release is not.
+    record.outcome_rule = OutcomeVintageRule::ProvisionalFixedLagWeeks { weeks: 12 };
+    record.cutoff_rule = CutoffRule::StrictValidStart(DcInstant::from_micros(-86_400_000_000));
+    record.segment.horizon_days = 106_751_908;
+    let last_day = Some(DcInstant::from_micros(9_223_372_022_400_000_000));
+    assert_eq!(record.outcome_release_lo(), last_day);
+    record.segment.horizon_days += 1;
+    assert_eq!(record.outcome_release_lo(), never);
 }
 
 /// A forecast of the same month under a rule without a lag settles from the early release, which
