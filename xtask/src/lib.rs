@@ -501,7 +501,7 @@ fn print_usage() {
            m0-reads-law-fixture <phase> BD-308 offline law/rules-read fixture (TX Synthetic + coverage + reserved acts)\n\
            skeleton-m0-fixture <phase> BD-226 offline Walking Skeleton v0 fixture (8 stages + replay + negatives)\n\
            world-binding-fixture <phase> BD-057 offline world binding & refusal probe fixture\n\
-           sealer-lanes-fixture same-account  A real fdcare-sealer serve probed by this account (fdc-program-upi.1.179)\n\
+           sealer-lanes-fixture same-account | generate <STEP> <WORLD-ID>  A real fdcare-sealer serve probed by this account, or decedent-gen for one world (fdc-program-upi.1.179)\n\
            forecast-register-fixture <phase> BD-061 offline forecast register/resolve/score & tape fixture\n\
            atlas-fixture <phase> GATE-ATLAS-00 synthetic skeleton, render and census phases (BD-043, BD-044)\n\
            demand-fixture <phase> GATE-DEMAND-00 vintage import, chain-ladder, export and stale phases (BD-045)\n\

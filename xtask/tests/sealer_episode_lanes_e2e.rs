@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use xtask::e2e::{RunOptions, find_script, replay_named, run_named};
+use xtask::e2e::{JsonValue, RunOptions, find_script, replay_named, run_named};
 
 const NAME: &str = "sealer-episode-lanes";
 
@@ -35,6 +35,25 @@ fn the_sealer_lanes_pass_and_replay_byte_identically() {
         "{}",
         first.log_path
     );
+    // Every step keeps the sealer's reply as its evidence file and records the build, the sealer's identity and
+    // who ran it.
+    for step in &first.steps {
+        assert!(
+            step.evidence_paths.contains(&format!("{}.json", step.step)),
+            "{}: {:?}",
+            step.step,
+            step.evidence_paths
+        );
+        let passed = |key: &str| {
+            step.assertions.iter().any(|a| {
+                a.ok && a.expect.as_object().is_some_and(|o| {
+                    o.contains_key(key) || o.get("json_path").and_then(JsonValue::as_str) == Some(key)
+                })
+            })
+        };
+        assert!(passed("compiled_xtask_and_inputs"), "{}: no build provenance", step.step);
+        assert!(passed("/role"), "{}: no role", step.step);
+    }
     let replay = replay_named(&root, NAME, &opts)
         .unwrap_or_else(|e| panic!("e2e:{NAME} replay failed: {e}"));
     assert!(

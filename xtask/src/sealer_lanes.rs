@@ -9,16 +9,36 @@
 //! episode boundary past `G-SEAL` is driven across two processes by the sealer crate's own
 //! `e2e_episode_lanes_across_isolated_processes`, using the documented unprivileged stand-in; real OS separation
 //! (a dedicated sealer user) belongs to BD-053.
+//!
+//! Every step runs the sealer through `xtask sealer-lanes-fixture`, which reports with the sealer's reply who ran
+//! it (`role`), the sealer command with temporary paths left out, the sealer binary's BLAKE3 and an
+//! `inputs_digest` over that binary and the command's arguments, and keeps the sealer's own reply as the step's
+//! evidence file. The harness adds the revision and the compiled xtask's BLAKE3 (`Step::with_provenance`).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::e2e::{Expect, JsonValue, RefusalCode, Script, Step};
+use fdcare_core::ids::Digest32;
 
-const USAGE: &str = "Usage: xtask sealer-lanes-fixture same-account\n";
+use crate::e2e::{Expect, JsonValue, PathPat, RefusalCode, Script, Step, parse_json};
+
+const USAGE: &str = "Usage: xtask sealer-lanes-fixture same-account | generate <STEP> <WORLD-ID>\n";
+
+/// Who runs every process in this script: the agent's own OS account, never a separate sealer user.
+const ROLE: &str = "agent-same-account";
+
+/// The generator's public seed and batch size in every generator step.
+const GENERATOR_ARGS: [&str; 4] = ["--seed", "7", "--count", "1"];
+
+/// The same-account step, also the name of its evidence file.
+const SAME_ACCOUNT_STEP: &str = "same-account-serve-refuses-618-first";
+
+/// The task the same-account probes name.
+const PROBE_TASK: &str = "KA-DC-08";
 
 /// Real forms the CLI and the decedent generator refuse, with case and whitespace variants.
 const REAL_FORMS: [&str; 4] = [
@@ -44,36 +64,42 @@ fn expect_paths(base: Expect, checks: &[(&str, JsonValue)]) -> Expect {
 #[must_use]
 pub fn e2e_script() -> Script {
     let s = JsonValue::str;
-    let generate = |world: &str| {
-        vec![
-            "fdcare-sealer".to_owned(),
-            "decedent-gen".to_owned(),
-            "--world-id".to_owned(),
-            world.to_owned(),
-            "--seed".to_owned(),
-            "7".to_owned(),
-            "--count".to_owned(),
-            "1".to_owned(),
-        ]
+    // Each step keeps the sealer's own reply as `<step>.json` and records who ran what on which build.
+    let recorded = |name: &str, argv: Vec<String>, expect: Expect, checks: &[(&str, JsonValue)]| {
+        let expect = expect_paths(expect, checks)
+            .with_json_path("/role", s(ROLE))
+            .expect("valid json pointer")
+            .with_evidence(PathPat::Exact(format!("{name}.json")));
+        Step::new(name, argv, expect).with_provenance()
+    };
+    let generate = |name: &str, world: &str, expect: Expect, checks: &[(&str, JsonValue)]| {
+        let argv = ["xtask", "sealer-lanes-fixture", "generate", name, world]
+            .map(str::to_owned)
+            .to_vec();
+        let mut checks = checks.to_vec();
+        checks.extend([
+            ("/command/0", s("fdcare-sealer")),
+            ("/command/1", s("decedent-gen")),
+            ("/command/3", JsonValue::str(world)),
+        ]);
+        recorded(name, argv, expect, &checks)
     };
     let mut steps: Vec<Step> = REAL_FORMS
         .into_iter()
         .enumerate()
         .map(|(n, world)| {
-            Step::new(
-                format!("generator-real-form-{}", n + 1),
-                generate(world),
-                expect_paths(
-                    Expect::ok()
-                        .with_exit(7)
-                        .with_refusal(RefusalCode::from_u16(325)),
-                    &[
-                        ("/ok", JsonValue::Bool(false)),
-                        ("/refusal_code", s("FDCARE-REF-325")),
-                        ("/exit_code", JsonValue::Int(7)),
-                        ("/refusal_fix", s("fdcare world list")),
-                    ],
-                ),
+            generate(
+                &format!("generator-real-form-{}", n + 1),
+                world,
+                Expect::ok()
+                    .with_exit(7)
+                    .with_refusal(RefusalCode::from_u16(325)),
+                &[
+                    ("/ok", JsonValue::Bool(false)),
+                    ("/refusal_code", s("FDCARE-REF-325")),
+                    ("/exit_code", JsonValue::Int(7)),
+                    ("/refusal_fix", s("fdcare world list")),
+                ],
             )
         })
         .collect();
@@ -81,23 +107,23 @@ pub fn e2e_script() -> Script {
         ("generator-sim", "sim:W-night"),
         ("generator-sim-look-alike", "sim:real-estate"),
     ] {
-        steps.push(Step::new(
+        steps.push(generate(
             name,
-            generate(world),
-            expect_paths(
-                Expect::ok(),
-                &[
-                    ("/ok", JsonValue::Bool(true)),
-                    ("/sealer_boundary", s("out_of_process")),
-                    ("/world_id", s(world)),
-                ],
-            ),
+            world,
+            Expect::ok(),
+            &[
+                ("/ok", JsonValue::Bool(true)),
+                ("/sealer_boundary", s("out_of_process")),
+                ("/world_id", s(world)),
+                ("/seed", JsonValue::Int(7)),
+            ],
         ));
     }
     let mut pointers = vec![
         ("/ok".to_owned(), JsonValue::Bool(true)),
         ("/isolation_mode".to_owned(), s("single_account_real_serve")),
         ("/serve_exit".to_owned(), JsonValue::Int(0)),
+        ("/commands/0/1".to_owned(), s("serve")),
     ];
     for (n, world) in SAME_ACCOUNT_WORLDS.into_iter().enumerate() {
         pointers.extend([
@@ -118,14 +144,13 @@ pub fn e2e_script() -> Script {
         .iter()
         .map(|(ptr, value)| (ptr.as_str(), value.clone()))
         .collect();
-    steps.push(Step::new(
-        "same-account-serve-refuses-618-first",
-        vec![
-            "xtask".to_owned(),
-            "sealer-lanes-fixture".to_owned(),
-            "same-account".to_owned(),
-        ],
-        expect_paths(Expect::ok(), &same_account),
+    steps.push(recorded(
+        SAME_ACCOUNT_STEP,
+        ["xtask", "sealer-lanes-fixture", "same-account"]
+            .map(str::to_owned)
+            .to_vec(),
+        Expect::ok(),
+        &same_account,
     ));
     Script {
         name: "sealer-episode-lanes".to_owned(),
@@ -147,17 +172,93 @@ pub fn execute_subcommand(args: &[String], repo_root: &Path) -> (i32, String, St
 /// Sandbox entrypoint invoked by `xtask e2e` (`e2e:sealer-episode-lanes`).
 #[must_use]
 pub fn execute_in_sandbox(args: &[String], repo_root: &Path) -> (i32, String, String) {
-    match args {
-        [phase] if phase == "same-account" => match same_account(repo_root) {
-            Ok(out) => (0, out, String::new()),
-            Err(e) => (
-                5,
-                String::new(),
-                format!("sealer-lanes fixture failed: {e}\n"),
-            ),
-        },
-        _ => (2, String::new(), USAGE.to_owned()),
+    let done = match args {
+        [phase] if phase == "same-account" => {
+            same_account(repo_root).map(|out| (0, out, String::new()))
+        }
+        [phase, step, world] if phase == "generate" => generate(repo_root, step, world),
+        _ => return (2, String::new(), USAGE.to_owned()),
+    };
+    done.unwrap_or_else(|e| {
+        (
+            5,
+            String::new(),
+            format!("sealer-lanes fixture failed: {e}\n"),
+        )
+    })
+}
+
+/// Where a step keeps the sealer's reply: `<step>.json` in the sealed run's public directory, which the harness
+/// names in `FDCARE_WORLD_DIR` for every step.
+fn evidence_path(step: &str) -> Result<PathBuf, String> {
+    if step.is_empty()
+        || !step
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(format!("step name {step:?} is not lowercase letters, digits and hyphens"));
     }
+    let dir = std::env::var_os("FDCARE_WORLD_DIR")
+        .ok_or("FDCARE_WORLD_DIR is not set; run this step through `xtask e2e sealer-episode-lanes`")?;
+    Ok(PathBuf::from(dir).join(format!("{step}.json")))
+}
+
+/// The sealer binary's BLAKE3, and a digest over that binary and the arguments a step gave it.
+fn identity(sealer: &Path, args: &[&str]) -> Result<(String, String), String> {
+    let bytes = fs::read(sealer).map_err(|e| format!("read {}: {e}", sealer.display()))?;
+    let binary = Digest32::blake3(&bytes).to_hex();
+    let mut input = binary.clone().into_bytes();
+    for arg in args {
+        input.push(0);
+        input.extend_from_slice(arg.as_bytes());
+    }
+    Ok((binary, Digest32::blake3(&input).to_hex()))
+}
+
+/// The sealer's one-line JSON reply with the step's record fields added. A field the sealer already prints is an
+/// error, never overwritten.
+fn with_record(reply: &str, fields: Vec<(&str, JsonValue)>) -> Result<String, String> {
+    let Ok(JsonValue::Object(mut map)) = parse_json(reply.trim()) else {
+        return Err(format!("the sealer printed no JSON object: {reply:?}"));
+    };
+    for (key, value) in fields {
+        if map.insert(key.to_owned(), value).is_some() {
+            return Err(format!("the sealer's reply already has `{key}`"));
+        }
+    }
+    Ok(JsonValue::Object(map).to_canonical_json() + "\n")
+}
+
+/// Run `fdcare-sealer decedent-gen` for one world. The sealer's exit code and stderr pass through unchanged, so a
+/// refusal stays the sealer's own; its stdout is kept as the evidence file and printed with the record fields.
+fn generate(repo_root: &Path, step: &str, world: &str) -> Result<(i32, String, String), String> {
+    let evidence = evidence_path(step)?;
+    let sealer = crate::wp14::resolve_or_build_fdcare_sealer_bin(repo_root)?;
+    let mut args = vec!["decedent-gen", "--world-id", world];
+    args.extend(GENERATOR_ARGS);
+    let out = Command::new(&sealer)
+        .args(&args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("run fdcare-sealer decedent-gen: {e}"))?;
+    let reply = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
+    fs::write(&evidence, &reply).map_err(|e| format!("write {}: {e}", evidence.display()))?;
+    let (binary, inputs) = identity(&sealer, &args)?;
+    let command = std::iter::once("fdcare-sealer")
+        .chain(args.iter().copied())
+        .map(JsonValue::str)
+        .collect();
+    let line = with_record(
+        &reply,
+        vec![
+            ("role", JsonValue::str(ROLE)),
+            ("command", JsonValue::Array(command)),
+            ("sealer_blake3", JsonValue::str(binary)),
+            ("inputs_digest", JsonValue::str(inputs)),
+        ],
+    )?;
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    Ok((out.status.code().unwrap_or(-1), line, stderr))
 }
 
 /// Socket paths must stay below `sun_path` (104 bytes on macOS, 108 on Linux): under the temp dir when it is
@@ -192,12 +293,58 @@ fn wait_within(child: &mut Child, limit: Duration, what: &str) -> Result<ExitSta
 }
 
 /// Start a real `fdcare-sealer serve` as this account, send each probe as its own `fdcare-sealer episode` process,
-/// and report the replies. The output names no path, uid or pid, so two runs compare byte for byte.
+/// and report the replies. The output names no path, uid or pid, so two runs compare byte for byte: the commands
+/// it records write `<temp>` for the socket and state paths.
 fn same_account(repo_root: &Path) -> Result<String, String> {
+    let evidence = evidence_path(SAME_ACCOUNT_STEP)?;
     let sealer = crate::wp14::resolve_or_build_fdcare_sealer_bin(repo_root)?;
+    let max_requests = SAME_ACCOUNT_WORLDS.len().to_string();
+    let serve_args = [
+        "serve",
+        "--state-dir",
+        "<temp>",
+        "--client-socket",
+        "<temp>",
+        "--admin-socket",
+        "<temp>",
+        "--max-requests",
+        max_requests.as_str(),
+    ];
+    let probe_args = |world: &'static str| {
+        ["episode", "--client-socket", "<temp>", "--task", PROBE_TASK, "--world", world]
+    };
+    let mut commands = vec![serve_args.to_vec()];
+    commands.extend(SAME_ACCOUNT_WORLDS.map(|world| probe_args(world).to_vec()));
+    let (binary, inputs) = identity(&sealer, &commands.concat())?;
+    let report = same_account_replies(&sealer)?;
+    fs::write(&evidence, &report).map_err(|e| format!("write {}: {e}", evidence.display()))?;
+    let commands = commands
+        .into_iter()
+        .map(|args| {
+            JsonValue::Array(
+                std::iter::once("fdcare-sealer")
+                    .chain(args)
+                    .map(JsonValue::str)
+                    .collect(),
+            )
+        })
+        .collect();
+    with_record(
+        &report,
+        vec![
+            ("role", JsonValue::str(ROLE)),
+            ("commands", JsonValue::Array(commands)),
+            ("sealer_blake3", JsonValue::str(binary)),
+            ("inputs_digest", JsonValue::str(inputs)),
+        ],
+    )
+}
+
+/// The served socket and its probes, as [`same_account`] reports them before the record fields are added.
+fn same_account_replies(sealer: &Path) -> Result<String, String> {
     let dir = socket_dir();
     let socket = dir.join("c.sock");
-    let mut serve = Command::new(&sealer)
+    let mut serve = Command::new(sealer)
         .arg("serve")
         .arg("--state-dir")
         .arg(dir.join("state"))
@@ -229,10 +376,10 @@ fn same_account(repo_root: &Path) -> Result<String, String> {
     }
     let mut probes = Vec::with_capacity(SAME_ACCOUNT_WORLDS.len());
     for world in SAME_ACCOUNT_WORLDS {
-        let out = Command::new(&sealer)
+        let out = Command::new(sealer)
             .args(["episode", "--client-socket"])
             .arg(&socket)
-            .args(["--task", "KA-DC-08", "--world", world])
+            .args(["--task", PROBE_TASK, "--world", world])
             .env_clear()
             .stdin(Stdio::null())
             .output()
