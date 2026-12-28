@@ -86,23 +86,14 @@ pub(crate) fn lab_binary(repo_root: &Path) -> Result<PathBuf, String> {
     if let Some(raw) = std::env::var_os("FDCARE_LAB_BIN").filter(|v| !v.is_empty()) {
         return validate_lab_bin(&PathBuf::from(raw));
     }
-    let target = lab_subbuild_target_dir(repo_root);
-    let out = Command::new("cargo")
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .args(["build", "--offline", "--locked", "-j", "1", "--target-dir"])
-        .arg(&target)
-        .args(["-p", "fdcare-runtime", "--bin", LAB_BIN_NAME])
-        .current_dir(repo_root)
-        .output()
-        .map_err(err)?;
-    if !out.status.success() {
-        return Err(format!(
-            "`cargo build -p fdcare-runtime --bin {LAB_BIN_NAME}` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let bin = target.join("debug").join(LAB_BIN_NAME);
+    let bin = crate::e2e::run::build_from_manifest(
+        repo_root,
+        Path::new("Cargo.toml"),
+        "fdcare-runtime",
+        LAB_BIN_NAME,
+        &lab_subbuild_target_dir(repo_root),
+        true,
+    )?;
     validate_lab_bin(&bin)
 }
 

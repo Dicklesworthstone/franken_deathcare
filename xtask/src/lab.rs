@@ -8,7 +8,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -103,65 +102,31 @@ pub fn execute_lab_run_subcommand_with_net_denied(
     (code, stdout, stderr)
 }
 
-/// Locate the compiled never-shipped `fdcare-lab` binary, building it via `cargo` if missing
-/// or stale relative to `crates/fdcare-runtime` lab sources.
+/// Honor a prebuilt binary selected by the caller. For automatic resolution
+/// Cargo checks the entire dependency graph, including WP-04 and S0.
 pub fn resolve_or_build_fdcare_lab_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    // 1. Explicit env overrides are trusted as-is (e.g. test harnesses passing a prebuilt bin).
-    for key in [
+    if let Some(path) = crate::e2e::run::prebuilt_binary(&[
         "CARGO_BIN_EXE_fdcare_lab",
         "CARGO_BIN_EXE_fdcare-lab",
         "FDCARE_LAB_BIN",
-    ] {
-        if let Some(raw) = std::env::var_os(key) {
-            let p = PathBuf::from(raw);
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
+    ])? {
+        return Ok(path);
     }
 
-    // 2. Discover compiled candidate paths (current target profile, CARGO_TARGET_DIR, repo target).
-    let candidates = candidate_lab_bin_paths(repo_root);
-    let existing = find_existing_candidate(&candidates);
-
-    if let Some(ref found) = existing
-        && binary_is_fresh(found, repo_root)
-    {
-        return Ok(found.clone());
-    }
-
-    // 3. Build `fdcare-lab` via `cargo` (always honoring the rch shim; never absolute cargo path).
-    let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
-    let build_res = build_fdcare_lab_bin(repo_root, true).or_else(|offline_err| {
-        if net_denied {
-            Err(offline_err)
-        } else {
-            build_fdcare_lab_bin(repo_root, false)
-                .map_err(|online_err| format!("{offline_err}; online retry failed: {online_err}"))
+    crate::e2e::run::build_harness_binary(
+        repo_root,
+        "fdcare-runtime",
+        LAB_BIN_NAME,
+        &lab_subbuild_target_dir(repo_root),
+    )
+    .map_err(|error| {
+        // Older copies are useful for diagnosing a broken worker, never as
+        // evidence for the current sources.
+        match find_existing_candidate(&candidate_lab_bin_paths(repo_root)) {
+            Some(path) => format!("{error}. Ignoring unverified {}", path.display()),
+            None => error,
         }
-    });
-
-    match build_res {
-        Ok(()) => {
-            let refreshed = candidate_lab_bin_paths(repo_root);
-            find_existing_candidate(&refreshed).ok_or_else(|| {
-                format!(
-                    "cargo build succeeded for `{LAB_BIN_NAME}`, but binary was not found in {:?}",
-                    refreshed
-                )
-            })
-        }
-        Err(build_err) => {
-            // If an existing binary is already on disk under a network-denied sandbox (where the
-            // macOS `rch` shim cannot reach remote builders), use that prebuilt binary.
-            if let Some(found) = existing
-                && net_denied
-            {
-                return Ok(found);
-            }
-            Err(build_err)
-        }
-    }
+    })
 }
 
 fn inferred_target_dir_from_current_exe() -> Option<PathBuf> {
@@ -214,50 +179,6 @@ fn resolve_lab_subbuild_target_dir(
     repo_target.join("fdcare-lab-subbuild")
 }
 
-fn build_fdcare_lab_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
-    let subbuild_dir = lab_subbuild_target_dir(repo_root);
-    let mut cmd = Command::new("cargo");
-    cmd.env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .arg("build");
-    if offline {
-        cmd.arg("--offline");
-    }
-    cmd.arg("--target-dir").arg(&subbuild_dir);
-    cmd.args([
-        "--locked",
-        "-j",
-        "1",
-        "-p",
-        "fdcare-runtime",
-        "--bin",
-        LAB_BIN_NAME,
-    ])
-    .current_dir(repo_root);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to invoke `cargo build` for `{LAB_BIN_NAME}`: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail: String = stderr
-            .lines()
-            .rev()
-            .take(12)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
-        Err(format!(
-            "`cargo build` (offline={offline}) exited with {}: {tail}",
-            out.status
-        ))
-    }
-}
-
 fn candidate_lab_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
     let exe_name = bin_filename(LAB_BIN_NAME);
     let mut out = Vec::new();
@@ -304,27 +225,6 @@ fn candidate_lab_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
 
 fn find_existing_candidate(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| p.is_file()).cloned()
-}
-
-fn binary_is_fresh(bin_path: &Path, repo_root: &Path) -> bool {
-    let Ok(bin_mtime) = fs::metadata(bin_path).and_then(|m| m.modified()) else {
-        return false;
-    };
-    let sources = [
-        repo_root.join("crates/fdcare-runtime/Cargo.toml"),
-        repo_root.join("crates/fdcare-runtime/lab/main.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lab.rs"),
-        repo_root.join("crates/fdcare-runtime/src/sec.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lib.rs"),
-    ];
-    for src in sources {
-        if let Ok(src_mtime) = fs::metadata(&src).and_then(|m| m.modified())
-            && src_mtime > bin_mtime
-        {
-            return false;
-        }
-    }
-    true
 }
 
 fn bin_filename(stem: &str) -> String {

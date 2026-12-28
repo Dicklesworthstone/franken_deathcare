@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use fdcare_core::ids::Digest32;
 
@@ -38,6 +38,7 @@ pub struct RunOptions {
     /// Override the script's default deterministic `seed`.
     pub seed_override: Option<u64>,
     /// Explicit path to compiled `xtask` binary (e.g. `CARGO_BIN_EXE_xtask`).
+    /// When a script uses xtask, a missing explicit selection fails before any step.
     pub xtask_bin: Option<PathBuf>,
     /// Explicit path to compiled `fdcare` binary (e.g. `CARGO_BIN_EXE_fdcare`).
     pub fdcare_bin: Option<PathBuf>,
@@ -410,6 +411,52 @@ pub fn run_script(
     execute_script(repo_root, script, opts, None)
 }
 
+/// The lab writes the initial partition or advances the synthetic source
+/// in these phases. A read or a diagnostic against an existing partition
+/// does not need a writer.
+fn read_uses_lab(argv: &[String]) -> bool {
+    let [tool, driver, phase, ..] = argv else {
+        return false;
+    };
+    tool == "xtask"
+        && matches!(
+            (driver.as_str(), phase.as_str()),
+            ("m0-reads-fixture", "seed" | "demand-navigation")
+                | (
+                    "m0-reads-custody-fixture"
+                        | "m0-reads-law-fixture"
+                        | "linked-reads-fixture"
+                        | "forecast-register-fixture",
+                    "seed"
+                )
+                | ("skeleton-m0-fixture", "seed-and-run")
+                | ("statcan-stale-fixture", "seed" | "new-release")
+                | (
+                    "atlas-fixture",
+                    "seed" | "seed-national" | "seed-places" | "seed-reads" | "renders"
+                )
+                | (
+                    "wp13-m0",
+                    "register-restart-m0" | "register-operation-retry" | "holding-recovery"
+                )
+                | ("wp38-m0", "bd226-skeleton-v0")
+        )
+}
+
+// This driver launches read fixtures and public-reproduce concurrently.
+// Resolve their writers in the parent before any of the scenarios start.
+fn runs_verb_scenarios(argv: &[String]) -> bool {
+    matches!(argv, [tool, driver, ..] if tool == "xtask" && driver == "m0-verb-behavior")
+}
+
+// Only these anchor phases run `fdcare doctor`. The receipt fixtures and
+// gate audit can run with the local SimWitness alone.
+fn runs_anchor_doctor(argv: &[String]) -> bool {
+    matches!(argv, [tool, driver, sub, phase, ..]
+        if tool == "xtask" && driver == "anchor" && sub == "e2e-fixture"
+            && matches!(phase.as_str(), "doctor-clean" | "doctor-writable"))
+}
+
 fn execute_script(
     repo_root: &Path,
     script: &Script,
@@ -427,6 +474,17 @@ fn execute_script(
     let replay_command = replay_command(script, &world_id, seed);
     validate_argv(&replay_command)?;
 
+    // Choose once. Execution and provenance must use the same runner even
+    // when the caller is outside the checkout or the file disappears.
+    let xtask_bin = if script
+        .steps
+        .iter()
+        .any(|s| s.argv.first().map(String::as_str) == Some("xtask") || s.provenance)
+    {
+        resolve_xtask_binary(opts)?
+    } else {
+        None
+    };
     let log_dir = opts.resolved_log_dir(repo_root);
     fs::create_dir_all(&log_dir).map_err(|e| HarnessError::Io {
         path: log_dir.display().to_string(),
@@ -437,13 +495,19 @@ fn execute_script(
     let needs_sealer = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare-sealer")
             || (s.argv.first().map(String::as_str) == Some("xtask")
-                && s.argv.get(1).map(String::as_str) == Some("wp14-m0"))
+                && matches!(
+                    s.argv.get(1).map(String::as_str),
+                    Some("wp14-m0" | "sealer-lanes-fixture")
+                ))
     });
-    let sealer_bin = if needs_sealer {
-        crate::wp14::resolve_or_build_fdcare_sealer_bin(repo_root).ok()
-    } else {
-        None
-    };
+    let sealer_bin = needs_sealer
+        .then(|| crate::wp14::resolve_or_build_fdcare_sealer_bin(repo_root))
+        .transpose()
+        .map_err(|message| HarnessError::Io {
+            path: "fdcare-sealer".to_owned(),
+            message,
+        })?;
+    let verb_scenarios = script.steps.iter().any(|s| runs_verb_scenarios(&s.argv));
     let needs_lab = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("xtask")
             && matches!(
@@ -451,20 +515,34 @@ fn execute_script(
                 Some("lab-run" | "wp04-m0")
             )
     });
-    let lab_bin = if needs_lab {
-        crate::wp04::resolve_or_build_fdcare_lab_bin_for_wp04(repo_root).ok()
+    let lab_bin = if verb_scenarios || script.steps.iter().any(|s| read_uses_lab(&s.argv)) {
+        // Keep the read drivers' stricter path checks and offline-only
+        // policy, even if a script also contains an ordinary lab step.
+        Some(crate::m0_reads::lab_binary(repo_root))
     } else {
-        None
-    };
+        needs_lab.then(|| crate::wp04::resolve_or_build_fdcare_lab_bin_for_wp04(repo_root))
+    }
+    .transpose()
+    .map_err(|message| HarnessError::Io {
+        path: "fdcare-lab".to_owned(),
+        message,
+    })?;
     let needs_ingest = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare-ingest")
             || (s.argv.first().map(String::as_str) == Some("xtask")
                 && matches!(
                     s.argv.get(1).map(String::as_str),
-                    Some("tape-faults" | "sci-fixture" | "public-fixture")
+                    Some(
+                        "tape-faults"
+                            | "sci-fixture"
+                            | "public-fixture"
+                            | "wonder-lane-fixture"
+                            | "cdc-editions-fixture"
+                            | "crossings-fixture"
+                    )
                 ))
     });
-    let ingest_bin = if needs_ingest {
+    let ingest_bin = if verb_scenarios || needs_ingest {
         // Fail closed, as for fdcare: never run a binary that could not be (re)built from this tree.
         Some(
             resolve_or_build_fdcare_ingest_bin(repo_root).map_err(|e| HarnessError::Io {
@@ -477,6 +555,7 @@ fn execute_script(
     };
     let needs_fdcare = script.steps.iter().any(|s| {
         s.argv.first().map(String::as_str) == Some("fdcare")
+            || runs_anchor_doctor(&s.argv)
             || (s.argv.first().map(String::as_str) == Some("xtask")
                 && matches!(
                     s.argv.get(1).map(String::as_str),
@@ -507,22 +586,19 @@ fn execute_script(
                             | "reads-atlas-fixture"
                             | "wp09-fixture"
                             | "public-fixture"
-                            | "m0-verb-behavior"
                     )
                 ))
     });
-    let mut effective_opts = opts.clone();
-    if needs_fdcare && effective_opts.fdcare_bin.is_none() {
-        // Fail closed: falling back to whatever `target/debug/fdcare` exists would let the run
-        // certify a binary built from some other tree.
-        let built = crate::refusals::resolve_or_build_fdcare_bin(repo_root).map_err(|e| {
-            HarnessError::Io {
+    let fdcare_bin = if verb_scenarios || needs_fdcare {
+        let selected = crate::refusals::selected_fdcare_bin(repo_root, opts.fdcare_bin.as_deref())
+            .map_err(|message| HarnessError::Io {
                 path: "fdcare".to_owned(),
-                message: format!("cannot build the fdcare binary under test: {e}"),
-            }
-        })?;
-        effective_opts.fdcare_bin = Some(built);
-    }
+                message: format!("cannot resolve the fdcare binary under test: {message}"),
+            })?;
+        Some(selected)
+    } else {
+        opts.fdcare_bin.clone()
+    };
     let test_id = script.test_id();
     let ctx = StepContext {
         repo_root,
@@ -531,10 +607,13 @@ fn execute_script(
         test_id: &test_id,
         world_id: &world_id,
         seed,
-        opts: &effective_opts,
-        sealer_bin: sealer_bin.as_deref(),
-        lab_bin: lab_bin.as_deref(),
-        ingest_bin: ingest_bin.as_deref(),
+        bins: ResolvedBins {
+            xtask: xtask_bin.as_deref(),
+            fdcare: fdcare_bin.as_deref(),
+            sealer: sealer_bin.as_deref(),
+            lab: lab_bin.as_deref(),
+            ingest: ingest_bin.as_deref(),
+        },
     };
     let mut step_records = Vec::with_capacity(script.steps.len());
     let mut traces = Vec::with_capacity(script.steps.len());
@@ -657,14 +736,12 @@ struct StepContext<'a> {
     test_id: &'a str,
     world_id: &'a str,
     seed: u64,
-    opts: &'a RunOptions,
-    sealer_bin: Option<&'a Path>,
-    lab_bin: Option<&'a Path>,
-    ingest_bin: Option<&'a Path>,
+    bins: ResolvedBins<'a>,
 }
 
 #[derive(Clone, Copy)]
 struct ResolvedBins<'a> {
+    xtask: Option<&'a Path>,
     sealer: Option<&'a Path>,
     fdcare: Option<&'a Path>,
     lab: Option<&'a Path>,
@@ -702,7 +779,6 @@ fn execute_single_step(
     let test_id = ctx.test_id;
     let world_id = ctx.world_id;
     let seed = ctx.seed;
-    let opts = ctx.opts;
     let ts = now_rfc3339_utc();
     let started = Instant::now();
 
@@ -784,13 +860,7 @@ fn execute_single_step(
         sandbox,
         &step.argv,
         step.stdin.as_deref(),
-        opts,
-        ResolvedBins {
-            sealer: ctx.sealer_bin,
-            fdcare: opts.fdcare_bin.as_deref(),
-            lab: ctx.lab_bin,
-            ingest: ctx.ingest_bin,
-        },
+        ctx.bins,
     )?;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
@@ -831,7 +901,9 @@ fn execute_single_step(
             .map(|s| s.trim().to_owned())
             .filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .unwrap_or_else(|| "unavailable".to_owned());
-        let binary = resolve_xtask_binary(opts)
+        let binary = ctx
+            .bins
+            .xtask
             .and_then(|path| fs::read(path).ok())
             .map(|bytes| Digest32::blake3(&bytes).to_hex());
         let inputs = parsed_json
@@ -1311,112 +1383,86 @@ fn run_isolated_command(
     sandbox: &SealedWorldSandbox,
     argv: &[String],
     stdin: Option<&[u8]>,
-    opts: &RunOptions,
     bins: ResolvedBins<'_>,
 ) -> Result<ExecOutput, HarnessError> {
-    match argv[0].as_str() {
-        "xtask" => {
-            if let Some(bin) = resolve_xtask_binary(opts) {
-                return spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, bins);
-            }
-            Ok(run_xtask_inproc_fallback(
-                repo_root,
-                sandbox,
-                &argv[1..],
-                stdin,
-                bins.fdcare,
-            ))
-        }
-        "fdcare" => {
-            let bin = resolve_fdcare_binary(repo_root, opts);
-            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, bins)
-        }
-        "fdcare-sealer" | "fdcare-ingest" => {
-            let bin = if argv[0] == "fdcare-sealer"
-                && let Some(p) = bins.sealer
-            {
-                p.to_path_buf()
-            } else if argv[0] == "fdcare-ingest"
-                && let Some(p) = bins.ingest
-            {
-                p.to_path_buf()
-            } else {
-                resolve_workspace_binary(repo_root, &argv[0])
-            };
-            spawn_os_process(repo_root, sandbox, &bin, &argv[1..], stdin, bins)
-        }
-        other => Err(HarnessError::Violation(ScriptViolation {
-            refusal_code: "FDCARE-REF-524",
+    let Some((role, args)) = argv.split_first() else {
+        return Err(HarnessError::Violation(ScriptViolation {
+            refusal_code: "FDCARE-REF-526",
             exit_code: 8,
-            fix: "use an allowlisted workspace binary (fdcare, xtask, fdcare-sealer, fdcare-ingest)",
-            detail: format!("executable '{other}' is not on the e2e allowlist"),
-        })),
-    }
-}
-
-fn resolve_workspace_binary(repo_root: &Path, name: &str) -> PathBuf {
-    let debug_bin = repo_root
-        .join("target")
-        .join("debug")
-        .join(bin_filename(name));
-    if debug_bin.is_file() {
-        return debug_bin;
-    }
-    PathBuf::from(name)
-}
-
-fn resolve_xtask_binary(opts: &RunOptions) -> Option<PathBuf> {
-    if let Some(bin) = &opts.xtask_bin
-        && bin.is_file()
-    {
-        return Some(bin.clone());
-    }
-    for env_key in ["CARGO_BIN_EXE_xtask", "FDCARE_XTASK_BIN"] {
-        if let Some(val) = std::env::var_os(env_key) {
-            let p = PathBuf::from(val);
-            if p.is_file() {
-                return Some(p);
-            }
+            fix: "pass a non-empty argv array of separate tokens",
+            detail: "step command argv must not be empty".to_owned(),
+        }));
+    };
+    let bin = match role.as_str() {
+        "xtask" => {
+            let Some(bin) = bins.xtask else {
+                return Ok(run_xtask_inproc_fallback(
+                    repo_root,
+                    sandbox,
+                    args,
+                    stdin,
+                    bins.fdcare,
+                ));
+            };
+            bin
         }
+        "fdcare" | "fdcare-sealer" | "fdcare-ingest" => {
+            let selected = match role.as_str() {
+                "fdcare" => bins.fdcare,
+                "fdcare-sealer" => bins.sealer,
+                _ => bins.ingest,
+            };
+            selected.ok_or_else(|| HarnessError::Io {
+                path: role.to_owned(),
+                message: "no binary selected before the sealed step".to_owned(),
+            })?
+        }
+        other => {
+            return Err(HarnessError::Violation(ScriptViolation {
+                refusal_code: "FDCARE-REF-524",
+                exit_code: 8,
+                fix: "use an allowlisted workspace binary (fdcare, xtask, fdcare-sealer, fdcare-ingest)",
+                detail: format!("executable '{other}' is not on the e2e allowlist"),
+            }));
+        }
+    };
+    spawn_os_process(repo_root, sandbox, bin, (role, args), stdin, bins)
+}
+
+fn resolve_xtask_binary(opts: &RunOptions) -> Result<Option<PathBuf>, HarnessError> {
+    if let Some(bin) = &opts.xtask_bin {
+        if !bin.is_file() {
+            return Err(HarnessError::Io {
+                path: bin.display().to_string(),
+                message: "selected xtask binary is not a file".to_owned(),
+            });
+        }
+        return caller_path(bin).map(Some);
+    }
+    if let Some(bin) =
+        prebuilt_binary(&["CARGO_BIN_EXE_xtask", "FDCARE_XTASK_BIN"]).map_err(|message| {
+            HarnessError::Io {
+                path: "xtask".to_owned(),
+                message,
+            }
+        })?
+    {
+        return Ok(Some(bin));
     }
     if let Ok(cur) = std::env::current_exe() {
         if cur.file_stem().and_then(|s| s.to_str()) == Some("xtask") {
-            return Some(cur);
+            return Ok(Some(cur));
         }
         // When running under `cargo test`, the test binary lives in `target/<profile>/deps/`;
         // check the sibling `target/<profile>/xtask`.
         if let Some(profile_dir) = cur.parent().and_then(Path::parent) {
             let candidate = profile_dir.join(bin_filename("xtask"));
             if candidate.is_file() {
-                return Some(candidate);
+                return Ok(Some(candidate));
             }
         }
     }
-    None
-}
-
-fn resolve_fdcare_binary(repo_root: &Path, opts: &RunOptions) -> PathBuf {
-    if let Some(bin) = &opts.fdcare_bin
-        && bin.is_file()
-    {
-        return bin.clone();
-    }
-    for env_key in ["CARGO_BIN_EXE_fdcare", "FDCARE_BIN"] {
-        if let Some(val) = std::env::var_os(env_key) {
-            let p = PathBuf::from(val);
-            if p.is_file() {
-                return p;
-            }
-        }
-    }
-    let debug_bin = repo_root
-        .join("target")
-        .join("debug")
-        .join(bin_filename("fdcare"));
-    if debug_bin.is_file() {
-        return debug_bin;
-    }
-    PathBuf::from("fdcare")
+    Ok(None)
 }
 
 fn bin_filename(stem: &str) -> String {
@@ -1427,66 +1473,164 @@ fn bin_filename(stem: &str) -> String {
     }
 }
 
-/// Resolve an existing fresh `fdcare-ingest` binary from `closures/ingest` (isolated workspace)
-/// or compile it once into a disjoint sub-build target directory (zero `.cargo-lock` deadlock).
-pub fn resolve_or_build_fdcare_ingest_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    static CACHED: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(p) = CACHED.get()
-        && p.is_file()
-    {
-        return Ok(p.clone());
+/// Honor the first existing file in the driver's established priority order.
+/// Preserve the selected name for drivers that check file type and identity.
+pub(crate) fn prebuilt_binary(keys: &[&str]) -> Result<Option<PathBuf>, String> {
+    for key in keys {
+        if let Some(path) = std::env::var_os(key).map(PathBuf::from)
+            && path.is_file()
+        {
+            return caller_path(&path).map(Some).map_err(|e| e.to_string());
+        }
     }
-    for key in [
+    Ok(None)
+}
+
+/// Build the CLI, lab or sealer before entering the sealed subprocess. A warm
+/// Cargo build still reports the checked executable. A file left in another
+/// profile or by a failed build is never a substitute for that record.
+pub(crate) fn build_harness_binary(
+    repo_root: &Path,
+    package: &str,
+    binary: &str,
+    target_dir: &Path,
+) -> Result<PathBuf, String> {
+    build_from_manifest(
+        repo_root,
+        Path::new("Cargo.toml"),
+        package,
+        binary,
+        target_dir,
+        false,
+    )
+}
+
+pub(crate) fn build_from_manifest(
+    repo_root: &Path,
+    manifest: &Path,
+    package: &str,
+    binary: &str,
+    target_dir: &Path,
+    offline_only: bool,
+) -> Result<PathBuf, String> {
+    let build = |offline: bool| {
+        let mut cmd = Command::new("cargo");
+        cmd.current_dir(repo_root)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .arg("build");
+        if offline {
+            cmd.arg("--offline");
+        }
+        let out = cmd
+            .arg("--manifest-path")
+            .arg(manifest)
+            .arg("--target-dir")
+            .arg(target_dir)
+            .args([
+                "--message-format=json-render-diagnostics",
+                "--locked",
+                "-j",
+                "1",
+                "-p",
+                package,
+                "--bin",
+                binary,
+            ])
+            .output()
+            .map_err(|e| format!("failed to invoke cargo build for {binary}: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let mut tail: Vec<_> = stderr.lines().rev().take(12).collect();
+            tail.reverse();
+            return Err(format!(
+                "cargo build for {binary} (offline={offline}) exited with {}: {}",
+                out.status,
+                tail.join("\n")
+            ));
+        }
+        Ok(out.stdout)
+    };
+    let stdout = build(true).or_else(|offline| {
+        if offline_only || std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1") {
+            Err(offline)
+        } else {
+            build(false).map_err(|online| format!("{offline}; online retry failed: {online}"))
+        }
+    })?;
+    checked_executable(&stdout, binary, &repo_root.join(target_dir))
+}
+
+fn checked_executable(stdout: &[u8], binary: &str, target_dir: &Path) -> Result<PathBuf, String> {
+    let messages =
+        std::str::from_utf8(stdout).map_err(|e| format!("cargo output for {binary}: {e}"))?;
+    let mut paths = messages.lines().filter_map(|line| {
+        let JsonValue::Object(msg) = parse_json(line).ok()? else {
+            return None;
+        };
+        let target = msg.get("target")?.as_object()?;
+        if msg.get("reason")?.as_str()? != "compiler-artifact"
+            || target.get("name")?.as_str()? != binary
+            || !target
+                .get("kind")?
+                .as_array()?
+                .iter()
+                .any(|k| k.as_str() == Some("bin"))
+        {
+            return None;
+        }
+        Some(PathBuf::from(msg.get("executable")?.as_str()?))
+    });
+    let path = paths
+        .next()
+        .ok_or_else(|| format!("cargo did not report an executable for {binary}"))?;
+    if paths.next().is_some() {
+        return Err(format!("cargo reported multiple executables for {binary}"));
+    }
+    let root = target_dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", target_dir.display()))?;
+    let resolved = path
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if !resolved.starts_with(root)
+        || !resolved.ends_with(bin_filename(binary))
+        || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+    {
+        return Err(format!(
+            "unexpected cargo executable for {binary}: {}",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+/// An explicit ingest path is a caller selection. Automatic selection belongs
+/// to this checkout and build only, even if the process visits several roots.
+pub fn resolve_or_build_fdcare_ingest_bin(repo_root: &Path) -> Result<PathBuf, String> {
+    if let Some(path) = prebuilt_binary(&[
         "FDCARE_INGEST_BIN",
         "CARGO_BIN_EXE_fdcare_ingest",
         "CARGO_BIN_EXE_fdcare-ingest",
-    ] {
-        if let Some(raw) = std::env::var_os(key) {
-            let p = PathBuf::from(raw);
-            if p.is_file() {
-                let _ = CACHED.set(p.clone());
-                return Ok(p);
-            }
-        }
+    ])? {
+        return Ok(path);
     }
+    build_ingest_from_checkout(repo_root)
+}
 
-    let candidates = candidate_ingest_bin_paths(repo_root);
-    let existing = candidates.iter().find(|p| p.is_file()).cloned();
-    if let Some(ref found) = existing
-        && ingest_binary_is_fresh(found, repo_root)
-    {
-        let _ = CACHED.set(found.clone());
-        return Ok(found.clone());
+fn build_ingest_from_checkout(repo_root: &Path) -> Result<PathBuf, String> {
+    let manifest = Path::new("closures/ingest/Cargo.toml");
+    if !repo_root.join(manifest).is_file() {
+        return Err(format!("missing {}", repo_root.join(manifest).display()));
     }
-
-    let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
-    let build_res = build_fdcare_ingest_bin(repo_root, true).or_else(|offline_err| {
-        if net_denied {
-            Err(offline_err)
-        } else {
-            build_fdcare_ingest_bin(repo_root, false)
-                .map_err(|online_err| format!("{offline_err}; online retry failed: {online_err}"))
-        }
-    });
-
-    match build_res {
-        Ok(()) => {
-            let refreshed = candidate_ingest_bin_paths(repo_root);
-            let bin = refreshed
-                .iter()
-                .find(|p| p.is_file())
-                .cloned()
-                .ok_or_else(|| {
-                    format!(
-                        "cargo build succeeded for `fdcare-ingest`, but binary not found in {refreshed:?}"
-                    )
-                })?;
-            let _ = CACHED.set(bin.clone());
-            Ok(bin)
-        }
-        // A binary that failed the freshness check is stale by definition; never fall back to it.
-        Err(build_err) => Err(build_err),
-    }
+    build_from_manifest(
+        repo_root,
+        manifest,
+        "fdcare-ingest",
+        "fdcare-ingest",
+        &ingest_subbuild_target_dir(repo_root),
+        false,
+    )
 }
 
 fn ingest_inferred_target_dir() -> Option<PathBuf> {
@@ -1522,116 +1666,16 @@ fn ingest_subbuild_target_dir(repo_root: &Path) -> PathBuf {
     repo_root.join("closures/ingest/target")
 }
 
-fn candidate_ingest_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
-    let exe = bin_filename("fdcare-ingest");
-    let mut out = Vec::new();
-    // Prefer warm `closures/ingest/target/debug/fdcare-ingest` if already built.
-    out.push(repo_root.join("closures/ingest/target/debug").join(&exe));
-    out.push(repo_root.join("closures/ingest/target/release").join(&exe));
-    let subbuild = ingest_subbuild_target_dir(repo_root);
-    out.push(subbuild.join("debug").join(&exe));
-    out.push(subbuild.join("release").join(&exe));
-    if let Ok(cur) = std::env::current_exe() {
-        for ancestor in cur.ancestors().skip(1) {
-            if let Some(name) = ancestor.file_name().and_then(|s| s.to_str())
-                && (name == "debug" || name == "release")
-            {
-                out.push(ancestor.join(&exe));
-                break;
-            }
-        }
-    }
-    out.push(repo_root.join("target/debug").join(&exe));
-    out
-}
-
-fn newest_mtime_in_tree(path: &Path) -> Option<SystemTime> {
-    let meta = fs::metadata(path).ok()?;
-    let mut newest = meta.modified().ok();
-    if meta.is_dir()
-        && let Ok(entries) = fs::read_dir(path)
-    {
-        for entry in entries.flatten() {
-            if let Some(child_t) = newest_mtime_in_tree(&entry.path()) {
-                newest = Some(match newest {
-                    Some(cur) if cur >= child_t => cur,
-                    _ => child_t,
-                });
-            }
-        }
-    }
-    newest
-}
-
-fn ingest_binary_is_fresh(bin_path: &Path, repo_root: &Path) -> bool {
-    let Ok(bin_mtime) = fs::metadata(bin_path).and_then(|m| m.modified()) else {
-        return false;
-    };
-    for rel in [
-        "closures/ingest/Cargo.toml",
-        "closures/ingest/Cargo.lock",
-        "closures/ingest/src",
-        "crates/fdcare-core/Cargo.toml",
-        "crates/fdcare-core/src",
-    ] {
-        if let Some(src_mtime) = newest_mtime_in_tree(&repo_root.join(rel))
-            && src_mtime > bin_mtime
-        {
-            return false;
-        }
-    }
-    true
-}
-
-fn build_fdcare_ingest_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
-    let subbuild_dir = ingest_subbuild_target_dir(repo_root);
-    let manifest = repo_root.join("closures/ingest/Cargo.toml");
-    let mut cmd = Command::new("cargo");
-    cmd.env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .arg("build");
-    if offline {
-        cmd.arg("--offline");
-    }
-    cmd.arg("--target-dir")
-        .arg(&subbuild_dir)
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .args(["--locked", "-j", "1", "--bin", "fdcare-ingest"])
-        .current_dir(repo_root);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to invoke `cargo build` for `fdcare-ingest`: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail: String = stderr
-            .lines()
-            .rev()
-            .take(12)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
-        Err(format!(
-            "`cargo build` for fdcare-ingest (offline={offline}) exited with {}: {tail}",
-            out.status
-        ))
-    }
-}
-
 fn spawn_os_process(
     repo_root: &Path,
     sandbox: &SealedWorldSandbox,
     allowlisted_bin: &Path,
-    args: &[String],
+    (role, args): (&str, &[String]),
     stdin: Option<&[u8]>,
     bins: ResolvedBins<'_>,
 ) -> Result<ExecOutput, HarnessError> {
     let mut cmd = build_sandboxed_command(allowlisted_bin, args, &sandbox.sealed_dir);
+    crate::refusals::remove_operator_env(&mut cmd);
     cmd.current_dir(repo_root)
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -1656,10 +1700,6 @@ fn spawn_os_process(
         // xtask::default_repo_root otherwise prefers the parent test's
         // manifest directory to the checkout selected by run_script.
         "CARGO_MANIFEST_DIR",
-        // An operator's own world binding must not leak into a sealed run.
-        "FDCARE_WORLD",
-        "FDCARE_SESSION",
-        "FDCARE_WORLD_CATALOG",
     ] {
         cmd.env_remove(key);
     }
@@ -1670,16 +1710,26 @@ fn spawn_os_process(
         .env("FDCARE_SEED", sandbox.seed.to_string())
         .env("FDCARE_WORLD_DIR", &sandbox.public_dir)
         .env("FDCARE_SEALER_SCORES", &sandbox.sealer_scores_path);
+    if role == "xtask" {
+        cmd.env_remove("CARGO_BIN_EXE_xtask")
+            .env("FDCARE_XTASK_BIN", allowlisted_bin);
+    }
     if let Some(sealer_path) = bins.sealer {
-        cmd.env("FDCARE_SEALER_BIN", sealer_path);
+        cmd.env_remove("CARGO_BIN_EXE_fdcare_sealer")
+            .env_remove("CARGO_BIN_EXE_fdcare-sealer")
+            .env("FDCARE_SEALER_BIN", sealer_path);
     }
     if let Some(fdcare_path) = bins.fdcare {
-        cmd.env("FDCARE_BIN", fdcare_path);
+        // Nested drivers also consult Cargo's hint. A parent that supplied
+        // RunOptions already chose which executable to exercise.
+        cmd.env_remove("CARGO_BIN_EXE_fdcare")
+            .env("FDCARE_BIN", fdcare_path);
     }
     // `fdcare` reads FDCARE_WORLD_ID as an operator's catalog world binding (`kind:W-…`, BD-057),
     // and the sandbox label is not a catalog world, so the CLI runs unbound unless a step binds
     // one explicitly. The sealer and xtask drivers still receive the label.
-    if allowlisted_bin.file_stem().and_then(|s| s.to_str()) == Some("fdcare") {
+    // Use the validated script role even when FDCARE_BIN selects a renamed executable.
+    if role == "fdcare" {
         // Direct CLI steps share the existing deterministic fixture date, including probes
         // that read the clock. Operator/ingest binaries and drivers retain their own clocks.
         cmd.env_remove("FDCARE_WORLD_ID")
@@ -1691,10 +1741,14 @@ fn spawn_os_process(
             .envs([TRACE_KEY]);
     }
     if let Some(lab_path) = bins.lab {
-        cmd.env("FDCARE_LAB_BIN", lab_path);
+        cmd.env_remove("CARGO_BIN_EXE_fdcare_lab")
+            .env_remove("CARGO_BIN_EXE_fdcare-lab")
+            .env("FDCARE_LAB_BIN", lab_path);
     }
     if let Some(ingest_path) = bins.ingest {
-        cmd.env("FDCARE_INGEST_BIN", ingest_path);
+        cmd.env_remove("CARGO_BIN_EXE_fdcare_ingest")
+            .env_remove("CARGO_BIN_EXE_fdcare-ingest")
+            .env("FDCARE_INGEST_BIN", ingest_path);
     }
 
     let mut child = cmd.spawn().map_err(|e| HarnessError::Io {
@@ -2845,6 +2899,145 @@ mod harness_binary {
         }
         let bad = root.join("missing/run");
         assert!(claim_fresh(|_| bad.clone(), private_dir).is_err());
+    }
+
+    #[test]
+    fn anchor_preflight_selects_only_the_two_doctor_phases() {
+        let doctors: Vec<_> = registered_scripts()
+            .into_iter()
+            .flat_map(|script| script.steps)
+            .filter(|step| runs_anchor_doctor(&step.argv))
+            .map(|step| step.name)
+            .collect();
+        assert_eq!(
+            doctors,
+            ["doctor-anchor-clean", "doctor-anchor-writable-refused-239"]
+        );
+        for args in [
+            ["fdcare", "anchor", "e2e-fixture", "doctor-clean"],
+            ["xtask", "anchor", "push", "doctor-clean"],
+            ["xtask", "anchor", "e2e-fixture", "gate-audit"],
+        ] {
+            assert!(!runs_anchor_doctor(&args.map(str::to_owned)));
+        }
+        assert!(!runs_anchor_doctor(&[]));
+    }
+
+    #[test]
+    fn verb_scenarios_preflight_matches_only_the_nested_driver() {
+        let drivers: Vec<_> = registered_scripts()
+            .into_iter()
+            .filter(|script| script.steps.iter().any(|s| runs_verb_scenarios(&s.argv)))
+            .map(|script| script.name)
+            .collect();
+        assert_eq!(drivers, ["m0-verb-behavior"]);
+        assert!(runs_verb_scenarios(
+            &["xtask", "m0-verb-behavior", "--timing"].map(str::to_owned)
+        ));
+        assert!(!runs_verb_scenarios(
+            &["fdcare", "m0-verb-behavior"].map(str::to_owned)
+        ));
+        assert!(!runs_verb_scenarios(&[]));
+    }
+
+    #[test]
+    fn read_lab_preflight_covers_the_writing_phases_only() {
+        let writers: std::collections::BTreeSet<_> = registered_scripts()
+            .into_iter()
+            .filter(|script| script.steps.iter().any(|s| read_uses_lab(&s.argv)))
+            .map(|script| script.name)
+            .collect();
+        for name in [
+            "statcan-stale",
+            "wp-13-m0",
+            "wp-38-m0",
+            "register-restart-m0",
+            "register-operation-retry",
+            "m0-reads-core",
+            "demand-source-selection",
+            "m0-reads-custody",
+            "m0-reads-law",
+            "m0-linked-reads",
+            "skeleton-m0",
+            "forecast-register",
+            "kpi-register",
+            "wp-07-m0",
+            "atlas-skeleton",
+            "atlas-gaps",
+            "wp-09-m0",
+            "m0-reads-access",
+            "data-verbs",
+            "m0-reads-atlas",
+        ] {
+            assert!(writers.contains(name), "missing lab preflight for {name}");
+        }
+        for name in ["harness-selftest", "why"] {
+            assert!(
+                !writers.contains(name),
+                "unexpected lab preflight for {name}"
+            );
+        }
+        for (driver, phase, expected) in [
+            ("statcan-stale-fixture", "new-release", true),
+            ("statcan-stale-fixture", "status-day-45-live", false),
+            ("atlas-fixture", "renders", true),
+            ("atlas-fixture", "gaps", false),
+            ("m0-reads-fixture", "demand-navigation", true),
+            ("m0-reads-law-fixture", "audit", false),
+            ("wp13-m0", "register-restart-m0", true),
+            ("wp13-m0", "register-operation-retry", true),
+            ("wp13-m0", "holding-recovery", true),
+            ("wp13-m0", "fdcare-why", false),
+        ] {
+            assert_eq!(
+                read_uses_lab(&["xtask", driver, phase].map(str::to_owned)),
+                expected,
+                "{driver} {phase}"
+            );
+        }
+        assert!(!read_uses_lab(&[]));
+        assert!(!read_uses_lab(
+            &["fdcare", "atlas-fixture", "seed"].map(str::to_owned)
+        ));
+    }
+
+    #[test]
+    fn ingest_preflight_cannot_reuse_a_build_from_another_root() {
+        let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo = xtask.parent().expect("repo root");
+        let bin = build_ingest_from_checkout(repo).expect("current closure build");
+        assert!(bin.is_file());
+        // The nested xtask directory is a real Rust package, but does not
+        // contain the ingest workspace. A process-global cache would pass it.
+        let err = build_ingest_from_checkout(xtask).expect_err("missing closure");
+        assert!(err.contains("closures/ingest/Cargo.toml"), "{err}");
+    }
+
+    #[test]
+    fn executable_must_be_unique_in_the_requested_target() {
+        // This test binary is a real file even on a clean worker. The
+        // integration test exercises the binaries Cargo actually reports.
+        let exe = std::env::current_exe().expect("test executable");
+        let target = exe.parent().expect("test target");
+        let name = exe.file_stem().unwrap().to_str().unwrap();
+        let file = JsonValue::str(exe.to_str().unwrap()).to_canonical_json();
+        let record = format!(
+            r#"{{"reason":"compiler-artifact","target":{{"kind":["bin"],"name":"{name}"}},"executable":{file}}}"#
+        );
+        let select = |raw: &str| checked_executable(raw.as_bytes(), name, target);
+        assert_eq!(select(&record).unwrap(), exe);
+        for invalid in [
+            String::new(),
+            record.replace("compiler-artifact", "compiler-message"),
+            record.replace("\"bin\"", "\"lib\""),
+            record.replace(name, "unrelated"),
+            record.replace(&file, "null"),
+            format!("{record}\n{record}"),
+        ] {
+            assert!(select(&invalid).is_err(), "{invalid}");
+        }
+        let other = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert!(checked_executable(record.as_bytes(), name, &other).is_err());
     }
 }
 

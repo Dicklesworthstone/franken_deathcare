@@ -564,10 +564,7 @@ fn run(
     if !root.starts_with(world_dir.canonicalize()?) {
         return Err("restart path escaped the sandbox".into());
     }
-    static LAB: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    let lab = LAB
-        .get_or_init(|| crate::m0_reads::lab_binary(repo))
-        .clone()?;
+    let lab = crate::m0_reads::lab_binary(repo)?;
     let binary = match binary {
         Some(path) => path.to_owned(),
         None => cached_fdcare_bin(repo)?,

@@ -43,8 +43,8 @@
 //!   `RefClassRegistry` / `EpsilonContamination` GB-32 blend, deterministic Philox-seeded DAG
 //!   property trials, 9/9 `FMT-CLAIM-1` id-mutation distinctness checks, and
 //!   `gate_records/GATE-CLAIM-01.toml`, emitting `wp06/bd027-claims-l05.json`.
-//! - **Step 5 (`fdcare-why`):** Spawns the real `OnceLock`-guarded compiled `fdcare` binary on
-//!   `fdcare --world <w> why <code> --json` (`101`, `498`), validating canonical `FMT-ENV-1`
+//! - **Step 5 (`fdcare-why`):** Spawns the selected compiled `fdcare` binary on
+//!   `fdcare why <code> --json` (`101`, `498`), validating canonical `FMT-ENV-1`
 //!   refusal explanations directly from `registries/refusals.toml`.
 //! - **Per-refusal negative steps:** One live negative step per refusal code introduced by the 5
 //!   covered beads (`100..=109`, `246`, `255`, `341`, `200..=209`, `238`, `240`, `244`, `248`,
@@ -57,7 +57,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use fdcare_claim::absence::AbsenceClass;
 use fdcare_claim::claim::{
@@ -171,14 +170,8 @@ const GOLDEN_PO_TIME_1_GLOBAL_HEX: &str =
 const GOLDEN_MMWR_GLOBAL_HEX: &str =
     "ac51a6b87d51df71b4bbbf295ef1aad77a1bc9b1a93a4a44e8269d03202447c2";
 
-static FDCARE_BIN_CACHE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-
-/// Resolve or compile the `fdcare` binary at most once per process (`OnceLock` build guard).
-pub fn cached_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    FDCARE_BIN_CACHE
-        .get_or_init(|| crate::refusals::resolve_or_build_fdcare_bin(repo_root))
-        .clone()
-}
+/// Resolve the current checkout's CLI. Cargo manages reuse across calls.
+pub use crate::refusals::resolve_or_build_fdcare_bin as cached_fdcare_bin;
 
 /// Usage string for `xtask wp06-m0`.
 #[must_use]
@@ -1584,18 +1577,15 @@ fn step_fdcare_why(
     let Some(code_str) = parse_flag(args, "--code") else {
         return (2, String::new(), "missing --code <u16>\n".to_owned());
     };
-    let bin = match fdcare_bin_override.filter(|p| p.is_file()) {
-        Some(p) => p.to_path_buf(),
-        None => match cached_fdcare_bin(repo_root) {
-            Ok(b) => b,
-            Err(e) => {
-                return (
-                    5,
-                    String::new(),
-                    format!("resolve fdcare bin failed: {e}\n"),
-                );
-            }
-        },
+    let bin = match crate::refusals::selected_fdcare_bin(repo_root, fdcare_bin_override) {
+        Ok(bin) => bin,
+        Err(e) => {
+            return (
+                5,
+                String::new(),
+                format!("resolve fdcare bin failed: {e}\n"),
+            );
+        }
     };
     let out = match crate::refusals::fdcare_command(&bin)
         .args(["why", &code_str, "--json"])

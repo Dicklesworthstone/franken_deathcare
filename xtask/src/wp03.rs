@@ -37,7 +37,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use fdcare_core::ids::Digest32;
 use fdcare_core::registry::{canonical_digest, parse_toml};
@@ -48,7 +47,6 @@ use crate::asks::{
 };
 use crate::e2e::log::{JsonValue, parse_json};
 use crate::lifts::{LiftCheckOptions, check_lifts, parse_origin_receipt};
-use crate::refusals::resolve_or_build_fdcare_bin;
 
 /// Sandbox-relative path to the BD-022 lifts & P-9 receipt handoff bundle.
 pub const WP03_LIFTS_HANDOFF_RELPATH: &str = "wp03/lifts-handoff.json";
@@ -71,14 +69,8 @@ pub const LOCAL_ONLY_REPLICA_SKIP_REASON: &str = "local-only origin_archive CAS 
 const DEFAULT_WORLD_ID: &str = "sim-wp03-m0-001";
 const DEFAULT_SEED: u64 = 3;
 
-static FDCARE_BIN_ONCE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-
-/// Process-wide `OnceLock`-guarded `fdcare` binary resolver for callers spawning `fdcare`.
-pub fn cached_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    FDCARE_BIN_ONCE
-        .get_or_init(|| resolve_or_build_fdcare_bin(repo_root))
-        .clone()
-}
+/// Resolve the current checkout's CLI. Cargo manages reuse across calls.
+pub use crate::refusals::resolve_or_build_fdcare_bin as cached_fdcare_bin;
 
 /// Usage text for `xtask wp03-m0`.
 #[must_use]
@@ -953,7 +945,7 @@ fn json_num_or_str_i64(val: &JsonValue, key: &str) -> Result<i64, String> {
     }
 }
 
-/// Spawn the real `OnceLock`-guarded compiled `fdcare` binary on `fdcare --world <w> why <code> --json`
+/// Spawn the selected `fdcare` binary on `fdcare why <code> --json`
 /// and normalize both pre-BD-055 and post-BD-055 `FMT-ENV-1` (`/data/why`) payloads deterministically.
 fn step_fdcare_why(
     args: &[String],
@@ -963,18 +955,15 @@ fn step_fdcare_why(
     let Some(code_str) = parse_flag(args, "--code") else {
         return (2, String::new(), "missing --code <u16>\n".to_owned());
     };
-    let bin = match fdcare_bin_override.filter(|p| p.is_file()) {
-        Some(p) => p.to_path_buf(),
-        None => match cached_fdcare_bin(repo_root) {
-            Ok(b) => b,
-            Err(e) => {
-                return (
-                    5,
-                    String::new(),
-                    format!("resolve fdcare bin failed: {e}\n"),
-                );
-            }
-        },
+    let bin = match crate::refusals::selected_fdcare_bin(repo_root, fdcare_bin_override) {
+        Ok(bin) => bin,
+        Err(e) => {
+            return (
+                5,
+                String::new(),
+                format!("resolve fdcare bin failed: {e}\n"),
+            );
+        }
     };
     let out = match crate::refusals::fdcare_command(&bin)
         .args(["why", &code_str, "--json"])

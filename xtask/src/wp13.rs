@@ -132,14 +132,8 @@ const WP13_OPERATOR_ID: u64 = 13;
 const WP13_SITE_ID: u64 = 70;
 const WP13_TENANT_SLUG: &str = "tenant-sim-wp13-m0";
 
-static FDCARE_BIN_CACHE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-
-/// Resolve or compile the `fdcare` binary at most once per process (`OnceLock` build guard).
-pub fn cached_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    FDCARE_BIN_CACHE
-        .get_or_init(|| crate::refusals::resolve_or_build_fdcare_bin(repo_root))
-        .clone()
-}
+/// Resolve the current checkout's CLI. Cargo manages reuse across calls.
+pub use crate::refusals::resolve_or_build_fdcare_bin as cached_fdcare_bin;
 
 /// Usage string for `xtask wp13-m0`.
 #[must_use]
@@ -6740,8 +6734,8 @@ fn json_bool(val: &JsonValue, key: &str) -> Option<bool> {
     None
 }
 
-/// Spawn the compiled `fdcare` binary (`OnceLock`-guarded) on
-/// `fdcare --world <world_id> why <code> --json` and normalize both pre-BD-055
+/// Spawn the selected `fdcare` binary on
+/// `fdcare why <code> --json` and normalize both pre-BD-055
 /// top-level JSON and post-BD-055 `FMT-ENV-1` (`/data/why`) payloads deterministically.
 fn step_fdcare_why(
     args: &[String],
@@ -6751,18 +6745,15 @@ fn step_fdcare_why(
     let Some(code_str) = parse_flag(args, "--code") else {
         return (2, String::new(), "missing --code <u16>\n".to_owned());
     };
-    let bin = match fdcare_bin_override.filter(|p| p.is_file()) {
-        Some(p) => p.to_path_buf(),
-        None => match cached_fdcare_bin(repo_root) {
-            Ok(b) => b,
-            Err(e) => {
-                return (
-                    5,
-                    String::new(),
-                    format!("resolve fdcare bin failed: {e}\n"),
-                );
-            }
-        },
+    let bin = match crate::refusals::selected_fdcare_bin(repo_root, fdcare_bin_override) {
+        Ok(bin) => bin,
+        Err(e) => {
+            return (
+                5,
+                String::new(),
+                format!("resolve fdcare bin failed: {e}\n"),
+            );
+        }
     };
     let out = match crate::refusals::fdcare_command(&bin)
         .args(["why", &code_str, "--json"])

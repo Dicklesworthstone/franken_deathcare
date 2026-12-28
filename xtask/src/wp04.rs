@@ -49,93 +49,12 @@ use fdcare_world::authz::{AuthzEngine, VecAuthzTraceSink};
 
 use crate::e2e::log::{JsonValue, parse_json};
 use crate::features::{check_features, execute_check_features_subcommand_in_sandbox};
-use crate::lab::{LAB_BIN_NAME, lab_subbuild_target_dir, resolve_or_build_fdcare_lab_bin};
+use crate::lab::{LAB_BIN_NAME, resolve_or_build_fdcare_lab_bin};
 
-/// Resolve (or rebuild if stale relative to `wp04_composed.rs`) the compiled never-shipped
-/// `fdcare-lab` binary for WP-04 composed execution.
+/// WP-04 is compiled into the same lab binary as the individual suites.
+/// The shared resolver asks Cargo to check both and their dependencies.
 pub fn resolve_or_build_fdcare_lab_bin_for_wp04(repo_root: &Path) -> Result<PathBuf, String> {
-    for key in [
-        "CARGO_BIN_EXE_fdcare_lab",
-        "CARGO_BIN_EXE_fdcare-lab",
-        "FDCARE_LAB_BIN",
-    ] {
-        if let Some(raw) = std::env::var_os(key) {
-            let p = PathBuf::from(raw);
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
-    }
-
-    let resolved = resolve_or_build_fdcare_lab_bin(repo_root)?;
-    if wp04_lab_binary_is_fresh(&resolved, repo_root) {
-        return Ok(resolved);
-    }
-
-    let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
-    if net_denied {
-        return Ok(resolved);
-    }
-
-    let subbuild_dir = lab_subbuild_target_dir(repo_root);
-    let mut cmd = Command::new("cargo");
-    cmd.env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .args(["build", "--offline", "--locked", "-j", "1"])
-        .arg("--target-dir")
-        .arg(&subbuild_dir)
-        .args(["-p", "fdcare-runtime", "--bin", LAB_BIN_NAME])
-        .current_dir(repo_root);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to invoke `cargo build` for `{LAB_BIN_NAME}`: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "`cargo build` for `{LAB_BIN_NAME}` exited with {}: {}",
-            out.status,
-            stderr.trim()
-        ));
-    }
-
-    let exe_name = if cfg!(windows) {
-        format!("{LAB_BIN_NAME}.exe")
-    } else {
-        LAB_BIN_NAME.to_owned()
-    };
-    let built = subbuild_dir.join("debug").join(&exe_name);
-    if built.is_file() {
-        Ok(built)
-    } else {
-        resolve_or_build_fdcare_lab_bin(repo_root)
-    }
-}
-
-fn wp04_lab_binary_is_fresh(bin_path: &Path, repo_root: &Path) -> bool {
-    let Ok(bin_mtime) = fs::metadata(bin_path).and_then(|m| m.modified()) else {
-        return false;
-    };
-    let sources = [
-        repo_root.join("crates/fdcare-runtime/Cargo.toml"),
-        repo_root.join("crates/fdcare-runtime/lab/main.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lib.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lab.rs"),
-        repo_root.join("crates/fdcare-runtime/src/wp04_composed.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lab_a1.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lab_a2.rs"),
-        repo_root.join("crates/fdcare-runtime/src/lab_b.rs"),
-        repo_root.join("crates/fdcare-runtime/src/sec.rs"),
-        repo_root.join("crates/fdcare-runtime/src/regions.rs"),
-        repo_root.join("crates/fdcare-runtime/src/guards.rs"),
-    ];
-    for src in sources {
-        if let Ok(src_mtime) = fs::metadata(&src).and_then(|m| m.modified())
-            && src_mtime > bin_mtime
-        {
-            return false;
-        }
-    }
-    true
+    resolve_or_build_fdcare_lab_bin(repo_root)
 }
 
 // ============================================================================

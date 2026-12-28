@@ -153,6 +153,20 @@
     `lab_subbuild_target_dir`, `resolve_or_build_fdcare_lab_bin`, `execute_lab_run_subcommand` (invokes never-shipped
     `fdcare-lab` from `fdcare-runtime` without linking `fdcare-runtime` into `xtask`, preserving `INV-CX-1`, using a
     disjoint sub-build target dir so nested builds never deadlock on the outer `CARGO_TARGET_DIR` `.cargo-lock`).
+    For automatic lab and sealer selection, Cargo checks the dependency graph before the first dependent
+    step. Only the requested binary's single reported executable in that sub-build directory qualifies.
+    An offline build failure in a network-denied run stops the read with exit 5. Older files in the
+    target directory cannot satisfy it. The harness passes the selected path into the sealed child as
+    `FDCARE_LAB_BIN` or `FDCARE_SEALER_BIN`. Explicit prebuilt selections remain supported.
+    For M0 read fixtures, the parent checks for phases that seed or advance the store, render
+    with the lab, or exercise recovery. It resolves the lab once per dependent script, offline
+    only, and rejects symlinks and incorrectly named selections before logging any step.
+    A standalone read of an existing partition requires no lab. A restart run resolves the lab
+    afresh, so a previous run's path or lookup failure cannot carry over.
+    For `e2e:m0-verb-behavior`, the parent also prepares the writers used by nested scenarios.
+    It applies the same offline lab checks as the read fixtures and resolves `fdcare-ingest`
+    for `public-reproduce` before starting the driver. The sealed scenarios receive both
+    selected paths alongside the CLI. Missing tools fail before the first scenario runs.
   - `wp03` (`xtask/src/wp03.rs`, `fdc-program-upi.1.81`, `e2e:wp-03-m0`): `WP03_LIFTS_HANDOFF_RELPATH`,
     `WP03_STAGED_REPO_RELPATH`, `WP03_ASKS_HANDOFF_RELPATH`, `FD_FSIM_LIFT_RECEIPT_RELPATH`,
     `LIFTS_REGISTRY_RELPATH`, `LOCAL_ONLY_REPLICA_SKIP_REASON`, `cached_fdcare_bin`, `wp03_usage`,
@@ -413,6 +427,11 @@
     `e2e:m0-reads-law`), `skeleton_m0` (`xtask/src/skeleton_m0.rs`, BD-226, `e2e:skeleton-m0`), and `wonder_lane`
     (`xtask/src/wonder_lane.rs`, BD-038, `e2e:wonder-lane`): composed and offline sandbox fixtures driving compiled
     `fdcare`, `fdcare-lab`, and `fdcare-ingest` binaries.
+    WONDER, CDC editions, crossings, tape faults, SCI and public reproduction prepare
+    `fdcare-ingest` before the sealed steps run. Its build uses `closures/ingest/Cargo.toml`
+    and a separate target directory. Each automatic selection uses the executable reported
+    by the current build. An explicit `FDCARE_INGEST_BIN` can supply a prebuilt tool.
+    Selecting an executable grants no airlock admission.
     Both skeleton and WP-38 consumers check the full comparison mode,
     lab source revision, two independently encoded trust inputs, rejected
     cell and replay evidence before accepting the handoff. WP-13 compares
@@ -713,12 +732,28 @@
   `FDCARE-REF-325`, PII refused with `FDCARE-REF-212`); sealed truth never read by tests (asks sealer for scores only;
   direct read or canary leak fails with `FDCARE-REF-601`); payloads `> 4 KiB` stored in CAS and logged by digest only;
   fail-closed step evaluation collects all remaining steps, prints the log path, and exits nonzero.
+  Sealed subprocesses and the shared `fdcare` driver command drop inherited operator world, session,
+  tenant, store, socket, catalog, data, anchor and trace settings before binding explicit fixtures.
+  The caller's working directory gives meaning to a relative `--log-dir` or prebuilt tool path.
   The harness checks the exact replay command before creating the workspace for a run.
   A Sim label that would fail the sealed-truth argv guard gets the same refusal (601, exit 7)
   before a named run or batch writes a log or replaces earlier evidence.
   Inside the selected log directory, `.sandbox` must be a directory and cannot be a symlink.
   Each run claims a new workspace and temporary log file exclusively. Reusing a process ID
   leaves earlier workspaces and unfinished writes untouched.
+  Before starting a child in the checkout, the harness makes the sandbox paths and selected tool
+  paths absolute. A nested driver receives the parent's selection without the original Cargo hints.
+  For an xtask step, an explicit `RunOptions.xtask_bin` takes priority. A missing file or
+  directory in its place fails before creating a workspace, including on replay. The harness
+  selects one runner path per script for both execution and provenance. With no explicit
+  selection it retains the Cargo, environment, current executable and sibling lookup order.
+  Direct `fdcare` steps use the sandbox trace and fixed date even when `FDCARE_BIN` names a renamed binary.
+  Automatic CLI selection uses the executable Cargo reports for the current `fdcare-cli` build, including
+  target-specific paths. Direct and nested steps use the same selection. An explicit `RunOptions.fdcare_bin`
+  takes priority over inherited hints. A missing selection fails before logging. The WP03, WP06 and WP13
+  resolver names remain available and no longer share a previous checkout's CLI path or lookup error.
+  For an anchor script that runs either doctor fixture, the parent selects the CLI before the first
+  local witness operation. Receipt fixtures and the gate audit alone do not require the CLI.
 - **Generated plan regions (GATE-DOCSCHEMA-01, `docschema`):** every `<!-- DOCSCHEMA:BEGIN/END <id> -->` region in
   `planning/plan_parts/*.md` and in the assembled plan equals its regeneration from the source `docschema::REGIONS`
   names (struct items verbatim, `[[array]]` registry rows as a table, an item's doctest with hidden lines dropped);

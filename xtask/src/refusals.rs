@@ -2352,17 +2352,55 @@ fn json_field<'a>(val: &'a JsonValue, key: &str) -> Option<&'a JsonValue> {
 // Disjoint Sub-Build Helper for `fdcare` CLI Binary (never deadlocks .cargo-lock)
 // ============================================================================
 
-/// A `fdcare` child process for xtask drivers.
-///
-/// To `fdcare`, `FDCARE_WORLD`/`FDCARE_WORLD_ID` name an operator's catalog world (`kind:W-…`,
-/// BD-057); the sandbox label the e2e harness hands to drivers is not one. Children therefore
-/// start unbound, and a driver that needs a world sets one explicitly on the returned command.
+/// Start verification children without the operator's CLI inputs or trace destination.
+/// Keep binary resolution, toolchain and sandbox controls available to nested drivers.
+/// A driver can bind its own fixture paths after this call.
+pub(crate) fn remove_operator_env(cmd: &mut Command) {
+    for key in [
+        "FDCARE_WORLD",
+        "FDCARE_WORLD_ID",
+        "FDCARE_WORLD_CATALOG",
+        "FDCARE_SESSION",
+        "FDCARE_TENANT",
+        "FDCARE_STORE_ROOT",
+        "FDCARE_STORE_KEYS",
+        "FDCARE_SEALER_SOCKET",
+        "FDCARE_TRACE_LOG",
+        "FDCARE_TRACE_KEY",
+        "FDCARE_REGISTRIES_DIR",
+        "FDCARE_DEMAND_CONFIG",
+        "FDCARE_LAW_SNAPSHOT_ROOT",
+        "FDCARE_INGEST_ROOT",
+        "FDCARE_ATLAS_ROOT",
+        "FDCARE_ATLAS_MANIFEST",
+        "FDCARE_ATLAS_VINTAGE",
+        "FDCARE_ATLAS_SOURCES",
+        "FDCARE_ATLAS_ODBL_SOURCES",
+        "FDCARE_ISSUER_MIRROR",
+        "FDCARE_ISSUER_MIRROR_DIGEST",
+        "FDCARE_ANCHOR_REMOTE",
+        "FDCARE_ANCHOR_PUSH_KEY",
+        "FDCARE_ANCHOR_CREDENTIAL",
+        "FDCARE_ANCHOR_TOKEN",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "GIT_SSH_COMMAND",
+        "GIT_SSH",
+        "SSH_AUTH_SOCK",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+    ] {
+        cmd.env_remove(key);
+    }
+}
+
+/// A `fdcare` child process for xtask drivers. The sandbox label handed to a driver
+/// is distinct from a catalog world (`kind:W-…`, BD-057). Bind worlds and dates explicitly.
 #[must_use]
 pub fn fdcare_command(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
-    for key in ["FDCARE_WORLD", "FDCARE_WORLD_ID", "FDCARE_SESSION", "FDCARE_WORLD_CATALOG"] {
-        cmd.env_remove(key);
-    }
+    remove_operator_env(&mut cmd);
+    cmd.env_remove("SOURCE_DATE_EPOCH");
     cmd
 }
 
@@ -2370,40 +2408,37 @@ pub fn fdcare_command(bin: &Path) -> Command {
 /// directory so invoking it from inside `cargo test -p xtask` never deadlocks on the outer
 /// `cargo test`'s `.cargo-lock`.
 pub fn resolve_or_build_fdcare_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    for key in ["CARGO_BIN_EXE_fdcare", "FDCARE_BIN"] {
-        if let Some(raw) = std::env::var_os(key) {
-            let p = PathBuf::from(raw);
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
+    if let Some(path) = crate::e2e::run::prebuilt_binary(&["CARGO_BIN_EXE_fdcare", "FDCARE_BIN"])? {
+        return Ok(path);
     }
 
-    // Freshness is cargo's job: a no-op `cargo build` costs about a second, whereas the former
-    // mtime check over a hand-picked input list let e2e runs exercise a binary built from an
-    // older tree (one predating `scope.rs`, say) and report its behaviour as this tree's.
-    let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
-    let build_res = build_fdcare_bin(repo_root, true).or_else(|offline_err| {
-        if net_denied {
-            Err(offline_err)
-        } else {
-            build_fdcare_bin(repo_root, false)
-                .map_err(|online_err| format!("{offline_err}; online retry failed: {online_err}"))
-        }
-    });
+    // A configured host target adds a triple to the output path. The
+    // unqualified debug directory may still hold an older, unrelated CLI.
+    crate::e2e::run::build_harness_binary(
+        repo_root,
+        "fdcare-cli",
+        FDCARE_BIN_NAME,
+        &fdcare_subbuild_target_dir(repo_root),
+    )
+}
 
-    build_res?;
-    let built = fdcare_subbuild_target_dir(repo_root)
-        .join("debug")
-        .join(format!("{FDCARE_BIN_NAME}{}", std::env::consts::EXE_SUFFIX));
-    if built.is_file() {
-        Ok(built)
-    } else {
-        Err(format!(
-            "cargo build succeeded for `{FDCARE_BIN_NAME}`, but {} is missing",
-            built.display()
-        ))
+/// Resolve an explicit choice before the child changes its working directory.
+/// A missing selection must fail the request.
+pub(crate) fn selected_fdcare_bin(
+    repo_root: &Path,
+    requested: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let path = match requested {
+        Some(path) => path.to_path_buf(),
+        None => resolve_or_build_fdcare_bin(repo_root)?,
+    };
+    if !path.is_file() {
+        return Err(format!(
+            "selected fdcare binary is not a file: {}",
+            path.display()
+        ));
     }
+    std::path::absolute(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn inferred_target_dir_from_current_exe() -> Option<PathBuf> {
@@ -2437,50 +2472,6 @@ fn fdcare_subbuild_target_dir(repo_root: &Path) -> PathBuf {
         return td.with_file_name(format!("{name}-fdcare-subbuild"));
     }
     repo_root.join("target").join("bd028-fdcare-subbuild")
-}
-
-fn build_fdcare_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
-    let subbuild_dir = fdcare_subbuild_target_dir(repo_root);
-    let mut cmd = Command::new("cargo");
-    cmd.env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .arg("build");
-    if offline {
-        cmd.arg("--offline");
-    }
-    cmd.arg("--target-dir").arg(&subbuild_dir);
-    cmd.args([
-        "--locked",
-        "-j",
-        "1",
-        "-p",
-        "fdcare-cli",
-        "--bin",
-        FDCARE_BIN_NAME,
-    ])
-    .current_dir(repo_root);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to invoke `cargo build` for `{FDCARE_BIN_NAME}`: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail: String = stderr
-            .lines()
-            .rev()
-            .take(12)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
-        Err(format!(
-            "`cargo build` (offline={offline}) exited with {}: {tail}",
-            out.status
-        ))
-    }
 }
 
 fn escape_json_str(s: &str) -> String {
@@ -2533,6 +2524,52 @@ mod tests {
             .parent()
             .expect("xtask lives directly under workspace root")
             .to_path_buf()
+    }
+
+    #[test]
+    fn driver_command_drops_operator_inputs_but_allows_fixture_bindings() {
+        let mut cmd = fdcare_command(Path::new("fdcare"));
+        for name in [
+            "FDCARE_WORLD_ID",
+            "FDCARE_SESSION",
+            "FDCARE_STORE_ROOT",
+            "FDCARE_STORE_KEYS",
+            "FDCARE_TENANT",
+            "FDCARE_SEALER_SOCKET",
+            "FDCARE_TRACE_LOG",
+            "FDCARE_TRACE_KEY",
+            "FDCARE_REGISTRIES_DIR",
+            "FDCARE_LAW_SNAPSHOT_ROOT",
+            "FDCARE_DEMAND_CONFIG",
+            "FDCARE_INGEST_ROOT",
+            "FDCARE_ATLAS_MANIFEST",
+            "FDCARE_ISSUER_MIRROR_DIGEST",
+            "FDCARE_ANCHOR_REMOTE",
+            "GIT_SSH_COMMAND",
+            "SSH_AUTH_SOCK",
+            "SOURCE_DATE_EPOCH",
+        ] {
+            assert!(
+                cmd.get_envs()
+                    .any(|(key, value)| key == name && value.is_none()),
+                "operator input inherited: {name}"
+            );
+        }
+        for (name, value) in [
+            ("FDCARE_WORLD_CATALOG", "fixture/worlds"),
+            ("FDCARE_REGISTRIES_DIR", "fixture/registries"),
+            ("FDCARE_TRACE_LOG", "fixture/fdcare-trace.jsonl"),
+            ("SOURCE_DATE_EPOCH", "1795996800"),
+        ] {
+            cmd.env(name, value);
+            assert!(
+                cmd.get_envs()
+                    .any(|(key, v)| key == name && v == Some(value.as_ref()))
+            );
+        }
+        for name in ["FDCARE_BIN", "FDCARE_E2E_NET_DENIED", "PATH"] {
+            assert!(!cmd.get_envs().any(|(key, _)| key == name));
+        }
     }
 
     #[test]

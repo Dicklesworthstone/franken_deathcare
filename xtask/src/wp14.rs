@@ -173,63 +173,23 @@ fn decode_syndec_record(input: &[u8]) -> Result<DecodedSyntheticDecedent, String
 
 /// Resolve or build the compiled out-of-process `fdcare-sealer` binary (`INV-P1`).
 ///
-/// Mirrors `xtask::lab::resolve_or_build_fdcare_lab_bin`: checks explicit env overrides and
-/// target-dir candidates first, and builds offline (`cargo build --offline --locked -j 1 -p
-/// fdcare-sealer --bin fdcare-sealer`) when missing or stale relative to sealer sources.
+/// Sealed steps receive an explicit prebuilt binary. Otherwise use only
+/// the executable reported by a successful Cargo build of this workspace.
 pub fn resolve_or_build_fdcare_sealer_bin(repo_root: &Path) -> Result<PathBuf, String> {
-    for key in [
+    if let Some(path) = crate::e2e::run::prebuilt_binary(&[
         "CARGO_BIN_EXE_fdcare_sealer",
         "CARGO_BIN_EXE_fdcare-sealer",
         "FDCARE_SEALER_BIN",
-    ] {
-        if let Some(raw) = std::env::var_os(key) {
-            let p = PathBuf::from(raw);
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
+    ])? {
+        return Ok(path);
     }
 
-    let candidates = candidate_sealer_bin_paths(repo_root);
-    let existing = candidates.iter().find(|p| p.is_file()).cloned();
-    if let Some(ref found) = existing
-        && sealer_binary_is_fresh(found, repo_root)
-    {
-        return Ok(found.clone());
-    }
-
-    let net_denied = std::env::var("FDCARE_E2E_NET_DENIED").as_deref() == Ok("1");
-    let build_res = build_fdcare_sealer_bin(repo_root, true).or_else(|offline_err| {
-        if net_denied {
-            Err(offline_err)
-        } else {
-            build_fdcare_sealer_bin(repo_root, false)
-                .map_err(|online_err| format!("{offline_err}; online retry failed: {online_err}"))
-        }
-    });
-
-    match build_res {
-        Ok(()) => {
-            let refreshed = candidate_sealer_bin_paths(repo_root);
-            refreshed
-                .iter()
-                .find(|p| p.is_file())
-                .cloned()
-                .ok_or_else(|| {
-                    format!(
-                        "cargo build succeeded for `{SEALER_BIN_NAME}`, but binary was not found in {refreshed:?}"
-                    )
-                })
-        }
-        Err(build_err) => {
-            if let Some(found) = existing
-                && net_denied
-            {
-                return Ok(found);
-            }
-            Err(build_err)
-        }
-    }
+    crate::e2e::run::build_harness_binary(
+        repo_root,
+        "fdcare-sealer",
+        SEALER_BIN_NAME,
+        &sealer_subbuild_target_dir(repo_root),
+    )
 }
 
 fn inferred_target_dir_from_current_exe() -> Option<PathBuf> {
@@ -266,117 +226,6 @@ fn sealer_subbuild_target_dir(repo_root: &Path) -> PathBuf {
         return td.with_file_name(format!("{name}-sealer-subbuild"));
     }
     repo_root.join("target").join("wp14-sealer-subbuild")
-}
-
-fn build_fdcare_sealer_bin(repo_root: &Path, offline: bool) -> Result<(), String> {
-    let subbuild_dir = sealer_subbuild_target_dir(repo_root);
-    let mut cmd = Command::new("cargo");
-    cmd.env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_BUILD_TARGET_DIR")
-        .arg("build");
-    if offline {
-        cmd.arg("--offline");
-    }
-    cmd.arg("--target-dir").arg(&subbuild_dir);
-    cmd.args([
-        "--locked",
-        "-j",
-        "1",
-        "-p",
-        "fdcare-sealer",
-        "--bin",
-        SEALER_BIN_NAME,
-    ])
-    .current_dir(repo_root);
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to invoke `cargo build` for `{SEALER_BIN_NAME}`: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let tail: String = stderr
-            .lines()
-            .rev()
-            .take(12)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\n");
-        Err(format!(
-            "`cargo build` (offline={offline}) exited with {}: {tail}",
-            out.status
-        ))
-    }
-}
-
-fn candidate_sealer_bin_paths(repo_root: &Path) -> Vec<PathBuf> {
-    let exe_name = if cfg!(windows) {
-        format!("{SEALER_BIN_NAME}.exe")
-    } else {
-        SEALER_BIN_NAME.to_owned()
-    };
-    let mut out = Vec::new();
-
-    let subbuild_dir = sealer_subbuild_target_dir(repo_root);
-    out.push(subbuild_dir.join("debug").join(&exe_name));
-    out.push(subbuild_dir.join("release").join(&exe_name));
-
-    if let Ok(cur) = std::env::current_exe() {
-        for ancestor in cur.ancestors().skip(1) {
-            if let Some(name) = ancestor.file_name().and_then(|s| s.to_str())
-                && (name == "debug" || name == "release")
-            {
-                out.push(ancestor.join(&exe_name));
-                break;
-            }
-        }
-        if let Some(dir) = cur.parent() {
-            out.push(dir.join(&exe_name));
-            if let Some(profile_dir) = dir.parent() {
-                out.push(profile_dir.join(&exe_name));
-            }
-        }
-    }
-
-    if let Some(target_dir) = std::env::var_os("CARGO_TARGET_DIR") {
-        let td = PathBuf::from(target_dir);
-        out.push(td.join("debug").join(&exe_name));
-        out.push(td.join("release").join(&exe_name));
-    }
-
-    out.push(repo_root.join("target").join("debug").join(&exe_name));
-    out.push(repo_root.join("target").join("release").join(&exe_name));
-
-    let mut deduped = Vec::with_capacity(out.len());
-    for p in out {
-        if !deduped.contains(&p) {
-            deduped.push(p);
-        }
-    }
-    deduped
-}
-
-fn sealer_binary_is_fresh(bin_path: &Path, repo_root: &Path) -> bool {
-    let Ok(bin_mtime) = fs::metadata(bin_path).and_then(|m| m.modified()) else {
-        return false;
-    };
-    let sources = [
-        repo_root.join("crates/fdcare-sealer/Cargo.toml"),
-        repo_root.join("crates/fdcare-sealer/src/main.rs"),
-        repo_root.join("crates/fdcare-sealer/src/lib.rs"),
-        repo_root.join("crates/fdcare-sealer/src/decedent_gen.rs"),
-    ];
-    for src in sources {
-        if let Ok(src_mtime) = fs::metadata(&src).and_then(|m| m.modified())
-            && src_mtime > bin_mtime
-        {
-            return false;
-        }
-    }
-    true
 }
 
 // ============================================================================
