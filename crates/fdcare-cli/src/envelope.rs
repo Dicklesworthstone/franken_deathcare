@@ -999,6 +999,10 @@ mod tests {
                 include_str!("../tests/goldens/envelopes/units_show.golden.json"),
             ),
             (
+                "units map",
+                include_str!("../tests/goldens/envelopes/units_map.golden.json"),
+            ),
+            (
                 "time show",
                 include_str!("../tests/goldens/envelopes/time_show.golden.json"),
             ),
