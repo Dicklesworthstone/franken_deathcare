@@ -5103,6 +5103,14 @@ pub fn register_operation_retry() -> Script {
 /// mocks, zero network, zero PII).
 #[must_use]
 pub fn wp13_m0_e2e_script() -> Script {
+    let source_digest =
+        |bytes: &[u8]| JsonValue::str(fdcare_core::ids::Digest32::blake3(bytes).to_hex());
+    let register_source = source_digest(include_bytes!(
+        "../../../crates/fdcare-world/src/registers.rs"
+    ));
+    let custody_source = source_digest(include_bytes!(
+        "../../../crates/fdcare-world/src/custody.rs"
+    ));
     let bd049_expect = Expect::ok()
         .with_json_path("/ok", JsonValue::Bool(true))
         .and_then(|e| e.with_json_path("/bead", JsonValue::str("BD-049")))
@@ -5156,12 +5164,8 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/give_leg_id", JsonValue::Int(13_801)))
         .and_then(|e| e.with_json_path("/receive_leg_id", JsonValue::Int(13_811)))
         .and_then(|e| e.with_json_path("/role", JsonValue::str("xtask")))
-        .and_then(|e| e.with_json_path("/register_source_blake3", JsonValue::str(
-            fdcare_core::ids::Digest32::blake3(include_bytes!("../../../crates/fdcare-world/src/registers.rs")).to_hex()
-        )))
-        .and_then(|e| e.with_json_path("/custody_source_blake3", JsonValue::str(
-            fdcare_core::ids::Digest32::blake3(include_bytes!("../../../crates/fdcare-world/src/custody.rs")).to_hex()
-        )))
+        .and_then(|e| e.with_json_path("/register_source_blake3", register_source.clone()))
+        .and_then(|e| e.with_json_path("/custody_source_blake3", custody_source.clone()))
         .and_then(|e| e.with_json_path("/successor_give_code", JsonValue::Int(126)))
         .and_then(|e| e.with_json_path("/successor_give_exit", JsonValue::Int(3)))
         .and_then(|e| e.with_json_path("/successor_move_code", JsonValue::Int(120)))
@@ -5328,17 +5332,7 @@ pub fn wp13_m0_e2e_script() -> Script {
     };
     let sim_register = Expect::ok()
         .with_json_path("/role", JsonValue::str("sim-input"))
-        .and_then(|e| {
-            e.with_json_path(
-                "/revision",
-                JsonValue::str(
-                    fdcare_core::ids::Digest32::blake3(include_bytes!(
-                        "../../../crates/fdcare-world/src/registers.rs"
-                    ))
-                    .to_hex(),
-                ),
-            )
-        })
+        .and_then(|e| e.with_json_path("/revision", register_source))
         .expect("register source identity");
     let mut space_expect = sim_register
         .clone()
@@ -5364,7 +5358,13 @@ pub fn wp13_m0_e2e_script() -> Script {
         .expect("funding source identity")
         .with_json_path("/funding/rejected_cell", JsonValue::str("CELL-TRUST"))
         .expect("alternate trustee must disagree on the trust cell")
-        .with_evidence(PathPat::Exact("wp13/space-calendar.json".to_owned()));
+        .with_evidence(PathPat::Exact("wp13/space-calendar.json".to_owned()))
+        .with_evidence(PathPat::Exact(
+            "crates/fdcare-world/src/registers.rs".into(),
+        ))
+        .with_evidence(PathPat::Exact(
+            "crates/fdcare-world/src/registers/funding.rs".into(),
+        ));
     for (path, value) in [
         ("/issued", 20),
         ("/observed", 50),
@@ -5403,8 +5403,9 @@ pub fn wp13_m0_e2e_script() -> Script {
             .with_json_path(path, JsonValue::Int(value))
             .expect("contract cohort replay expectation");
     }
-    let mut maturity_expect =
-        sim_register.with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
+    let mut maturity_expect = sim_register
+        .clone()
+        .with_evidence(PathPat::Exact("wp13/maturity.json".to_owned()));
     for (path, value) in [
         ("/rejected_179", 5),
         ("/disputed_179", 3),
@@ -5421,8 +5422,17 @@ pub fn wp13_m0_e2e_script() -> Script {
             .with_json_path(path, JsonValue::Int(value))
             .expect("contract maturity replay expectation");
     }
-    let recovery_expect = Expect::ok()
-        .with_json_path("/timely/world", JsonValue::str("sim:W-custody"))
+    let recovery_expect = sim_register
+        .with_json_path("/custody_source_blake3", custody_source)
+        .and_then(|e| {
+            e.with_json_path(
+                "/lab_source_blake3",
+                source_digest(include_bytes!(
+                    "../../../crates/fdcare-runtime/lab/m0_reads_custody.rs"
+                )),
+            )
+        })
+        .and_then(|e| e.with_json_path("/timely/world", JsonValue::str("sim:W-custody")))
         .and_then(|e| e.with_json_path("/late/world", JsonValue::str("sim:W-custody")))
         .and_then(|e| e.with_json_path("/timely/unit", JsonValue::Int(103)))
         .and_then(|e| e.with_json_path("/late/unit", JsonValue::Int(103)))
@@ -5436,8 +5446,15 @@ pub fn wp13_m0_e2e_script() -> Script {
         .and_then(|e| e.with_json_path("/late_holds", JsonValue::Int(2)))
         .and_then(|e| e.with_json_path("/timely_alerts", JsonValue::Int(0)))
         .and_then(|e| e.with_json_path("/late_alerts", JsonValue::Int(1)))
-        .map(|e| e.with_evidence(PathPat::Exact("wp13/holding.json".to_owned())))
-        .expect("WP-13 recovery deadline and retained hold");
+        .expect("WP-13 recovery deadline and retained hold")
+        .with_evidence(PathPat::Exact("wp13/holding.json".to_owned()))
+        .with_evidence(PathPat::Exact(
+            "crates/fdcare-world/src/registers.rs".into(),
+        ))
+        .with_evidence(PathPat::Exact("crates/fdcare-world/src/custody.rs".into()))
+        .with_evidence(PathPat::Exact(
+            "crates/fdcare-runtime/lab/m0_reads_custody.rs".into(),
+        ));
 
     Script {
         name: "wp-13-m0".to_owned(),

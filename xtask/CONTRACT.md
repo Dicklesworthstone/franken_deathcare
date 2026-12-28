@@ -275,6 +275,11 @@
     prior and final cuts, cold receipts, refusal 140, conflict 231 and all
     persisted files with an independent clean store. The evidence binds
     the funding source revision, both sale inputs, credit and final anchor.
+    Before running the command the harness reconstructs the two sales,
+    the credit and the alternate trustee from the public scenario and
+    effective seed. It checks each payload digest and the catalog's
+    recovery hint for 140 against the report. The log names both register
+    and funding sources alongside `wp13/space-calendar.json`.
     The `neg-refusal-142` step reopens the persisted care account and requires
     exactly the committed 100,000 of principal and 2,500 of income. A
     distribution far past the income refuses 142, as does each of the three
@@ -292,7 +297,11 @@
     full-cooler hold and the missed deadline. Only the late case appears on the custody
     board and in the live breach source. Both `triage` and `next` must link to the case.
     The partition bytes must match before and after all reads.
-    Only the public summary is included as `wp13/holding.json`.
+    The public summary in `wp13/holding.json` identifies the two scenarios as
+    `sim-input`. Its `revision` is the BLAKE3 of the world register implementation.
+    The step also checks the custody rules and the lab seed source. It compares
+    all three files on disk with the compiled expectations and records their
+    relative paths alongside the summary. The partitions stay private.
     Both signed and on-disk paths refuse a Give with a zero-length window (126,
     exit 3) before any Receive. The corrected handoff reuses the operation ID.
     The signed ledger must have no receipt while the Give is pending or after an

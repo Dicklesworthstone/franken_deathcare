@@ -25,7 +25,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use xtask::e2e::log::JsonValue;
+use xtask::e2e::log::{JsonValue, StepRecord};
 use xtask::e2e::script::wp13_m0_e2e_script;
 use xtask::e2e::{
     RunOptions, StepResult, parse_test_log, registered_script_names, run_script, zero_timing_fields,
@@ -99,6 +99,62 @@ fn run_xtask(args: &[&str]) -> (i32, String, String) {
 
 fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn checked_text<'a>(step: &'a StepRecord, path: &str) -> &'a str {
+    let mut actual = step.assertions.iter().filter(|a| {
+        a.expect
+            .as_object()
+            .and_then(|o| o.get("json_path"))
+            .and_then(JsonValue::as_str)
+            == Some(path)
+    });
+    let assertion = actual.next().unwrap_or_else(|| panic!("missing {path}"));
+    assert!(actual.next().is_none(), "duplicate {path}");
+    assert!(assertion.ok, "failed {path}");
+    assert_eq!(assertion.expect, assertion.observed, "{path}");
+    assertion
+        .observed
+        .as_object()
+        .and_then(|o| o.get("value"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or_else(|| panic!("missing string at {path}"))
+}
+
+fn check_sources(step: &StepRecord, sources: &[(&str, &str)]) {
+    assert_eq!(checked_text(step, "/role"), "sim-input");
+    for &(key, source) in sources {
+        let bytes = fs::read(repo_root().join(source)).expect("read WP-13 source");
+        let digest = fdcare_core::ids::Digest32::blake3(&bytes).to_hex();
+        assert_eq!(checked_text(step, key), digest, "{source}");
+        assert!(step.evidence_paths.iter().any(|p| p == source), "{source}");
+    }
+}
+
+// Known answers from independent little-endian FMT-REG-CELL-1 encodings.
+// Both attempts cite right 178. Only the issue tick changes, from 21 to 19.
+fn check_funding(step: &StepRecord, sale: &str, rejected: &str, deposit: &str) {
+    assert_eq!(step.step, "effective-space-rights");
+    check_sources(
+        step,
+        &[
+            ("/revision", "crates/fdcare-world/src/registers.rs"),
+            (
+                "/funding/revision",
+                "crates/fdcare-world/src/registers/funding.rs",
+            ),
+        ],
+    );
+    assert_eq!(checked_text(step, "/funding/sale"), sale);
+    assert_eq!(checked_text(step, "/funding/rejected_sale"), rejected);
+    assert_eq!(checked_text(step, "/funding/deposit"), deposit);
+    assert_eq!(
+        checked_text(step, "/funding/alternate_input"),
+        "5ae379801e063af8ae568656f91e3b07e19e6671dcf0f7268838b9e42fd28a6e"
+    );
+    let fix = checked_text(step, "/funding/fix");
+    assert!(fix.contains("fdcare trust deposits --due-before D"));
+    assert!(fix.contains("unlocks post-M0"));
 }
 
 #[test]
@@ -304,6 +360,20 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
             .iter()
             .any(|p| p == "wp13/holding.json")
     );
+    check_sources(
+        recovery,
+        &[
+            ("/revision", "crates/fdcare-world/src/registers.rs"),
+            (
+                "/custody_source_blake3",
+                "crates/fdcare-world/src/custody.rs",
+            ),
+            (
+                "/lab_source_blake3",
+                "crates/fdcare-runtime/lab/m0_reads_custody.rs",
+            ),
+        ],
+    );
     for (key, expected) in [
         ("/timely_holds", 1),
         ("/late_holds", 2),
@@ -372,6 +442,12 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     }
     let space = &steps[40];
     assert_eq!(space.exit_code, 0);
+    check_funding(
+        space,
+        "1fd720e7cecfa6a809534087a6848462661fa5f1823641337811e0644310b21e",
+        "90b00d02c2eebdeb4735b3f2bb8aa2fe5595f0ce67f412fb421e525165bf8b53",
+        "0977d28add62ffdad55d831efe52e4605b6790ec62ae4d8cccc6bc1d1a580854",
+    );
     assert!(space.assertions.iter().any(|a| a.ok
         && a.expect == a.observed
         && a.observed.as_object().is_some_and(|fields| {
@@ -507,6 +583,24 @@ fn cli_e2e_wp13_m0_passes_and_writes_complete_jsonl_log() {
     assert!(
         close_reason_lint("e2e:wp-13-m0 passed; target/test-logs/wp-13-m0.jsonl").is_ok(),
         "close-reason-lint must accept target/test-logs/wp-13-m0.jsonl"
+    );
+}
+
+#[test]
+fn cli_e2e_wp13_m0_binds_funding_to_the_overridden_seed() {
+    let dir = TempLogDir::new("funding");
+    let path = dir.path().to_str().expect("utf8 log dir");
+    let (code, stdout, stderr) = run_xtask(&["e2e", "wp-13-m0", "--seed", "29", "--log-dir", path]);
+    assert_eq!(code, 0, "{stdout} {stderr}");
+    let log = fs::read_to_string(dir.path().join("wp-13-m0.jsonl")).expect("read seed 29");
+    let (steps, summary) = parse_test_log(&log).expect("seed 29 WP-13 log");
+    assert_eq!((summary.seed, summary.passed, summary.failed), (29, 41, 0));
+    assert_eq!(steps[40].seed, 29);
+    check_funding(
+        &steps[40],
+        "030663975d2348521326465317c17ab01a3213ffed77425a2c49211764640eec",
+        "27ea35333171eb8ff21e00ffc0f031e166c53704ca2b010e7d4f94528d9a1cd1",
+        "c63fda9f51089366400c068bf9c68169b49c7ed196ed0b140009729bca48f6d2",
     );
 }
 

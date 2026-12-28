@@ -844,12 +844,14 @@ fn execute_single_step(
         return Ok((record, reason));
     }
 
-    // Bind each practice replay to the actual writer before it can emit evidence.
-    // The release refusal must be independent of the presence of any module.
-    let package_checks = if step.argv == ["xtask", "web-demo-scope"] {
+    // Compute input identities before the command can emit any evidence. The release
+    // refusal must be independent of the presence of any module.
+    let input_checks = if step.argv == ["xtask", "web-demo-scope"] {
         Vec::from(crate::web_scope::practice_checks(repo_root))
     } else if step.argv == ["xtask", "owner-distribution", "--package"] {
         crate::owner_m0::package_checks(repo_root)
+    } else if step.argv == ["xtask", "wp13-m0", "space-calendar"] {
+        Vec::from(crate::wp13::funding_checks(seed))
     } else {
         Vec::new()
     };
@@ -1017,7 +1019,7 @@ fn execute_single_step(
     }
 
     // JSON Pointer assertions.
-    for (ptr, expected_val) in step.expect.json_paths.iter().chain(&package_checks) {
+    for (ptr, expected_val) in step.expect.json_paths.iter().chain(&input_checks) {
         let resolved = parsed_json.as_ref().and_then(|root| ptr.resolve(root));
         let ok = resolved == Some(expected_val);
         let observed_val = match resolved {

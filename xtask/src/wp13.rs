@@ -1202,6 +1202,65 @@ fn verified_intake<'a>(
     })
 }
 
+/// Predict the public inputs independently of the batches in `funding::verify`.
+/// The right is the same in both attempts. Only the issue instant moves
+/// across the deposit at tick 20. The holder and act references depend on
+/// the actual run seed, including an explicit override on replay.
+pub(crate) fn funding_checks(seed: u64) -> [(crate::e2e::JsonPtr, JsonValue); 5] {
+    let site = SiteId::mint(WP13_SITE_ID);
+    let trust = TrustId::mint(178);
+    let right = RightId::mint(178);
+    let contract = ContractId::mint(178);
+    let edition = EditionId::mint("ED-US-TX-2026-V1").expect("funding edition");
+    let sale = |tick| {
+        RegisterPayload::Space(SpaceEvent::IssueRight {
+            right,
+            space: SpaceId::new(site, SectionId::mint(178), 1),
+            holder: sim_party_key(seed, 1),
+            contract: Some(contract),
+            slots: 1,
+            act_ref: sim_digest(b"right", seed, 178),
+            at: DcInstant::from_micros(tick),
+        })
+    };
+    let credit = RegisterPayload::Trust(TrustEvent::RecordDeposit {
+        trust,
+        source_contract: Some(contract),
+        source_right: Some(right),
+        amount: usd_positive(1_250),
+        edition: edition.clone(),
+        computed_digest: sim_digest(b"principal", seed, 178),
+        at: DcInstant::from_micros(20),
+    });
+    let alternate = RegisterPayload::Trust(TrustEvent::EstablishTrust {
+        trust,
+        kind: TrustKindTag::PerpetualCare,
+        site,
+        edition,
+        trustee_role: sim_role("alternate_trustee"),
+        currency: FaUnitRef::usd(),
+        at: DcInstant::from_micros(0),
+    });
+    let refusal = RegisterRefusal::TrustDepositShort {
+        trust,
+        detail: "credit before issue of the cited right".into(),
+    }
+    .to_refusal();
+    [
+        ("/funding/sale", sale(19).digest().to_hex()),
+        ("/funding/rejected_sale", sale(21).digest().to_hex()),
+        ("/funding/deposit", credit.digest().to_hex()),
+        ("/funding/alternate_input", alternate.digest().to_hex()),
+        ("/funding/fix", refusal.fix_hint().to_owned()),
+    ]
+    .map(|(path, value)| {
+        (
+            crate::e2e::JsonPtr::new(path).expect("funding input path"),
+            JsonValue::str(value),
+        )
+    })
+}
+
 /// One shared on-disk cut. The second unit is eligible throughout. A failure
 /// on the first must neither inter its sibling nor credit the care trust.
 fn check_space_calendar(
@@ -2135,7 +2194,26 @@ fn check_recovery_reads(
         Some(bin) => bin.to_path_buf(),
         None => cached_fdcare_bin(repo_root)?,
     };
-    let mut report = BTreeMap::new();
+    // Measure the checkout independently of the script's compiled expectations.
+    let source_digest = |path: &str| -> std::io::Result<JsonValue> {
+        let bytes = fs::read(repo_root.join(path))?;
+        Ok(JsonValue::str(Digest32::blake3(&bytes).to_hex()))
+    };
+    let mut report = BTreeMap::from([
+        ("role".to_owned(), JsonValue::str("sim-input")),
+        (
+            "revision".to_owned(),
+            source_digest("crates/fdcare-world/src/registers.rs")?,
+        ),
+        (
+            "custody_source_blake3".to_owned(),
+            source_digest("crates/fdcare-world/src/custody.rs")?,
+        ),
+        (
+            "lab_source_blake3".to_owned(),
+            source_digest("crates/fdcare-runtime/lab/m0_reads_custody.rs")?,
+        ),
+    ]);
     for (scenario, late) in [("timely", false), ("late", true)] {
         let root = resolve_sandbox_rel(world_dir, &format!("wp13/{scenario}"))?;
         fs::create_dir_all(&root)?;
@@ -6848,6 +6926,31 @@ fn json_escape(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn funding_checks_bind_the_issue_instant_and_public_seed() {
+        let checks = |seed| {
+            funding_checks(seed)
+                .into_iter()
+                .map(|(path, value)| (path.to_string(), value))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let first = checks(WP13_DEFAULT_SEED);
+        let other = checks(29);
+        assert_eq!(first.len(), 5);
+        assert_eq!(first, checks(WP13_DEFAULT_SEED));
+        assert_ne!(first["/funding/sale"], first["/funding/rejected_sale"]);
+        for key in [
+            "/funding/sale",
+            "/funding/rejected_sale",
+            "/funding/deposit",
+        ] {
+            assert_ne!(first[key], other[key], "{key}");
+        }
+        for key in ["/funding/alternate_input", "/funding/fix"] {
+            assert_eq!(first[key], other[key], "{key}");
+        }
+    }
 
     #[test]
     fn wp13_positive_handoff_and_cross_component_negatives_work_end_to_end() {
