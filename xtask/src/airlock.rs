@@ -1311,10 +1311,12 @@ pub fn control_call<'a>(repo_root: &'a Path, scratch: &Path) -> CallSpec<'a> {
     }
 }
 
-/// A real call that reads its manifest from stdin (`verify --manifest /dev/stdin`). With
-/// `fill_bytes == 0` stdin is held open and the call blocks until the supervisor's deadline kills
-/// it; otherwise `fill_bytes` of hostile input are streamed in, so the child's CPU and resident
-/// memory grow with real parsing work and the sampled limits fire deterministically.
+/// A real call that reads its manifest from stdin (`verify --manifest /dev/stdin`). Use the
+/// existing scratch directory as the empty store. Read-only verification rejects an absent
+/// store before it reads the manifest.
+///
+/// With `fill_bytes == 0` the open pipe blocks the child until the deadline. Otherwise the
+/// supervisor streams `fill_bytes` of input to exercise the sampled CPU and memory limits.
 #[must_use]
 pub fn stdin_call<'a>(repo_root: &'a Path, scratch: &Path, fill_bytes: u64) -> CallSpec<'a> {
     CallSpec {
@@ -1323,7 +1325,7 @@ pub fn stdin_call<'a>(repo_root: &'a Path, scratch: &Path, fill_bytes: u64) -> C
             "--manifest".to_owned(),
             "/dev/stdin".to_owned(),
             "--store".to_owned(),
-            scratch.join("store").display().to_string(),
+            scratch.display().to_string(),
             "--sources".to_owned(),
             repo_root
                 .join("registries/sources.toml")
@@ -2680,7 +2682,18 @@ mod tests {
         let (bin, _guard) = real_bin();
         let scratch = scratch_dir(&format!("ut-{case}"));
         let (spec, budget) = budget_negative_case(&root, case, &live_row(), &scratch);
-        run_airlocked(&bin, &spec, &budget).expect_err("planted negative must refuse")
+        let failure =
+            run_airlocked(&bin, &spec, &budget).expect_err("planted negative must refuse");
+        if matches!(case, "cpu" | "memory" | "deadline") {
+            assert!(
+                fs::read_dir(&scratch)
+                    .expect("existing scratch store")
+                    .next()
+                    .is_none(),
+                "{case}: verify must leave the empty store untouched"
+            );
+        }
+        failure
     }
 
     #[test]

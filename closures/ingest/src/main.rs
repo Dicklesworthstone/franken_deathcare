@@ -757,23 +757,6 @@ fn run(args: &[String]) -> i32 {
                 Ok(c) => c,
                 Err(r) => return emit_refusal(&r),
             };
-            let store = match SnapshotStore::open(&store_dir) {
-                Ok(s) => s,
-                Err(r) => return emit_refusal(&r),
-            };
-            let raw = match fs::read_to_string(&manifest_path) {
-                Ok(s) => s,
-                Err(e) => {
-                    return emit_refusal(&SnapshotRefusal::manifest_corrupt(
-                        None,
-                        format!("read {}: {e}", manifest_path.display()),
-                    ));
-                }
-            };
-            let crossing = match CrossingManifest::from_jsonl(&raw) {
-                Ok(c) => c,
-                Err(r) => return emit_refusal(&r),
-            };
             // Default to this binary's embedded fingerprint. Historical verification requires
             // an explicitly pinned producer supplied independently of the manifest being read.
             let expected_producer = match parse_flag(rest, "--expected-producer") {
@@ -790,7 +773,12 @@ fn run(args: &[String]) -> i32 {
                 }
                 None => fdcare_ingest::producer::closure_digest(),
             };
-            match store.verify_crossing_from(&crossing, Some(&catalog), expected_producer) {
+            match SnapshotStore::verify_manifest(
+                &store_dir,
+                &manifest_path,
+                &catalog,
+                expected_producer,
+            ) {
                 Ok(rep) => {
                     println!("{}", rep.to_json_line());
                     0

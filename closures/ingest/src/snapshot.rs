@@ -1222,19 +1222,24 @@ impl SnapshotStore {
         Ok(store)
     }
 
-    fn open_admission_lock(&self) -> Result<fs::File, SnapshotRefusal> {
-        let invalid = || SnapshotRefusal::manifest_corrupt(
-            None, "snapshot admission lock is invalid or inaccessible",
-        );
+    fn invalid_admission_lock() -> SnapshotRefusal {
+        SnapshotRefusal::manifest_corrupt(
+            None,
+            "snapshot admission lock is invalid or inaccessible",
+        )
+    }
+
+    fn admission_lock_path(&self) -> Result<PathBuf, SnapshotRefusal> {
         let path = self.root.join("snapshot-admission.lock");
         match fs::symlink_metadata(&path) {
-            Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
-                return Err(invalid());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(invalid()),
+            Ok(metadata) if metadata.is_file() => Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
+            _ => Err(Self::invalid_admission_lock()),
         }
+    }
+
+    fn open_admission_lock(&self) -> Result<fs::File, SnapshotRefusal> {
+        let path = self.admission_lock_path()?;
         let mut options = fs::OpenOptions::new();
         options.create(true).truncate(false).read(true).write(true);
         #[cfg(unix)]
@@ -1242,7 +1247,9 @@ impl SnapshotStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let lock = options.open(path).map_err(|_| invalid())?;
+        let lock = options
+            .open(path)
+            .map_err(|_| Self::invalid_admission_lock())?;
         self.validate_admission_lock(&lock)?;
         Ok(lock)
     }
@@ -1630,6 +1637,48 @@ impl SnapshotStore {
         Ok(state)
     }
 
+    /// Verify a crossing in an existing store without initializing a writer.
+    /// Frozen captures can omit the admission lock and empty directories.
+    /// The producer must be pinned independently of the submitted manifest.
+    pub fn verify_manifest(
+        root: &Path,
+        manifest_path: &Path,
+        catalog: &SourceCatalog,
+        expected_producer: Digest32,
+    ) -> Result<VerifyCrossingReport, SnapshotRefusal> {
+        snapshot_directory(root, false)?;
+        // Keep the writer's path checks for entries that do exist. Inspect
+        // cas before cas/blake3 so we never descend through a linked store.
+        for name in ["cas", "cas/blake3", "manifests", "quarantine", ".pending"] {
+            let path = root.join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err(SnapshotRefusal::manifest_corrupt(
+                        None,
+                        format!(
+                            "snapshot directory is invalid or inaccessible: {}",
+                            path.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        let store = Self {
+            root: root.to_path_buf(),
+        };
+        store.admission_lock_path()?;
+        let raw = fs::read_to_string(manifest_path).map_err(|e| {
+            SnapshotRefusal::manifest_corrupt(
+                None,
+                format!("read {}: {e}", manifest_path.display()),
+            )
+        })?;
+        let crossing = CrossingManifest::from_jsonl(&raw)?;
+        store.verify_crossing_from(&crossing, Some(catalog), expected_producer)
+    }
+
     /// Re-derive and verify every CAS BLAKE3 + content SHA-256 digest for every non-Missing row
     /// inside a `CrossingManifest` (`FMT-CROSS-1`).
     pub fn verify_crossing(
@@ -1674,12 +1723,25 @@ impl SnapshotStore {
     /// Read the CAS blob a manifest row points at, refusing `251` if it is unreadable.
     pub fn read_cas_blob(&self, manifest: &SourceManifest) -> Result<Vec<u8>, SnapshotRefusal> {
         let cas_path = self.cas_blob_path(manifest.cas_blake3);
-        fs::read(&cas_path).map_err(|e| {
+        if let Some(parent) = cas_path.parent() {
+            snapshot_directory(parent, false)?;
+        }
+        let unreadable = |e: std::io::Error| {
             SnapshotRefusal::manifest_corrupt(
                 Some(manifest.source_id.clone()),
                 format!("CAS blob missing at {}: {e}", cas_path.display()),
             )
-        })
+        };
+        if !fs::symlink_metadata(&cas_path)
+            .map_err(unreadable)?
+            .is_file()
+        {
+            return Err(SnapshotRefusal::manifest_corrupt(
+                Some(manifest.source_id.clone()),
+                format!("CAS blob is not a regular file at {}", cas_path.display()),
+            ));
+        }
+        fs::read(&cas_path).map_err(unreadable)
     }
 }
 
@@ -3674,6 +3736,84 @@ mod tests {
         assert_eq!(admission.admit_snapshot(&manifest, Some(payload), None, false).unwrap_err().code_num, 251);
         assert!(store.load_history().unwrap().is_empty());
         assert!(!store.cas_blob_path(manifest.cas_blake3).exists());
+    }
+
+    #[test]
+    fn verification_does_not_initialize_a_store_or_accept_invalid_writer_paths() {
+        let tmp = TempDir::new("verify-existing");
+        let writer = tmp.0.join("writer");
+        let (crossing, manifest) =
+            run_fixture_snapshot_set(&writer, &live_sources_path(), false).unwrap();
+        let catalog = SourceCatalog::load_from_path(&live_sources_path()).unwrap();
+        let producer = crate::producer::closure_digest();
+        let verify =
+            |root: &Path| SnapshotStore::verify_manifest(root, &manifest, &catalog, producer);
+        assert_eq!(verify(&writer).unwrap().verified_blobs, 4);
+
+        let archive = tmp.0.join("archive");
+        assert_eq!(verify(&archive).unwrap_err().code_num, 251);
+        assert!(!archive.exists());
+        fs::create_dir(&archive).unwrap();
+        assert_eq!(verify(&archive).unwrap_err().code_num, 251);
+        assert_eq!(fs::read_dir(&archive).unwrap().count(), 0);
+
+        let source = SnapshotStore::open(&writer).unwrap();
+        for row in &crossing.manifests {
+            if !row.capture_status.is_missing() {
+                let blob = source.cas_blob_path(row.cas_blake3);
+                let copy = archive.join(blob.strip_prefix(&writer).unwrap());
+                fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                fs::copy(blob, copy).unwrap();
+            }
+        }
+        assert_eq!(verify(&archive).unwrap(), verify(&writer).unwrap());
+        assert_eq!(fs::read_dir(&archive).unwrap().count(), 1);
+        fs::create_dir(archive.join("snapshot-admission.lock")).unwrap();
+        assert_eq!(verify(&archive).unwrap_err().code_num, 251);
+        assert_eq!(fs::read_dir(&archive).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verification_refuses_redirected_store_entries_and_linked_cas_bytes() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = TempDir::new("verify-archive-links");
+        let writer = tmp.0.join("writer");
+        let (crossing, manifest) =
+            run_fixture_snapshot_set(&writer, &live_sources_path(), false).unwrap();
+        let catalog = SourceCatalog::load_from_path(&live_sources_path()).unwrap();
+        let producer = crate::producer::closure_digest();
+        let verify =
+            |root: &Path| SnapshotStore::verify_manifest(root, &manifest, &catalog, producer);
+        let linked = tmp.0.join("linked");
+        symlink(&writer, &linked).unwrap();
+        assert_eq!(verify(&linked).unwrap_err().code_num, 251);
+        let archive = tmp.0.join("archive");
+        fs::create_dir(&archive).unwrap();
+        symlink(writer.join("cas"), archive.join("cas")).unwrap();
+        assert_eq!(verify(&archive).unwrap_err().code_num, 251);
+
+        let row = crossing
+            .manifests
+            .iter()
+            .find(|m| !m.capture_status.is_missing())
+            .unwrap();
+        let source = SnapshotStore::open(&writer).unwrap();
+        let original = source.cas_blob_path(row.cas_blake3);
+        for shard in [false, true] {
+            let store =
+                SnapshotStore::open(tmp.0.join(if shard { "shard" } else { "blob" })).unwrap();
+            let path = store.cas_blob_path(row.cas_blake3);
+            if shard {
+                symlink(original.parent().unwrap(), path.parent().unwrap()).unwrap();
+            } else {
+                fs::create_dir(path.parent().unwrap()).unwrap();
+                symlink(&original, &path).unwrap();
+            }
+            assert_eq!(fs::read(&path).unwrap(), source.read_cas_blob(row).unwrap());
+            assert_eq!(store.read_cas_blob(row).unwrap_err().code_num, 251);
+        }
     }
 
     #[test]
