@@ -148,8 +148,13 @@ try {
   const listed = replies.first().getByRole("button", { name: "fdcare case show C-1-1003", exact: true }).first();
   const command = await listed.getAttribute("data-run");
   assert(command && command.includes("--world sim:W-night --limit 16 --cursor cu1:"));
+  const checkHolds = async (reply: Locator) => {
+    const text = await reply.locator("pre").innerText();
+    assert.match(text, /D-77 identity_mismatch \(clears on DiscrepancyClosed\)/);
+    assert.match(text, /TAG-U-1003 identity_token_mismatch \(clears on IdentityVerified\(stage 2\)\)/);
+  };
   const heldCase = await readReply(listed, 0);
-  assert.match(await heldCase.locator("pre").innerText(), /D-77 identity_mismatch/);
+  await checkHolds(heldCase);
   await move("release-1001", "1001 leaves in Sim.");
   await bays(2);
   assert.equal(await audit.locator(".finding.idle").count(), 1);
@@ -216,7 +221,7 @@ try {
     assert.deepEqual(await accepted(), before);
     await bays(3);
     assert.equal(await heads(), anchor);
-    assert.match(await (await readReply(pageLink, 0)).locator("pre").innerText(), /D-77 identity_mismatch/);
+    await checkHolds(await readReply(pageLink, 0));
   };
   await move("cool-1004", "1004 is in the cooler.");
   const morning = await storedDigest();
@@ -396,7 +401,7 @@ try {
   assert.equal(await auditCount(), 72);
   assert.equal(await listed.getAttribute("data-run"), command);
   const retried = await readReply(listed, 0);
-  assert.match(await retried.locator("pre").innerText(), /D-77 identity_mismatch/);
+  await checkHolds(retried);
   console.log("Printed case link recovered after company download failure");
   const originalLink = await shift.locator("[data-link-out]").innerText();
   const shiftClock = shift.locator(".shift-at");

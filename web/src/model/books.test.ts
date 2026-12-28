@@ -10,10 +10,15 @@ import { company, night } from "../kernel";
 const registry = (name: string) => Bun.TOML.parse(readFileSync(join(repoRoot, "registries", `${name}.toml`), "utf8")) as Row;
 /** The words after `fdcare` in the example the command directory prints. */
 const example = (name: string) => need(verbs.find((v) => v.active && v.name === name), `an active ${name}`).example.split(" ").slice(1);
-const data = (r: Run) => {
-  expect(r.code).toBe(0);
-  return JSON.parse(r.out).data as Row;
+const envelope = (r: Run, command: string, code = 0) => {
+  expect(r.code, command).toBe(code);
+  try {
+    return JSON.parse(r.out) as Row;
+  } catch (cause) {
+    throw new Error(`Expected a JSON envelope from fdcare ${command}`, { cause });
+  }
 };
+const data = (r: Run) => envelope(r, "--json").data as Row;
 const caseLinks = (html: string) => Array.from(html.matchAll(/data-run="(case show [^"]+)"/g), (m) => m[1]!);
 
 describe("the books", () => {
@@ -58,6 +63,7 @@ describe("the books", () => {
     const original = follow(page);
     expect(original.code).toBe(0);
     expect(original.out).toContain("D-77 identity_mismatch");
+    expect(original.out).toContain("TAG-U-1003 identity_token_mismatch");
     expect(c.move("release-1003")).toMatchObject({ ok: false, code: 129 });
     expect(follow(page).out).toBe(original.out);
     expect(ledger()).toEqual(before);
@@ -84,15 +90,8 @@ describe("the books", () => {
   }, 60_000);
   test("the latest accepted instant governs the case, board and queue even after an earlier signature", () => {
     const c = company();
-    const read = (command: string, code = 0, source = c) => {
-      const r = source.fdcare([...command.split(" "), "--json"]);
-      expect(r.code, command).toBe(code);
-      try {
-        return JSON.parse(r.out) as Row;
-      } catch (cause) {
-        throw new Error(`Expected a JSON envelope from fdcare ${command}`, { cause });
-      }
-    };
+    const read = (command: string, code = 0, source = c) =>
+      envelope(source.fdcare([...command.split(" "), "--json"]), command, code);
     const morning = "2026-12-02T12:00:00Z";
     const tomorrow = "2026-12-03T13:00:00Z";
     const original = read("ledger verify").anchor;
@@ -186,6 +185,69 @@ describe("the books", () => {
     const otherPage = page.replace("--limit 16", "--limit 7").replace(/:\d+:0$/, ":1796212800000001us:7");
     expect(caseLinks(show(otherPage))).toEqual([otherPage.replace("fdcare ", "").replace(" --json", "")]);
   }, 60_000);
+  test("the case, board and triage keep the tag check separate from the identity review", () => {
+    const c = company();
+    const read = (args: string[]) => {
+      const answer = envelope(c.fdcare(args), args.join(" "));
+      expect(answer.world).toMatchObject({ kind: "sim", instance: "W-night", tenant: "operator-night" });
+      return answer;
+    };
+    const verify = () => read(["ledger", "verify", "--json"]).data;
+    const before = verify();
+    expect(before.verified).toBe(true);
+    const id = "C-1-1003";
+    const shown = read(["case", "show", id, "--json"]);
+    expect(shown.data.custody.units).toHaveLength(1);
+    expect(shown.data.custody.units[0]).toMatchObject({
+      unit: "U-1003", state: "InCustody", bay: "B-3", stage2_identity_act_recorded: false,
+      observations: "1", observation_mismatches: "1",
+    });
+    const report = { id: "D-77", predicate: "identity_mismatch", clears_on: "DiscrepancyClosed" };
+    const scan = { id: "TAG-U-1003", predicate: "identity_token_mismatch", clears_on: "IdentityVerified(stage 2)" };
+    expect(shown.holds).toHaveLength(2);
+    expect(shown.holds).toContainEqual({ ...report, kind: "identity_discrepancy" });
+    expect(shown.holds).toContainEqual({ ...scan, kind: "interlock" });
+
+    const board = read(["case", "board", "--json"]);
+    const cases = board.data.board.cases as Row[];
+    const row = need(cases.find((r) => r.case === id), id);
+    expect(Number(row.interlock_count)).toBe(2);
+    expect(row.interlocks).toHaveLength(2);
+    for (const hold of [scan, report]) expect(row.interlocks).toContainEqual(hold);
+    for (const hold of shown.holds) expect(board.holds).toContainEqual(hold);
+
+    // Triage spans the world. Its custody evidence and its case links must agree with this ledger.
+    const triage = envelope(c.fdcare(["triage", "--focus", "custody", "--json"]), "triage", 4);
+    expect(triage.world).toMatchObject({ kind: "sim", instance: "W-night", tenant: null });
+    expect(triage.status).toBe("degraded");
+    const evidence = triage.data.context.custody_snapshot;
+    const view = read(["ops", "snapshot", "--json"]).data.snapshot;
+    expect(evidence.state_digest).toBe(view.state_digest);
+    expect(evidence.projection_digest).toBe(view.projection_digest);
+    expect(evidence.heads).toHaveLength(6);
+    expect(board.anchor.heads).toEqual(shown.anchor.heads);
+    for (const { cell, seq, digest } of shown.anchor.heads)
+      expect(evidence.heads).toContainEqual({ cell, seq: String(seq), digest });
+    const tiers = triage.data.next_actions as Row[];
+    const source = tiers.flatMap((tier) => tier.sources as Row[]).find((s) => s.id === "identity_discrepancies");
+    expect(source).toMatchObject({ state: "live", items_count: "2" });
+    const items = tiers.flatMap((tier) => tier.items as Row[]);
+    for (const hold of [scan, report]) {
+      const alert = need(items.find((item) => item.id === hold.id), hold.id);
+      expect(alert.source).toBe("identity_discrepancies");
+      if (hold === scan) expect(alert.why).toContain("FDCARE-REF-121");
+      const args = alert.command.split(" ") as string[];
+      expect(args.slice(0, 4)).toEqual(["fdcare", "case", "show", id]);
+      expect(args).toContain("--cursor");
+      const linked = read(args.slice(1));
+      expect(linked.anchor.heads).toEqual(shown.anchor.heads);
+      expect(linked.holds).toEqual(shown.holds);
+      expect(linked.data.custody.units).toEqual(shown.data.custody.units);
+    }
+    expect(c.move("release-1003")).toMatchObject({ ok: false, code: 129 });
+    expect(verify()).toEqual(before);
+  }, 60_000);
+
   test("the packaged command line was compiled from the commands and refusals this site lists", () => {
     const { versions } = data(company().fdcare(["capabilities", "--json"])).capabilities;
     const listed = [registry("verbs").meta.digest, registry("refusals").meta.digest];
