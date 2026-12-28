@@ -53,7 +53,7 @@ export const render = () =>
   section({
     id: "preneed",
     title: "What comes back when *a buyer cancels*?",
-    kicker: "In this synthetic Texas example the seller keeps part of each payment, up to a cap. The rest goes to trust. If the buyer cancels in the first year and the trust holds less than the refund floor, the seller makes up the difference.",
+    kicker: "In this synthetic Texas example the seller holds back part of each payment, up to a cap, and deposits the rest in trust within 30 days. When the buyer cancels, only half the earnings go toward the refund. In the first year the seller covers any gap between that payout and 90% of payments.",
     body: figure({
       name: "preneed",
       todo: "Change the contract",

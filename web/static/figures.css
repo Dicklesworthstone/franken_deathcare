@@ -1127,6 +1127,7 @@ mark {
   }
   .sankey .m {
     left: calc((100% - 6.2rem) * 0.46);
+    right: 6.2rem;
   }
   .sankey .r {
     left: calc(100% - 5.7rem);

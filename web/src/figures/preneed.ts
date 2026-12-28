@@ -41,32 +41,46 @@ function ribbon(a: Box, b: Box, from: number, to: number, size: number, tone: st
 
 export function view(s: State, r: Answer) {
   const earned = s.earnings * 100;
-  const why = {
-    "first-year": r.fromSeller
-      ? "The first-year floor is 90% of what was paid. The trust holds less than that, so the seller makes up the rest."
-      : "The trust already holds at least 90% of what was paid.",
-    standard: "The buyer gets back what was deposited and half of what it earned.",
-    seller: "The seller asked for the cancellation, so the buyer gets back everything paid and everything earned.",
-  }[s.cancel];
-
-  // Heights are shares of a 100-unit picture; the most money there is takes 62 of them.
-  const scale = 62 / (r.paid + earned);
-  const h = (v: number) => v * scale;
   const inTrust = r.deposited + earned;
+  const left = r.retained - r.fromSeller;
+  const stays = inTrust - r.fromTrust;
+  // Only the buyer's share of earnings goes toward the first-year floor.
+  // Take it from the actual payout so the kernel owns the split and rounding.
+  const share = r.fromTrust - r.deposited;
+  const source = !earned ? "from deposits" : share === earned
+    ? `including all ${dollars(share)} in earnings`
+    : `including ${dollars(share)} of the ${dollars(earned)} earned`;
+  const payout = `The trust pays ${dollars(r.fromTrust)} ${source}.`;
+  const why = payout + " " + {
+    "first-year": r.fromSeller
+      ? `The seller adds ${dollars(r.fromSeller)} to reach the first-year minimum of ${dollars(r.refund)} (90% of payments).`
+      : "That covers the first-year minimum of 90% of payments. The seller pays nothing toward the refund.",
+    standard: "After the first year, the buyer receives the deposits and half the earnings.",
+    seller: `The seller requested cancellation and returns the ${dollars(r.fromSeller)} held back. The buyer gets every payment and all earnings.`,
+  }[s.cancel];
+  const description = `${dollars(r.paid)} paid. The seller initially held back ${dollars(r.retained)} and deposited ${dollars(r.deposited)}. With ${dollars(earned)} in earnings, the trust balance is ${dollars(inTrust)}. The refund is ${dollars(r.refund)}. The trust pays ${dollars(r.fromTrust)} and the seller pays ${dollars(r.fromSeller)}. The seller retains ${dollars(left)} of the payments. Earnings outside the refund total ${dollars(stays)}.`;
+
+  // Center each stack. At most three destinations share 52 units of flow
+  // and two 14-unit label gaps. Leave room for the last label on a phone.
+  const gap = 14;
+  const scale = 52 / (r.paid + earned);
+  const h = (v: number) => v * scale;
   const paid: Box = { x: 0, top: 22, size: h(r.paid) };
+  const earnings: Box = { x: 0, top: paid.top + paid.size + gap, size: h(earned) };
   const seller: Box = { x: 46, top: 15, size: h(r.retained) };
   const trust: Box = { x: 46, top: 15 + seller.size + 19, size: h(inTrust) };
-  const refund: Box = { x: 98.4, top: 15, size: h(r.refund) };
-  const left = Math.max(0, r.retained - r.fromSeller);
-  const stays = inTrust - r.fromTrust;
-  const kept: Box = { x: 98.4, top: refund.top + refund.size + 17, size: h(left) };
-  const rest: Box = { x: 98.4, top: kept.top + (left ? kept.size + 15 : 0), size: h(stays) };
+  const gaps = Number(left > 0) + Number(stays > 0);
+  const refund: Box = { x: 98.4, top: 20 - gaps * gap / 2, size: h(r.refund) };
+  const kept: Box = { x: 98.4, top: refund.top + refund.size + gap, size: h(left) };
+  const rest: Box = { x: 98.4, top: kept.top + (left ? kept.size + gap : 0), size: h(stays) };
   const box = (b: Box, tone: string) => (b.size > 0 ? `<rect class="${tone}" x="${b.x}" y="${b.top}" width="1.6" height="${b.size}" rx=".4"/>` : "");
   const label = (b: Box, at: "l" | "m" | "r", name: string, value: number, tone: string) => `<p class="${at} ${tone}" style="top:${b.top}%"><span>${name}</span><b>${dollars(value)}</b></p>`;
-  return `<div class="sankey"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${dollars(r.paid)} paid. The seller keeps ${dollars(r.retained)} and ${dollars(r.deposited)} goes to trust. The refund is ${dollars(r.refund)}: ${dollars(r.fromTrust)} from the trust and ${dollars(r.fromSeller)} from the seller.">
-${ribbon(paid, seller, 0, 0, seller.size, "keep")}${ribbon(paid, trust, seller.size, 0, h(r.deposited), "trust")}${ribbon(seller, refund, 0, 0, h(r.fromSeller), "keep back")}${ribbon(trust, refund, 0, h(r.fromSeller), h(r.fromTrust), "trust back")}${left ? ribbon(seller, kept, h(r.fromSeller), 0, kept.size, "keep rest") : ""}${ribbon(trust, rest, h(r.fromTrust), 0, rest.size, "trust rest")}
-${box(paid, "paid")}${box(seller, "keep")}${box(trust, "trust")}${box(refund, "refund")}${box(kept, "keep")}${box(rest, "trust")}</svg>
-${label(paid, "l", "Paid so far", r.paid, "")}${label(seller, "m", "Seller keeps", r.retained, "keep")}${label(trust, "m", earned ? "In trust, with earnings" : "To trust in 30 days", inTrust, "trust")}${label(refund, "r", "Refund on canceling", r.refund, "refund")}${left ? label(kept, "r", "Left with the seller", left, "keep") : ""}${stays > 0 ? label(rest, "r", "Left in the trust", stays, "trust") : ""}</div>
+  return `<div class="sankey"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${description}">
+${ribbon(paid, seller, 0, 0, seller.size, "keep")}${ribbon(paid, trust, seller.size, 0, h(r.deposited), "trust")}${ribbon(earnings, trust, 0, h(r.deposited), earnings.size, "trust")}
+${ribbon(seller, refund, 0, 0, h(r.fromSeller), "keep back")}${ribbon(trust, refund, 0, h(r.fromSeller), h(r.fromTrust), "trust back")}${left ? ribbon(seller, kept, h(r.fromSeller), 0, kept.size, "keep rest") : ""}${ribbon(trust, rest, h(r.fromTrust), 0, rest.size, "trust rest")}
+${box(paid, "paid")}${box(earnings, "trust")}${box(seller, "keep")}${box(trust, "trust")}${box(refund, "refund")}${box(kept, "keep")}${box(rest, "trust")}</svg>
+${label(paid, "l", "Paid so far", r.paid, "")}${earned ? label(earnings, "l", "Earnings", earned, "trust") : ""}
+${label(seller, "m", "Held back", r.retained, "keep")}${label(trust, "m", "Trust balance", inTrust, "trust")}${label(refund, "r", "Refund", r.refund, "refund")}${left ? label(kept, "r", "Seller retains", left, "keep") : ""}${stays > 0 ? label(rest, "r", "Other earnings", stays, "trust") : ""}</div>
 <p class="flow-why">${why}</p><p class="flow-proof"><span>Digest of this calculation</span><code>${r.digest.slice(0, 16)}…${r.digest.slice(-8)}</code></p>`;
 }
 
