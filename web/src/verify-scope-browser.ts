@@ -155,6 +155,22 @@ try {
   };
   const heldCase = await readReply(listed, 0);
   await checkHolds(heldCase);
+  const prompt = terminal.locator("form input");
+  const submit = terminal.locator("form button");
+  const nextPage = (reply: Locator) => reply.getByRole("button", { name: "Next page", exact: true });
+  await prompt.fill("case board --focus custody --limit 1");
+  const board = await readReply(submit, 0);
+  const pageCommand = await nextPage(board).getAttribute("data-run");
+  assert(pageCommand && pageCommand.startsWith("case board --focus custody --world sim:W-night --limit 1 --cursor cu1:"));
+  const second = await readReply(nextPage(board), 0);
+  assert.notEqual(await nextPage(second).getAttribute("data-run"), pageCommand);
+  const lastPage = await readReply(nextPage(second), 0);
+  assert.equal(await nextPage(lastPage).count(), 0);
+  const rows = await Promise.all([board, second, lastPage].map((reply) => reply.locator("pre").innerText()));
+  const heldRow = rows.flatMap((text) => text.split("\n")).find((line) => line.startsWith("C-1-1003 "));
+  assert(heldRow);
+  assert.match(heldRow, /hold: D-77 identity_mismatch/);
+  assert.match(heldRow, /hold: TAG-U-1003 identity_token_mismatch/);
   await move("release-1001", "1001 leaves in Sim.");
   await bays(2);
   assert.equal(await audit.locator(".finding.idle").count(), 1);
@@ -162,7 +178,6 @@ try {
   // the ledger changes must refuse, including when recalled with ArrowUp.
   const stale = await readReply(listed, 2);
   assert.match(await stale.locator("pre").innerText(), /FDCARE-REF-346.*stale custody cursor/s);
-  const prompt = terminal.locator("form input");
   await prompt.press("ArrowUp");
   assert.equal(await prompt.inputValue(), command);
   await page.setViewportSize({ width: 375, height: 950 });
@@ -177,12 +192,127 @@ try {
     return screen.scrollWidth === screen.clientWidth && button.top >= bounds.top && button.bottom <= bounds.bottom;
   }), "The current-case button must fit inside the mobile terminal");
   const current = await readReply(refresh, 0);
-  assert.match(await current.locator("pre").innerText(), /D-77 identity_mismatch/);
+  await checkHolds(current);
   const refreshed = await readReply(terminal.locator('.term-starts [data-run="next"]'), 4);
   const fresh = refreshed.getByRole("button", { name: "fdcare case show C-1-1003", exact: true }).first();
   assert.notEqual(await fresh.getAttribute("data-run"), command);
   const linked = await readReply(fresh, 0);
   assert.equal(await linked.locator("pre").innerText(), await current.locator("pre").innerText());
+  const expired = await readReply(nextPage(board), 2);
+  assert.match(await expired.locator("pre").innerText(), /FDCARE-REF-346.*stale custody cursor/s);
+  await prompt.press("ArrowUp");
+  assert.equal(await prompt.inputValue(), pageCommand);
+  const restart = expired.getByRole("button", { name: "Read the first page again" });
+  assert.equal(await restart.getAttribute("data-run"), "case board --focus custody --world sim:W-night --limit 1");
+  const firstPage = await readReply(restart, 0);
+  const newPage = await nextPage(firstPage).getAttribute("data-run");
+  assert(newPage && newPage !== pageCommand);
+  const screen = terminal.locator("[data-screen]");
+  assert(await screen.evaluate((el) => el.scrollWidth === el.clientWidth));
+  const touchTarget = async (action: Locator) => assert(await action.evaluate((button) => {
+    const screen = button.closest("[data-screen]")?.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return screen && rect.width >= 44 && rect.height >= 44
+      && rect.top >= screen.top && rect.bottom <= screen.bottom
+      && rect.left >= screen.left && rect.right <= screen.right;
+  }), `Expected a visible 44px touch target in the mobile terminal for ${await action.innerText()}`);
+  const touchPage = (reply: Locator) => touchTarget(nextPage(reply));
+  await touchPage(firstPage);
+  const flags = firstPage.locator(".term-flag");
+  assert.deepEqual(await flags.allTextContents(), ["--focus", "--world", "--limit"]);
+  assert(await flags.evaluateAll((flags) => flags.every((flag) => {
+    const range = document.createRange();
+    range.selectNodeContents(flag);
+    return range.getClientRects().length === 1;
+  })), "Each flag fits on one line");
+  await snap("board-pages-mobile", terminal, 375);
+  await readReply(nextPage(firstPage), 0);
+
+  const selected = "--limit=1 --focus=custody -- case board";
+  const typed = "--cursor=" + pageCommand.split(" --cursor ")[1] + " " + selected;
+  await prompt.fill(typed);
+  const oldPage = await readReply(submit, 2);
+  assert.equal(await nextPage(oldPage).count(), 0);
+  await prompt.press("ArrowUp");
+  assert.equal(await prompt.inputValue(), typed);
+  const retry = oldPage.getByRole("button", { name: "Read the first page again" });
+  assert.equal(await retry.getAttribute("data-run"), selected);
+  const same = await readReply(retry, 0);
+  assert.equal(await nextPage(same).getAttribute("data-run"), newPage);
+  assert.deepEqual(await same.locator(".term-flag").allTextContents(), ["--limit", "--focus"]);
+  await touchPage(same);
+  await readReply(nextPage(same), 0);
+
+  // Explicit JSON stays copyable, including the entire cursor. The snapshot
+  // can also suggest a case, which must not become our second page.
+  const snapshot = async (action: Locator) => {
+    const count = await replies.count();
+    await action.click();
+    const reply = replies.nth(count);
+    await reply.locator(".term-meta").waitFor();
+    assert.equal(await reply.locator(".term-meta b").innerText(), "exit 0");
+    assert.equal(await reply.locator("pre button").count(), 0);
+    const frame = JSON.parse(await reply.locator("pre").innerText());
+    assert.equal(frame.verb, "ops snapshot");
+    assert.equal(await nextPage(reply).getAttribute("data-run"),
+      "ops snapshot --world sim:W-night --json --limit 1 --cursor " + frame.page.next_cursor);
+    assert(await screen.evaluate((el) => el.scrollWidth === el.clientWidth));
+    return { reply, page: frame.page };
+  };
+  await prompt.fill("ops snapshot --limit 1 --json");
+  const one = await snapshot(submit);
+  const two = await snapshot(nextPage(one.reply));
+  assert.equal(two.page.cursor, one.page.next_cursor);
+  console.log("Custody pages, stale selection recovery and copyable JSON snapshot navigation passed at 375px");
+  await prompt.fill("capabilities");
+  const directory = await readReply(submit, 0);
+  await touchPage(directory);
+  assert.equal(await nextPage(directory).getAttribute("data-run"), "capabilities --cursor 50 --limit 50 --world sim:W-night");
+  const catalog = await readReply(nextPage(directory), 0);
+  const listing = await catalog.locator("pre").innerText();
+  assert.match(listing, /forecast due \[available\]/);
+  assert.match(listing, /FDCARE-REF-100/);
+  await snap("directory-mobile", terminal, 375);
+  await prompt.fill("ask list --repo frankensim --json");
+  const requests = await readReply(submit, 0);
+  await touchPage(requests);
+  const firstRequests = JSON.parse(await requests.locator("pre").innerText());
+  assert.equal(firstRequests.data.ask.asks.length, 24);
+  assert.equal(await nextPage(requests).getAttribute("data-run"),
+    "ask list --repo frankensim --limit 50 --cursor " + firstRequests.page.next_cursor + " --world sim:W-night --json");
+  const rest = await readReply(nextPage(requests), 0);
+  const remaining = JSON.parse(await rest.locator("pre").innerText());
+  assert.equal(remaining.page.cursor, firstRequests.page.next_cursor);
+  assert.equal(remaining.data.ask.repo, "frankensim");
+  assert.deepEqual(remaining.data.ask.asks.map((a: { id: string }) => a.id), ["UA-FSIM-25a", "UA-FSIM-25b", "UA-FSIM-26", "UA-FSIM-27"]);
+  assert.equal(await nextPage(rest).count(), 0);
+  await prompt.fill("--json --repo=frankensim --world=sim:W-night --limit=50 -- ask list");
+  const alternate = await readReply(submit, 0);
+  assert.equal(await nextPage(alternate).getAttribute("data-run"), await nextPage(requests).getAttribute("data-run"));
+  const secondSet = await readReply(nextPage(alternate), 0);
+  assert.equal(await secondSet.locator("pre").innerText(), await rest.locator("pre").innerText());
+  await prompt.fill("robot-docs refusals --json");
+  const refusalList = await readReply(submit, 0);
+  await touchPage(refusalList);
+  const firstCodes = JSON.parse(await refusalList.locator("pre").innerText());
+  assert.equal(firstCodes.data.robot_docs.items.length, 30);
+  assert.equal(firstCodes.page.next_cursor, "30");
+  const nextCodes = await nextPage(refusalList).getAttribute("data-run");
+  assert.equal(nextCodes, "robot-docs refusals --cursor 30 --limit 30 --world sim:W-night --json");
+  const moreCodes = await readReply(nextPage(refusalList), 0);
+  const later = JSON.parse(await moreCodes.locator("pre").innerText());
+  assert.equal(later.page.cursor, firstCodes.page.next_cursor);
+  assert.equal(later.data.robot_docs.page_offset, "30");
+  assert.deepEqual(later.data.robot_docs.tombstones, firstCodes.data.robot_docs.tombstones);
+  assert(Number(later.data.robot_docs.items[0].code) > Number(firstCodes.data.robot_docs.items.at(-1).code));
+  const totalCodes = Number(later.data.robot_docs.active_count);
+  await prompt.fill("robot-docs refusals --json --limit=1000 --cursor=" + (totalCodes - 45));
+  const lastCodes = await readReply(submit, 0);
+  assert.equal(JSON.parse(await lastCodes.locator("pre").innerText()).data.robot_docs.items.length, 45);
+  assert.equal(await nextPage(lastCodes).count(), 0);
+  console.log("Refusal catalogue navigation, separate retired codes and the final capped page passed at 375px");
+  assert(await screen.evaluate((el) => el.scrollWidth === el.clientWidth));
+  console.log("Directory and byte-limited request pages passed in text and JSON at 375px");
   await page.setViewportSize({ width: 1360, height: 1024 });
   console.log("Retained case page, stale click, history recall and explicit refresh passed");
   const capacity = async (n: number) => {
@@ -307,9 +437,33 @@ try {
   await audit.locator("[data-check=mend]:enabled").waitFor();
   assert.equal(await audit.locator(".finding.idle").count(), 1);
   await check("verify", false);
+  // The refusal's --cell C is a template. A damaged custody record must
+  // not make the separate case ledger fail its own scoped check.
+  await page.setViewportSize({ width: 375, height: 950 });
+  const explanation = await readReply(terminal.locator('.term-starts [data-run="why 235"]'), 0);
+  assert.match(await explanation.locator("pre").innerText(), /fdcare ledger verify --cell C\b/);
+  assert.equal(await explanation.locator('[data-run="ledger verify"]').count(), 0);
+  const custodyCell = explanation.getByRole("button", { name: "Check custody (CELL-CUST)", exact: true });
+  const caseCell = explanation.getByRole("button", { name: "Check cases (CELL-CASE)", exact: true });
+  assert.equal(await custodyCell.getAttribute("data-run"), "ledger verify --cell CELL-CUST");
+  assert.equal(await caseCell.getAttribute("data-run"), "ledger verify --cell CELL-CASE");
+  await caseCell.scrollIntoViewIfNeeded();
+  await touchTarget(custodyCell);
+  await touchTarget(caseCell);
+  await snap("ledger-cells-mobile", terminal, 375);
+  const onlyCases = await readReply(caseCell, 0);
+  assert.match(await onlyCases.locator("pre").innerText(), /^CELL-CASE\s+verified/);
+  assert.doesNotMatch(await onlyCases.locator("pre").innerText(), /CELL-CUST/);
+  const damagedCustody = await readReply(custodyCell, 8);
+  assert.match(await damagedCustody.locator("pre").innerText(), /FDCARE-REF-235/);
+  assert.equal(await audit.locator(".finding.no").count(), 1);
   await audit.locator("[data-check=mend]").click();
   await audit.locator(".finding.idle").waitFor();
   await check("verify", true);
+  const repaired = await readReply(custodyCell, 0);
+  assert.match(await repaired.locator("pre").innerText(), /^CELL-CUST\s+verified/);
+  assert.doesNotMatch(await repaired.locator("pre").innerText(), /CELL-CASE/);
+  await page.setViewportSize({ width: 1320, height: 900 });
   await page.locator("[data-find]").first().click();
   await page.locator(".finder input").fill("Two stops");
   const hit = page.locator('.finder a[href="#journey"]').first();

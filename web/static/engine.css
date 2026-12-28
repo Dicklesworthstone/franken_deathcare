@@ -2203,6 +2203,11 @@
 .ran .term-line span {
   color: var(--c);
 }
+.ran .term-line .term-flag {
+  display: inline-block;
+  max-width: 100%;
+  color: inherit;
+}
 .ran pre {
   margin-top: 0.5rem;
 }
@@ -2218,6 +2223,16 @@
 }
 .ran button:hover {
   background: color-mix(in srgb, var(--c) 22%, transparent);
+}
+.ran .term-action {
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--c) 9%, transparent);
+  font: 600 0.88rem/1.35 var(--sans);
+  text-decoration: none;
 }
 .term-meta {
   display: flex;
