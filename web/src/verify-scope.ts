@@ -161,7 +161,9 @@ export function verifyExamples(out: string) {
   const full = move("cool-1004", 123);
   move("cool-1004", 123);
   assert.deepEqual(ledger(), original, "A refused retry wrote to the Sim ledger");
-  move("release-1001");
+  const release = move("release-1001");
+  const releasedBooks = p.fdcare(["ledger", "verify", "--json"]);
+  assert(finding("verify", releasedBooks, 0, first, [full, release]).includes("finding yes"));
   const released = occupied(2);
   move("cool-1004");
   const cooled = occupied(3);
@@ -198,6 +200,7 @@ export function verifyExamples(out: string) {
   assert.notEqual(p.fdcare(["ledger", "verify"]).code, 0);
   p.restart();
   assert.deepEqual(p.night.entries, first.entries);
+  assert.deepEqual(p.night.heads, first.heads);
   assert.equal(p.night.cert, first.cert);
   assert.equal(p.night.output, first.output);
   assert.equal(p.night.records, first.records);
@@ -210,6 +213,17 @@ export function verifyExamples(out: string) {
   assert(finding("replay", replay, 0, { ...first, records: first.records + 1 }).includes("finding no"));
   assert.deepEqual(twin.recover(extra), alternative, "A company restart reset the map");
   move("cool-1004", 123);
+  assert.deepEqual(ledger(), original);
+
+  // A countersignature and a release each add one custody record and one
+  // journal record. Neither successful check can stand in for the other.
+  const signature = p.move("countersign-1005");
+  assert(signature.ok);
+  const signedBooks = p.fdcare(["ledger", "verify", "--json"]);
+  assert(finding("verify", signedBooks, 0, p.night, [signature]).includes("finding yes"));
+  assert(finding("verify", signedBooks, 0, first, [release]).includes("finding no"));
+  assert(finding("verify", releasedBooks, 0, p.night, [signature]).includes("finding no"));
+  p.restart();
   assert.deepEqual(ledger(), original);
   assert.deepEqual(verifiedSite(webRoot, out), site);
 

@@ -1,6 +1,11 @@
 /** A practice company in memory: the project's own ledger and command line, with one night of events already committed. */
 import { Disk, run, type Run } from "./wasi";
 
+interface Head {
+  seq: string;
+  digest: string;
+}
+
 /** One line from the engine: an event it committed, or a move it refused. */
 export interface Entry {
   id: string;
@@ -12,9 +17,12 @@ export interface Entry {
   digest?: string;
   code?: number;
   detail?: string;
+  /** Only a subsequent, accepted move carries a change to the night's heads. */
+  commit?: { previousJournal: string; cell: Head; journal: Head };
 }
 export interface Night {
   entries: Entry[];
+  heads: Record<string, Head>;
   /** The replay certificate: its digest, how many records it covers, and the digest a replay must produce. */
   cert: string;
   records: number;
@@ -47,6 +55,37 @@ const ENV = {
 };
 const last = <T>(out: string) => JSON.parse(out.trimEnd().split("\n").at(-1)!) as T;
 
+// Read the public positions written by the company, before any audit reply.
+// The CLI remains responsible for authenticating the ledger. The view uses
+// these positions only to reject a reply about another shift.
+const cells: [slug: string, tag: number, id: string][] = [
+  ["custody", 1, "CELL-CUST"], ["case", 2, "CELL-CASE"], ["space", 5, "CELL-SPACE"],
+  ["contract", 6, "CELL-CONTRACT"], ["trust", 7, "CELL-TRUST"], ["opj", 14, "CELL-OPJ"],
+];
+function committedHeads(disk: Disk): Record<string, Head> {
+  const heads: Record<string, Head> = {};
+  let partition: string | undefined;
+  for (const [path, size] of disk.list(`${HOME}/ledger`)) {
+    if (!path.endsWith("/head")) continue;
+    const [, root, slug] = /^(.*)\/cells\/([^/]+)\/head$/.exec(path) ?? [];
+    const cell = cells.find(([name]) => name === slug);
+    if (!root || !cell || (partition && root !== partition)) return {};
+    const [, tag, id] = cell;
+    if (heads[id]) return {};
+    partition = root;
+    // FilesystemStore::seal_metadata wraps the 81-byte FMT-LEDGER-1
+    // CommittedHead in a 12-byte FDM1 header and a 32-byte tag.
+    if (size !== 12 + 81 + 32) return {};
+    const bytes = disk.read(path);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (view.getUint32(0) !== 0x46444d31 || view.getBigUint64(4, true) !== 81n || bytes[12] !== tag) return {};
+    const seq = String(view.getBigUint64(12 + 9, true));
+    const digest = Array.from(bytes.subarray(12 + 17, 12 + 49), (b) => b.toString(16).padStart(2, "0")).join("");
+    heads[id] = { seq, digest };
+  }
+  return heads;
+}
+
 export class Practice {
   private disk = new Disk();
   private flipped = new Set<number>();
@@ -76,14 +115,22 @@ export class Practice {
       .split("\n")
       .slice(0, -1)
       .map((l) => JSON.parse(l) as Entry);
-    this.night = { entries, ...last<Pick<Night, "cert" | "records" | "output">>(r.out), ms: r.ms };
+    const certificate = last<Pick<Night, "cert" | "records" | "output">>(r.out);
+    this.night = { entries, ...certificate, heads: committedHeads(this.disk), ms: r.ms };
     this.readAt = entries.reduce(latestAccepted, SIX_AM);
   }
 
   /** Tries a move. The ledger changes only if the engine accepts it. */
   move(id: string): Entry & { ms: number } {
+    const previousJournal = committedHeads(this.disk)["CELL-OPJ"]?.digest;
     const r = this.play(["move", id, HOME]);
     const entry = last<Entry>(r.out);
+    if (entry.ok && previousJournal) {
+      const heads = committedHeads(this.disk);
+      const cell = heads[entry.cell];
+      const journal = heads["CELL-OPJ"];
+      if (cell && journal) entry.commit = { previousJournal, cell, journal };
+    }
     this.readAt = latestAccepted(this.readAt, entry);
     return { ...entry, ms: r.ms };
   }

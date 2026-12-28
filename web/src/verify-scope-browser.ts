@@ -421,6 +421,7 @@ try {
   await bays(2);
   await check("verify", true);
   assert.equal(await auditCount(), 74);
+  const releasedHeads = await heads();
   await move("cool-1004", "1004 is in the cooler.");
   assert.equal(await storedDigest(), morning);
   await check("verify", true);
@@ -485,6 +486,16 @@ try {
   await check("verify", true);
   assert.equal(await auditCount(), 72);
   console.log("The shift and terminal agree at the next-day cut, after the scripted signature and on restart");
+  await move("countersign-1005", "Custody moves in Sim.");
+  await bays(3);
+  await check("verify", true);
+  assert.equal(await auditCount(), 74);
+  assert.notEqual(await heads(), releasedHeads, "Two different custody histories reported the same ledger heads");
+  await shift.locator("[data-restart]").click();
+  await shift.locator(".verdict.idle").waitFor();
+  await check("verify", true);
+  assert.equal(await auditCount(), 72);
+  console.log("The release and countersignature each verified 74 records with different heads");
   await page.setViewportSize({ width: 1360, height: 1024 });
   console.log("Storage receipts preserved the entry, case page and custody and journal heads");
   console.log("Blocked practice views recovered on restart and verified the new custody and journal records");

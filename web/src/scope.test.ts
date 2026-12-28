@@ -11,7 +11,8 @@ import { privateBuild, verifyExamples } from "./verify-scope";
 import { finding } from "./figures/audit";
 import { examples, request as words, view as wording, type Answer as Words } from "./figures/phrases";
 import { bind } from "./client/engine";
-import { company } from "./kernel";
+import { Practice } from "./client/practice";
+import { company, moduleBytes } from "./kernel";
 import { Twin } from "./model/twin";
 import reference from "../data/twin-check.json";
 
@@ -125,6 +126,63 @@ test("the shift and auditor render a read-only preview until the tab opens a rea
   expect(html).not.toContain("These are the real bytes");
 });
 
+test("equal record counts cannot substitute another shift's custody or journal heads", () => {
+  const writer = new WebAssembly.Module(moduleBytes("company"));
+  const reader = new WebAssembly.Module(moduleBytes("fdcare"));
+  const shift = (ids: readonly string[]) => {
+    const p = new Practice(writer);
+    const moves = ids.map((id) => p.move(id));
+    expect(moves.every((move) => move.ok && move.commit)).toBe(true);
+    expect(() => p.fdcare(["ledger", "verify"])).toThrow("isn’t loaded yet");
+    p.install(reader);
+    const reply = p.fdcare(["ledger", "verify", "--json"]);
+    expect(reply.code).toBe(0);
+    const show = (out: string, history = moves) => finding("verify", { ...reply, out }, 0, p.night, history);
+    expect(show(reply.out)).toContain("finding yes");
+    return { night: p.night, moves, out: reply.out, show };
+  };
+  const release = "release-1001";
+  const sign = "countersign-1005";
+  const cool = "cool-1004";
+  type Cell = { cell: string; record_count: string; head_digest: string };
+  type Head = { cell: string; digest: string };
+  const read = (out: string) => {
+    try {
+      return JSON.parse(out) as { data: { cells: Cell[] }; anchor: { heads: Head[] } };
+    } catch (cause) {
+      throw new Error("Expected a JSON ledger verification", { cause });
+    }
+  };
+  const counts = (out: string) => read(out).data.cells.map(({ cell, record_count }) => [cell, record_count]);
+  for (const [left, right] of [
+    [[release], [sign]],
+    [[release, sign], [sign, release]],
+    [[release, cool, sign], [sign, release, cool]],
+  ] as const) {
+    const a = shift(left);
+    const b = shift(right);
+    expect(a.night.cert).toBe(b.night.cert);
+    expect(counts(a.out)).toEqual(counts(b.out));
+    expect(a.show(b.out)).toContain("finding no");
+    expect(b.show(a.out)).toContain("finding no");
+    for (const cell of ["CELL-CUST", "CELL-OPJ"]) {
+      const mixed = read(a.out);
+      const row = mixed.data.cells.find((r) => r.cell === cell);
+      const other = read(b.out).data.cells.find((r) => r.cell === cell);
+      const head = mixed.anchor.heads.find((h) => h.cell === cell);
+      if (!row || !other || !head) throw new Error(`Missing ${cell} in a verified shift`);
+      expect(row.head_digest).not.toBe(other.head_digest);
+      row.head_digest = other.head_digest;
+      head.digest = other.head_digest;
+      expect(a.show(JSON.stringify(mixed))).toContain("finding no");
+    }
+    if (a.moves.length > 1) {
+      const history = [b.moves[0]!, ...a.moves.slice(1)];
+      expect(a.show(a.out, history)).toContain("finding no");
+    }
+  }
+}, 60_000);
+
 test("a clean audit must cover this company and every accepted move exactly once", () => {
   const p = company();
   const verify = () => p.fdcare(["ledger", "verify", "--json"]);
@@ -132,6 +190,13 @@ test("a clean audit must cover this company and every accepted move exactly once
   const verified = (raw: string) => finding("verify", { ...before, out: raw }, 0, p.night);
   expect(verified(before.out)).toContain("finding yes");
   expect(verified("")).toContain("finding no");
+  // A self-consistent answer must still agree with each original writer head.
+  for (const [cell, head] of Object.entries(p.night.heads)) {
+    const other = Object.values(p.night.heads).find((h) => h.digest !== head.digest)!;
+    const changed = before.out.replaceAll(head.digest, other.digest);
+    expect(changed, cell).not.toBe(before.out);
+    expect(verified(changed), cell).toContain("finding no");
+  }
   const changed = (edit: (result: {
     world: { tenant: string };
     refusal: unknown;
@@ -151,11 +216,13 @@ test("a clean audit must cover this company and every accepted move exactly once
   changed((r) => { r.data.cells[0]!.uncommitted_tail_bytes = "1"; });
   const refused = p.move("cool-1004");
   expect(refused.code).toBe(123);
+  expect(refused.commit).toBeUndefined();
   expect(finding("verify", verify(), 0, p.night, [refused])).toContain("finding yes");
   const release = p.move("release-1001");
   expect(release.ok).toBe(true);
   const moves = [refused, release];
   const after = verify();
+  expect(finding("verify", after, 0, p.night, [{ ...release, commit: undefined }])).toContain("finding no");
   expect(finding("verify", before, 0, p.night, moves)).toContain("finding no");
   expect(verified(after.out)).toContain("finding no");
   expect(finding("verify", after, 0, p.night, moves)).toContain("finding yes");
@@ -173,6 +240,9 @@ test("a clean audit must cover this company and every accepted move exactly once
   expect(finding("verify", { ...damaged, err: "Other error: " + damaged.err }, 1, p.night, moves)).toContain("The check failed.");
   p.mend();
   expect(finding("verify", verify(), 0, p.night, moves)).toContain("finding yes");
+  p.restart();
+  expect(verified(before.out)).toContain("finding yes");
+  expect(verified(after.out)).toContain("finding no");
 }, 120_000);
 
 test("the packaged shift changes capacity, observes refusal 120 and returns to its own 72 records", () => {

@@ -25,10 +25,25 @@ function verifiedCells(out: string, original: Night, changes: Entry[]) {
   if (!original.entries.length || original.entries.length * 2 !== original.records ||
       original.entries.some((e) => !e.ok)) return;
   const counts = new Map<string, number>();
-  for (const e of [...original.entries, ...changes]) {
-    if (!e.ok) continue;
+  const count = (e: Entry) => {
     counts.set(e.cell, (counts.get(e.cell) ?? 0) + 1);
     counts.set("CELL-OPJ", (counts.get("CELL-OPJ") ?? 0) + 1);
+  };
+  original.entries.forEach(count);
+  const heads = { ...original.heads };
+  if (Object.keys(heads).length !== counts.size) return;
+  for (const [cell, n] of counts) if (heads[cell]?.seq !== String(n - 1)) return;
+
+  // Two different decisions can leave every count the same. Follow the
+  // writer's journal in order and keep each affected cell's actual head.
+  for (const e of changes) {
+    if (!e.ok) continue;
+    const receipt = e.commit;
+    if (!receipt?.previousJournal || receipt.previousJournal !== heads["CELL-OPJ"]?.digest ||
+        receipt.cell?.seq !== String(counts.get(e.cell)) || receipt.journal?.seq !== String(counts.get("CELL-OPJ"))) return;
+    heads[e.cell] = receipt.cell;
+    heads["CELL-OPJ"] = receipt.journal;
+    count(e);
   }
   try {
     const { verb, status, exit, world, data, anchor, refusal } = JSON.parse(out);
@@ -40,6 +55,7 @@ function verifiedCells(out: string, original: Night, changes: Entry[]) {
     for (const row of data.cells) {
       const n = counts.get(row.cell);
       if (!n || row.record_count !== String(n) || row.head_seq !== String(n - 1) ||
+          row.head_digest !== heads[row.cell]?.digest ||
           row.uncommitted_tail_bytes !== "0" || typeof row.head_digest !== "string" || !/^[0-9a-f]{64}$/.test(row.head_digest) ||
           !anchor.heads.some((h: { cell: string; seq: number; digest: string }) =>
             h.cell === row.cell && h.seq === n - 1 && h.digest === row.head_digest)) return;
