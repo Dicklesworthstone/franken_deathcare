@@ -898,6 +898,80 @@
   color: var(--text);
   font-size: 0.98rem;
 }
+.attempts {
+  grid-column: 1 / -1;
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.attempts summary {
+  padding-block: 0.85rem 0.55rem;
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 650;
+}
+.attempts summary span {
+  display: inline-block;
+  margin-left: 0.6rem;
+  color: var(--soft);
+  font-weight: 450;
+}
+.attempts ol {
+  counter-reset: choice;
+}
+.attempts li {
+  counter-increment: choice;
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  border-bottom: 1px solid var(--line);
+  padding-block: 0.6rem;
+}
+.attempts li::before {
+  content: counter(choice) ".";
+  color: var(--muted);
+}
+.attempts li b {
+  display: block;
+  color: var(--text);
+}
+.attempts li strong {
+  margin-left: auto;
+  color: var(--ok);
+  font: 550 0.8rem/1.5 var(--mono);
+  white-space: nowrap;
+}
+.attempts .no {
+  color: var(--no);
+}
+.attempts p:not(:empty) {
+  max-width: 70ch;
+  margin-block: 0.8rem;
+}
+.attempts [data-rerun] {
+  min-height: 44px;
+}
+.attempts [aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.7;
+}
+@media (max-width: 540px) {
+  .attempts li {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 0.6rem;
+  }
+  .attempts li strong {
+    grid-column: 2;
+    margin-left: 0;
+  }
+  .attempts summary span {
+    display: block;
+    margin: 0.25rem 0 0;
+  }
+}
 .chain {
   display: flex;
   gap: 3px;

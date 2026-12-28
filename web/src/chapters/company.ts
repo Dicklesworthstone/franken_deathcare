@@ -54,7 +54,7 @@ export const render = () =>
   section({
     id: "shift",
     title: "Take the *practice shift*.",
-    kicker: "Try moving 1004 into the full cooler. A refusal leaves the ledger alone. For a release or a receipt, you play back a scripted human decision. This grants no legal authority and signs nothing outside the simulation.",
+    kicker: "Try moving 1004 into the full cooler. A refusal leaves the ledger alone. After a move, open *Your choices* to review your attempts. For a release or a receipt, you play back a scripted human decision. This grants no legal authority and signs nothing outside the simulation.",
     body: figure({
       name: "shift",
       todo: "Pick a move",

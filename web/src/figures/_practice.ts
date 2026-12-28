@@ -1,6 +1,6 @@
 /** The page's one practice company. The figures share it, so a move made in one shows up in the others. */
 import { moduleUrl } from "../client/engine";
-import type { Bytes, Entry, Night } from "../client/practice";
+import type { Bytes, Entry, Night, ShiftReplay } from "../client/practice";
 import type { Run } from "../client/wasi";
 import type { Answer, Ask } from "../client/worker";
 
@@ -102,4 +102,5 @@ function edit(op: "flip" | "mend", ...args: string[]) {
 }
 export const flip = (at: number) => edit("flip", String(at));
 export const mend = () => edit("mend");
+export const replayAttempts = () => call<ShiftReplay>("replayAttempts");
 export const fdcare = (args: string[]) => call<Run>("fdcare", ...args);

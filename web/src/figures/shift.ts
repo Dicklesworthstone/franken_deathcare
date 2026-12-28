@@ -1,7 +1,7 @@
 /** Six in the morning at the practice company: who is where, what the reader can try, and what the engine says back. */
 import { latestAccepted, SIX_AM, type Entry, type Night } from "../client/practice";
-import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, shiftDeadlines, type Move, type Person } from "../model/shift";
-import { fdcare, move, moves, onByteEdit, restart, watchNight } from "./_practice";
+import { BAYS, cellName, clock, explain, happened, matchedReplay, minute, moves as options, NIGHT, people, shiftDeadlines, type Move, type Person } from "../model/shift";
+import { fdcare, move, moves, onByteEdit, replayAttempts, restart, watchNight } from "./_practice";
 import { $, embedded, esc, fmt, reveal, showTook, took } from "./lib";
 
 /** What the registry calls each refusal. */
@@ -90,6 +90,23 @@ export const chain = (entries: Entry[]) =>
 export const link = (e: Entry, i: number) =>
   `<b>${clock(minute(e))}</b><span>${esc(happened[e.id] ?? options.find((m) => m.id === e.id)!.name)}</span><code>#${i + 1} ${short(e.digest!)}</code>`;
 
+/** Refusals belong in the reader's history, never in the accepted chain. */
+function attempts(done: Entry[], prior: number) {
+  if (!done.length) return "";
+  let number = prior;
+  const rows = done.map((entry) => {
+    const option = options.find((m) => m.id === entry.id);
+    const result = entry.ok ? `Recorded #${++number}` : `Refused ${entry.code}`;
+    const outcome = option ? explain(option, entry)[0] : "";
+    return `<li><div><b>${esc(option?.name ?? entry.id)}</b><span>${esc(outcome)}</span></div><strong class="${entry.ok ? "yes" : "no"}">${result}</strong></li>`;
+  });
+  return `<details class="attempts"><summary>Your choices <span>${fmt(done.length)} ${done.length === 1 ? "attempt" : "attempts"} · ${number - prior} recorded · ${done.length - number + prior} refused</span></summary>
+<ol>${rows.join("")}</ol>
+<p>Repeat these choices on a fresh copy of the practice company. Your shift stays as it is. The certificate covers only the original night.</p>
+<button type="button" class="btn sm" data-rerun>Replay my attempts</button>
+<p role="status" data-comparison></p></details>`;
+}
+
 export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes: Codes, chosen?: string, last?: Entry & { ms?: number }) {
   const entries = [...n.entries, ...(done ?? []).filter((e) => e.ok)];
   const now = minute({ at: entries.reduce(latestAccepted, SIX_AM) });
@@ -117,7 +134,7 @@ export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes
     )
     .join("")}</div>
 <div class="shift-out" aria-live="polite">${done ? answer : preview}</div>
-<div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries[selected]!, selected)}</p></div></div>`;
+<div class="shift-chain"><p>Shift history<b>${entries.length} accepted events</b></p>${chain(entries)}<p class="link" data-link-out>${link(entries[selected]!, selected)}</p>${done ? attempts(done, n.entries.length) : ""}</div></div>`;
 }
 
 export default function mount(root: HTMLElement) {
@@ -162,17 +179,54 @@ export default function mount(root: HTMLElement) {
     }
     paintClocks();
   };
-  onByteEdit(refreshClocks);
-  const draw = () => {
+  let comparison = 0;
+  const clearComparison = () => {
+    comparison++;
+    const result = out.querySelector<HTMLElement>("[data-comparison]");
+    if (result) result.textContent = "";
+    const button = out.querySelector<HTMLButtonElement>("[data-rerun]");
+    button?.removeAttribute("aria-disabled");
+  };
+  const compare = async (button: HTMLButtonElement) => {
+    if (!company || busy || button.hasAttribute("aria-disabled")) return;
+    const started = ++comparison;
+    const result = $(out, "[data-comparison]");
+    // Keep keyboard focus on the button as the status is announced.
+    button.setAttribute("aria-disabled", "true");
+    result.textContent = "Replaying your choices on a fresh copy…";
+    try {
+      const replay = await replayAttempts();
+      if (started !== comparison) return;
+      const match = matchedReplay(company, moves, replay);
+      result.textContent = match
+        ? `Every attempt matched. ${match.recorded} recorded, ${match.refused} refused. All ${fmt(match.records)} records agree, including the operation journal.`
+        : "The copy didn’t match this shift’s choices and records.";
+    } catch (error) {
+      if (started === comparison) result.textContent = `Couldn’t replay your attempts. ${error instanceof Error ? error.message : "Try again."}`;
+    } finally {
+      if (started === comparison) button.removeAttribute("aria-disabled");
+    }
+  };
+  onByteEdit(() => {
+    clearComparison();
+    void refreshClocks();
+  });
+  const draw = (receiptOnly = false) => {
     const focus = document.activeElement?.closest<HTMLElement>("[data-move]")?.dataset.move;
     // On a phone the moves swipe sideways, and a redraw shouldn't send them back to the start.
     const along = out.querySelector(".shift-moves")?.scrollLeft ?? 0;
+    const review = out.querySelector<HTMLDetailsElement>(".attempts");
     out.innerHTML = view({ entries }, ready ? moves : undefined, codes, chosen, last);
+    // Looking up an existing receipt changes neither the choices nor
+    // the records. Keep any running comparison attached to its button.
+    if (receiptOnly && review) out.querySelector(".attempts")?.replaceWith(review);
+    else if (review?.open) out.querySelector(".attempts")?.setAttribute("open", "");
     paintClocks();
     $(out, ".shift-moves").scrollLeft = along;
     if (focus) root.querySelector<HTMLElement>(`[data-move="${focus}"]`)?.focus({ preventScroll: true });
   };
   watchNight((n) => {
+    clearComparison();
     if (n !== company) open = false;
     clocks = "";
     company = n;
@@ -190,6 +244,11 @@ export default function mount(root: HTMLElement) {
   });
   out.addEventListener("click", async (event) => {
     const target = event.target as Element;
+    const rerun = target.closest<HTMLButtonElement>("[data-rerun]");
+    if (rerun) {
+      await compare(rerun);
+      return;
+    }
     if (target.closest("[data-deadlines]") && ready) {
       open = !open;
       await refreshClocks();
@@ -206,10 +265,11 @@ export default function mount(root: HTMLElement) {
     if (id === placement(moves)?.id) {
       chosen = id;
       last = undefined;
-      draw();
+      draw(true);
       reveal($(out, ".receipt"));
       return;
     }
+    clearComparison();
     reset.disabled = true;
     busy = true;
     try {
@@ -225,6 +285,7 @@ export default function mount(root: HTMLElement) {
   });
   reset.addEventListener("click", async () => {
     if (busy) return;
+    clearComparison();
     busy = reset.disabled = true;
     chosen = last = undefined;
     try {

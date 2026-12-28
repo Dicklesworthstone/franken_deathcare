@@ -16,6 +16,7 @@ export interface Entry {
   ok: boolean;
   digest?: string;
   code?: number;
+  exit?: number;
   detail?: string;
   /** Only a subsequent, accepted move carries a change to the night's heads. */
   commit?: { previousJournal: string; cell: Head; journal: Head };
@@ -81,6 +82,39 @@ export function shiftCut(original: Night, changes: Entry[], anchor: { heads: { c
   return { heads, counts };
 }
 
+/** Read both the cell receipts and the CLI's verification of the entire shift. */
+export function verifiedCells(out: string, original: Night, changes: Entry[]) {
+  try {
+    const { verb, status, exit, world, data, anchor, refusal } = JSON.parse(out);
+    const cut = shiftCut(original, changes, anchor);
+    if (!cut) return;
+    const { heads, counts } = cut;
+    if (verb !== "ledger verify" || status !== "ok" || exit !== 0 || refusal !== null || world.kind !== "sim" ||
+        world.instance !== "W-night" || world.tenant !== "operator-night" || data.verified !== true ||
+        !Array.isArray(data.cells) || data.cells.length !== counts.size) return;
+    const rows: [string, number][] = [];
+    for (const row of data.cells) {
+      const n = counts.get(row.cell);
+      if (!n || row.record_count !== String(n) || row.head_seq !== String(n - 1) ||
+          row.head_digest !== heads[row.cell]?.digest ||
+          row.uncommitted_tail_bytes !== "0" || typeof row.head_digest !== "string" || !/^[0-9a-f]{64}$/.test(row.head_digest)) return;
+      rows.push([row.cell, n]);
+      counts.delete(row.cell);
+    }
+    return rows;
+  } catch {
+    return;
+  }
+}
+
+/** A private rerun starts at the same night. The night certificate never
+ * grows to cover a visitor's choices. */
+export interface ShiftReplay {
+  night: Night;
+  attempts: Entry[];
+  verified: string;
+}
+
 const ENV = {
   FDCARE_WORLD: "sim:W-night",
   FDCARE_WORLD_CATALOG: `${HOME}/catalog.toml`,
@@ -126,6 +160,7 @@ export class Practice {
   private disk = new Disk();
   private flipped = new Set<number>();
   private readAt = SIX_AM;
+  private readonly choices: string[] = [];
   night!: Night;
 
   constructor(
@@ -145,6 +180,7 @@ export class Practice {
   restart() {
     this.disk = new Disk();
     this.flipped.clear();
+    this.choices.length = 0;
     const r = this.play(["night", HOME]);
     const entries = r.out
       .trimEnd()
@@ -167,8 +203,24 @@ export class Practice {
       const journal = heads["CELL-OPJ"];
       if (cell && journal) entry.commit = { previousJournal, cell, journal };
     }
+    this.choices.push(id);
     this.readAt = latestAccepted(this.readAt, entry);
     return { ...entry, ms: r.ms };
+  }
+
+  /** Reissue only the completed choices on a fresh disk. Compare the
+   * CLI's entire deterministic result, including the operation journal. */
+  replayAttempts(): ShiftReplay {
+    if (!this.choices.length) throw Error("Try a move first.");
+    const verify = (p: Practice) => p.fdcare(["ledger", "verify", "--json"]);
+    const live = verify(this);
+    if (live.code || this.flipped.size) throw Error("Check the books and undo any byte edits before replaying your attempts.");
+
+    const copy = new Practice(this.company, this.cli);
+    const attempts = this.choices.map((id) => copy.move(id));
+    const rebuilt = verify(copy);
+    if (rebuilt.code || rebuilt.out !== live.out) throw Error("The replay ended with different ledger records.");
+    return { night: copy.night, attempts, verified: live.out };
   }
 
   /** Gives this company its command line, which is a larger download. */

@@ -1,5 +1,5 @@
 /** Tamper with the ledger's own bytes, then let the project's command line find it. */
-import { ROW, shiftCut, type Bytes, type Entry, type Night } from "../client/practice";
+import { ROW, verifiedCells, type Bytes, type Entry, type Night } from "../client/practice";
 import type { Run } from "../client/wasi";
 import { fdcare, flip, mend, moves, night, peek, watchNight } from "./_practice";
 import { cellName } from "../model/shift";
@@ -18,30 +18,6 @@ export function dump(b: Bytes, ready = true) {
       .join("")}<span class="ascii" aria-hidden="true">${row.map((v) => (v > 31 && v < 127 ? esc(String.fromCharCode(v)) : "·")).join("")}</span></div>`;
   });
   return `<div class="hex" role="grid" aria-label="Bytes ${b.from} to ${b.from + b.bytes.length - 1} of the custody ledger">${rows.join("")}</div>`;
-}
-
-function verifiedCells(out: string, original: Night, changes: Entry[]) {
-  try {
-    const { verb, status, exit, world, data, anchor, refusal } = JSON.parse(out);
-    const cut = shiftCut(original, changes, anchor);
-    if (!cut) return;
-    const { heads, counts } = cut;
-    if (verb !== "ledger verify" || status !== "ok" || exit !== 0 || refusal !== null || world.kind !== "sim" ||
-        world.instance !== "W-night" || world.tenant !== "operator-night" || data.verified !== true ||
-        !Array.isArray(data.cells) || data.cells.length !== counts.size) return;
-    const rows: [string, number][] = [];
-    for (const row of data.cells) {
-      const n = counts.get(row.cell);
-      if (!n || row.record_count !== String(n) || row.head_seq !== String(n - 1) ||
-          row.head_digest !== heads[row.cell]?.digest ||
-          row.uncommitted_tail_bytes !== "0" || typeof row.head_digest !== "string" || !/^[0-9a-f]{64}$/.test(row.head_digest)) return;
-      rows.push([row.cell, n]);
-      counts.delete(row.cell);
-    }
-    return rows;
-  } catch {
-    return;
-  }
 }
 
 export type Check = "preview" | "idle" | "verify" | "replay";

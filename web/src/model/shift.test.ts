@@ -5,7 +5,7 @@ import { refusal } from "../data";
 import { view } from "../figures/shift";
 import { company, night } from "../kernel";
 import { moment } from "../scene/night";
-import { explain, happened, minute, moves, NIGHT, people, shiftDeadlines, trips } from "./shift";
+import { explain, happened, matchedReplay, minute, moves, NIGHT, people, shiftDeadlines, trips } from "./shift";
 
 // Each step runs the whole engine, and other work may be sharing the processor.
 setDefaultTimeout(60_000);
@@ -140,6 +140,90 @@ describe("moves", () => {
     expect(next).toContain("Squeeze 1004 into the cooler");
     expect(view(c.night, history, {}, backdated.id, backdated)).toContain("Refusal 120");
     expect(view(c.night, [], {})).not.toContain("data-receipt");
+  });
+  test("the attempt list keeps refusals in order without giving them ledger positions", () => {
+    const c = company();
+    const before = c.fdcare(["ledger", "verify", "--json"]).out;
+    expect(view(c.night, undefined, {})).not.toContain("data-rerun");
+    expect(view(c.night, [], {})).not.toContain("data-rerun");
+    const done = ["release-1003", "late-1004", "release-1003"].map((id) => c.move(id));
+    expect(c.fdcare(["ledger", "verify", "--json"]).out).toBe(before);
+    const first = view(c.night, done, {});
+    expect(first).toContain("3 attempts");
+    expect(first).toContain("36 accepted events");
+    expect(first).toContain("data-rerun");
+    expect(first).toMatch(/Refused 129.*Refused 122.*Refused 129/s);
+    done.push(c.move("release-1001"), c.move("release-1001"), c.move("cool-1004"));
+    const after = view(c.night, done, {});
+    expect(after).toContain("6 attempts");
+    expect(after).toContain("38 accepted events");
+    expect(after).toMatch(/Recorded #37.*Refused 120.*Recorded #38/s);
+    expect(after.match(/data-link="/g)).toHaveLength(38);
+    expect(after.match(/data-move="/g)).toHaveLength(moves.length);
+  });
+  test("replaying attempts reproduces the writer, the journal and even the order of refusals", () => {
+    const c = company();
+    const read = () => c.fdcare(["ledger", "verify", "--json"]).out;
+    const check = (ids: string[], recorded: number) => {
+      c.restart();
+      const attempts = ids.map((id) => c.move(id));
+      const ledger = read();
+      const initial = c.night;
+      const replay = c.replayAttempts();
+      expect(replay.verified).toBe(ledger);
+      expect(read()).toBe(ledger);
+      expect(c.night).toBe(initial);
+      expect(replay.night).not.toBe(initial);
+      expect(matchedReplay(initial, attempts, replay)).toEqual({
+        recorded, refused: ids.length - recorded, records: initial.records + recorded * 2,
+      });
+      expect(c.fdcare(["replay", initial.cert]).out).toContain(initial.output);
+      return { attempts, replay };
+    };
+    const path = ["release-1001", "cool-1004", "late-1004", "countersign-1005"];
+    const straight = check(path, 4);
+    const retry = check(["release-1003", "late-1004", ...path], 4);
+    const refused = check(["release-1003", "release-1002"], 0);
+    const reversed = check(["release-1002", "release-1003"], 0);
+    const placed = check(["release-1001", "countersign-1005"], 2);
+    const signed = check(["countersign-1005", "release-1001"], 2);
+    expect(straight.replay.verified).toBe(retry.replay.verified);
+    expect(refused.replay.verified).toBe(reversed.replay.verified);
+    expect(placed.replay.verified).not.toBe(signed.replay.verified);
+    for (const [left, right] of [[straight, retry], [refused, reversed], [placed, signed]] as const) {
+      expect(matchedReplay(night, left.attempts, right.replay)).toBeUndefined();
+      expect(matchedReplay(night, right.attempts, left.replay)).toBeUndefined();
+    }
+    expect(matchedReplay(night, signed.attempts, { ...signed.replay, verified: placed.replay.verified })).toBeUndefined();
+    expect(matchedReplay(night, signed.attempts, { ...signed.replay, verified: "" })).toBeUndefined();
+    expect(matchedReplay({ ...night, cert: night.output }, signed.attempts, signed.replay)).toBeUndefined();
+    expect(matchedReplay(night, [], signed.replay)).toBeUndefined();
+
+    const repeated = check(["release-1001", "release-1001", "release-1001"], 1);
+    expect(repeated.attempts.map((e) => e.code)).toEqual([undefined, 120, 120]);
+    const altered = structuredClone(repeated.attempts);
+    altered[1]!.code = 122;
+    expect(matchedReplay(night, altered, repeated.replay)).toBeUndefined();
+    const changedReceipt = structuredClone(retry.attempts);
+    changedReceipt[2]!.commit!.cell.digest = night.output;
+    expect(matchedReplay(night, changedReceipt, retry.replay)).toBeUndefined();
+  });
+
+  test("an isolated replay leaves byte edits alone and starts over after a restart", () => {
+    const c = company();
+    expect(() => c.replayAttempts()).toThrow("Try a move first");
+    const steps = [c.move("release-1003"), c.move("countersign-1005")];
+    const ledger = c.fdcare(["ledger", "verify", "--json"]).out;
+    const clean = c.peek();
+    const edited = c.flip(clean.from);
+    expect(() => c.replayAttempts()).toThrow("undo any byte edits");
+    expect(c.peek()).toEqual(edited);
+    expect(c.mend()).toEqual(clean);
+    expect(matchedReplay(c.night, steps, c.replayAttempts())).toMatchObject({ recorded: 1, refused: 1 });
+    expect(c.fdcare(["ledger", "verify", "--json"]).out).toBe(ledger);
+    c.restart();
+    expect(() => c.replayAttempts()).toThrow("Try a move first");
+    expect(matchedReplay(c.night, [c.move("release-1002")], c.replayAttempts())).toMatchObject({ recorded: 0, refused: 1 });
   });
   test("the board shows elapsed time at the latest accepted move, including while a signature is missing", () => {
     const c = company();

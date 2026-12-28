@@ -4,7 +4,7 @@ import { Practice } from "./practice";
 
 export interface Ask {
   n: number;
-  op: "night" | "restart" | "move" | "fdcare" | "peek" | "flip" | "mend";
+  op: "night" | "restart" | "move" | "fdcare" | "replayAttempts" | "peek" | "flip" | "mend";
   args: string[];
 }
 export interface Answer {
@@ -33,6 +33,7 @@ const withCli = once(async () => {
 
 async function answer({ op, args }: Ask): Promise<unknown> {
   if (op === "fdcare") return (await withCli()).fdcare(args);
+  if (op === "replayAttempts") return (await withCli()).replayAttempts();
   const p = await start();
   if (op === "move") return p.move(args[0]!);
   if (op === "peek") return p.peek();

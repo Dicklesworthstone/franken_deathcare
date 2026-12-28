@@ -2,7 +2,7 @@
  * Words and staging for the practice company's night. The events themselves, their digests and every
  * refusal come from the engine (web/wasm/fdcare/src/company.rs).
  */
-import { latestAccepted, shiftCut, SIX_AM, type Entry, type Night } from "../client/practice";
+import { latestAccepted, shiftCut, SIX_AM, verifiedCells, type Entry, type Night, type ShiftReplay } from "../client/practice";
 import type { Run } from "../client/wasi";
 
 /** Six in the evening, Central time, 1 December 2026. */
@@ -137,6 +137,22 @@ export function people(entries: Entry[], until = Infinity): Person[] {
     else if (what === "mismatch") p.identityReview = true;
   }
   return [...all.values()];
+}
+
+/** Match every writer response in order. Even identical journals can hide
+ * different refusals. Only the time spent running the engine can vary. */
+export function matchedReplay(original: Night, choices: Entry[], replay: ShiftReplay) {
+  const transcript = (value: Night | Entry[]) => JSON.stringify(value, (key, v) => key === "ms" ? undefined : v);
+  if (!choices.length || transcript(replay.night) !== transcript(original) ||
+      transcript(replay.attempts) !== transcript(choices)) return;
+  const cells = verifiedCells(replay.verified, original, choices);
+  if (!cells) return;
+  const recorded = choices.filter((choice) => choice.ok).length;
+  return {
+    recorded,
+    refused: choices.length - recorded,
+    records: cells.reduce((n, [, count]) => n + count, 0),
+  };
 }
 
 /** All deadlines from a single case board read, including the second clock

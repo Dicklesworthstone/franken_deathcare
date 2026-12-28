@@ -533,6 +533,104 @@ try {
     console.log("Practice examples stayed drafts until Run, with the reader’s history and certificate");
   }
 
+  // Two refusals change neither the ledger nor the certificate. They
+  // must still be visible, in order, and replayed by the company writer.
+  {
+    const review = shift.locator(".attempts");
+    const rerun = review.getByRole("button", { name: "Replay my attempts" });
+    const result = review.getByRole("status");
+    const responses = () => review.locator("li strong").allTextContents();
+    const count = denied;
+    blockedCompany = cliUrl;
+    try {
+      await page.setViewportSize({ width: 375, height: 950 });
+      await page.goto(base + "/company/?load=choices#shift", { waitUntil: "domcontentloaded" });
+      await page.keyboard.press("Escape");
+      await activate("shift");
+      await shift.locator(".verdict.idle").waitFor();
+      assert.equal(await review.count(), 0);
+      await move("release-1003", "Refusal 129");
+      await review.locator("summary").press("Enter");
+      await rerun.waitFor();
+      await move("late-1004", "Refusal 122");
+      assert.deepEqual(await responses(), ["Refused 129", "Refused 122"]);
+      assert.deepEqual(await accepted(), beforeRefusal);
+      assert.equal(denied, count, "Reviewing the list must not fetch the CLI");
+      await rerun.press("Enter");
+      await result.filter({ hasText: "Couldn’t replay" }).waitFor();
+      assert(denied > count);
+      assert(await rerun.evaluate((el) => el === document.activeElement));
+    } finally {
+      blockedCompany = "";
+    }
+    await activate("audit");
+    const download = Promise.withResolvers<void>();
+    held = { url: cliUrl, until: download.promise };
+    // A byte change is queued behind this replay. Never announce an
+    // earlier match, even between the two replies from the worker.
+    const observed = await result.evaluateHandle((el) => {
+      let matched = false;
+      const observer = new MutationObserver((events) => {
+        for (const e of events) for (const node of e.addedNodes) {
+          if (node.textContent?.includes("Every attempt matched")) matched = true;
+        }
+      });
+      observer.observe(el, { childList: true });
+      return () => { observer.disconnect(); return matched; };
+    });
+    try {
+      await Promise.all([
+        page.context().waitForEvent("request", (r) => r.url() === cliUrl),
+        rerun.press("Enter"),
+      ]);
+      assert(await rerun.isDisabled());
+      await result.filter({ hasText: "Replaying" }).waitFor();
+      await audit.locator("[data-at]:enabled").first().click();
+      assert.equal(await result.textContent(), "");
+    } finally {
+      held = undefined;
+      download.resolve();
+    }
+    await audit.locator("[data-check=mend]:enabled").waitFor();
+    assert.equal(await observed.evaluate((seen) => seen()), false);
+    await observed.dispose();
+    await rerun.click();
+    await result.filter({ hasText: "undo any byte edits" }).waitFor();
+    await audit.locator("[data-check=mend]").click();
+    await audit.locator(".finding.idle").waitFor();
+    await rerun.press("Enter");
+    await result.filter({ hasText: "0 recorded, 2 refused. All 72 records agree" }).waitFor();
+    assert(await rerun.evaluate((el) => el === document.activeElement && el.getBoundingClientRect().height >= 44));
+    await move("release-1001", "1001 leaves in Sim.");
+    assert.equal(await result.textContent(), "");
+    await move("cool-1004", "1004 is in the cooler.");
+    await move("late-1004", "1004 can wait now.");
+    await move("countersign-1005", "Custody moves in Sim.");
+    await activate("terminal");
+    const cut = await heads();
+    const entries = await accepted();
+    assert.equal(entries.length, 40);
+    assert.deepEqual(await responses(), ["Refused 129", "Refused 122", "Recorded #37", "Recorded #38", "Recorded #39", "Recorded #40"]);
+    assert.match(await review.innerText(), /certificate covers only the original night/);
+    await rerun.click();
+    const matched = "Every attempt matched. 4 recorded, 2 refused. All 80 records agree, including the operation journal.";
+    await result.filter({ hasText: matched }).waitFor();
+    await shift.locator("[data-receipt]").press("Enter");
+    assert.equal(await result.innerText(), matched);
+    assert.equal((await responses()).length, 6);
+    assert.deepEqual(await accepted(), entries);
+    assert.equal(await heads(), cut);
+    await snap("review-shift-mobile", review, 375);
+    await check("replay", true);
+    assert.match(await audit.locator(".finding.yes").innerText(), /original 72 scripted records/);
+    await shift.locator("[data-restart]").click();
+    await shift.locator(".verdict.idle").waitFor();
+    assert.equal(await review.count(), 0);
+    assert.deepEqual(await accepted(), beforeRefusal);
+    await page.setViewportSize({ width: 1320, height: 900 });
+    console.log("Choices replayed on a separate disk and stayed separate from the certificate and shift history");
+  }
+
   // Fail only the practice company's download. The preview must stay readable
   // and inert until a real retry repopulates both views from one worker.
   const companyPath = await page.getAttribute('meta[name="wasm-company"]', "content");
@@ -551,6 +649,7 @@ try {
     console.log("Practice company requests blocked", denied);
     assert.equal(await shift.locator("[data-move]:disabled").count(), 11);
     assert.equal(await shift.locator("[data-deadlines]:disabled").count(), 1);
+    assert.equal(await shift.locator("[data-rerun]").count(), 0);
     assert.equal(await audit.locator("[data-at]:disabled").count(), 128);
     assert.equal(await audit.locator("[data-check]:disabled").count(), 3);
     assert.equal(await shift.locator("[data-restart]:enabled").count(), 1);
