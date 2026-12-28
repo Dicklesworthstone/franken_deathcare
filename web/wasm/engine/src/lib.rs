@@ -23,6 +23,7 @@ fn dispatch(op: &str, ask: &JsonObject) -> Result<Answer, Fault> {
         "route" => day::route(ask),
         "nowcast" => demand::nowcast(ask),
         "custody" => watch::custody(ask),
+        "holding" => watch::holding(ask),
         "words" => watch::words(ask),
         "florida" => law::florida(ask),
         "texas" => law::texas(ask),
@@ -93,6 +94,69 @@ mod tests {
         let got = answer(request);
         for part in parts {
             assert!(got.contains(part), "{request}\n  gave {got}\n  without {part}");
+        }
+    }
+
+    fn cooler(scale: &str, tenths: i32, elapsed: i64, age: i64) -> String {
+        format!(
+            r#"{{"op":"holding","scale":"{scale}","tenths":{tenths},"elapsedMicros":{elapsed},"ageMicros":{age},"reading":true,"calibrated":true,"sameCompartment":true}}"#
+        )
+    }
+
+    #[test]
+    fn cooler_preserves_measurement_time_and_late_exposure() {
+        const H: i64 = 3_600_000_000;
+        for (scale, tenths) in [("C", 43), ("F", 399)] {
+            for at in [24 * H - 1, 24 * H, 24 * H + 1] {
+                for age in [0, H] {
+                    has(
+                        &cooler(scale, tenths, at + age, age),
+                        &[
+                            r#""reason":"cold""#,
+                            r#""stops":true"#,
+                            &format!(r#""breached":{}"#, at > 24 * H),
+                            &format!(r#""exposureMicros":{at}"#),
+                        ],
+                    );
+                }
+            }
+            has(
+                &cooler(scale, tenths, 25 * H, H + 1),
+                &[r#""reason":"stale""#, r#""stops":false"#, r#""breached":true"#, r#""exposureMicros":90000000000"#],
+            );
+        }
+        has(&cooler("C", 43, 0, 1), &[r#""reason":"outside""#, r#""stops":false"#]);
+    }
+
+    #[test]
+    fn cooler_requires_evidence_from_this_compartment_in_the_original_scale() {
+        for (scale, tenths) in [("C", 44), ("F", 400)] {
+            has(&cooler(scale, tenths, 0, 0), &[r#""reason":"straddles""#, r#""stops":false"#]);
+            has(&cooler(scale, tenths + 1, 0, 0), &[r#""reason":"warm""#, r#""stops":false"#]);
+        }
+        let valid = cooler("C", 43, 0, 0);
+        for (field, reason) in [
+            ("reading", "setpoint"),
+            ("calibrated", "uncalibrated"),
+            ("sameCompartment", "mismatch"),
+        ] {
+            let key = format!(r#""{field}":true"#);
+            has(
+                &valid.replace(&key, &format!(r#""{field}":false"#)),
+                &[&format!(r#""reason":"{reason}""#), r#""stops":false"#],
+            );
+            has(&valid.replace(&key, &format!(r#""{field}":1"#)), &[r#""error""#, field]);
+            has(&valid.replace(&format!(",{key}"), ""), &[r#""error""#, field]);
+        }
+        for request in [
+            cooler("K", 43, 0, 0),
+            cooler("F", 65_535, 0, 0),
+            cooler("C", 43, -1, 0),
+            cooler("C", 43, i64::MAX, 0),
+            cooler("C", 43, 0, -1),
+            cooler("C", 43, 0, 7_200_000_001),
+        ] {
+            has(&request, &[r#""error""#]);
         }
     }
 

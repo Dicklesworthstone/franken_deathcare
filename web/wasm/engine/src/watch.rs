@@ -4,18 +4,22 @@ use std::cell::OnceCell;
 
 use fdcare_claim::envelope::JsonObject;
 use fdcare_claim::noclaim::NoClaimLexicon;
+use fdcare_core::ids::ResourceId;
 use fdcare_core::registry::Milestone;
 use fdcare_core::time::DcInstant;
+use fdcare_core::units::{ExactInterval, ExactRational, TempScale, TemperatureReading};
 use fdcare_world::custody::{
-    NoopCustodyTraceSink, check_custody_schedule, evaluate_count_only_control,
+    ClockRunningReason, DEFAULT_HOLDING_LIMIT_HOURS, DEFAULT_REFRIGERATION_BOUND_F, Environment,
+    HoldingClockStatus, HoldingOccupancy, HoldingOrigin, MICROS_PER_HOUR as HOUR,
+    NoopCustodyTraceSink, SensorTrace, check_custody_schedule, evaluate_count_only_control,
+    evaluate_occupied_holding_clock,
 };
 use fdcare_world::registers::{CustodyEvent, RegisterPayload, build_s0_s1_s2_schedules};
 
-use crate::json::{Answer, Fault, array, fault, flag, int, object, string, text, whole};
+use crate::json::{Answer, Fault, array, fault, flag, float, int, object, string, text, whole};
 
 /// When the third person leaves the unrefrigerated bay, in hours from the start of the schedule.
 const LEAVES_AT: i64 = 36;
-const HOUR: i64 = 3_600_000_000;
 const START: i64 = 1_700_000_000_000_000;
 
 /// The project's three-day, four-person schedule, with the third person waiting `ambient` hours and,
@@ -47,6 +51,107 @@ pub fn custody(ask: &JsonObject) -> Result<Answer, Fault> {
         ("passed", Answer::Bool(each.passed)),
         ("codes", array(each.refusal_codes.iter().map(|&c| int(c)))),
         ("hours", int(each.ex1_body_hours)),
+    ]))
+}
+
+/// Keep the original display's half-open interval. Converting 4.4 °C to a rounded 39.9 °F
+/// before the custody check would turn inconclusive evidence into a qualifying reading.
+fn displayed(ask: &JsonObject) -> Result<TemperatureReading, Fault> {
+    let tenths = i128::from(whole::<i16>(ask, "tenths")?);
+    match text(ask, "scale")? {
+        "C" => TemperatureReading::from_displayed_celsius_tenths(tenths).map_err(fault),
+        "F" => {
+            let lo = ExactRational::new(tenths * 10 - 5, 100).map_err(fault)?;
+            let hi = ExactRational::new(tenths * 10 + 5, 100).map_err(fault)?;
+            Ok(TemperatureReading {
+                scale: TempScale::Fahrenheit,
+                interval: ExactInterval::half_open(lo, hi).map_err(fault)?,
+            })
+        }
+        _ => Err(Fault("expected a display in C or F".to_owned())),
+    }
+}
+
+/// One uninterrupted Sim occupancy, provisionally timed from intake. The exercise's
+/// probe accepts readings up to an hour old. The governing limit stays with custody.
+pub fn holding(ask: &JsonObject) -> Result<Answer, Fault> {
+    let elapsed: i64 = whole(ask, "elapsedMicros")?;
+    let age: i64 = whole(ask, "ageMicros")?;
+    if !(0..=36 * HOUR).contains(&elapsed) || !(0..=2 * HOUR).contains(&age) {
+        return Err(Fault("time outside the cooler exercise".to_owned()));
+    }
+    let required = |key: &str| {
+        ask.get(key)
+            .and_then(Answer::as_bool)
+            .ok_or_else(|| Fault(format!("missing or malformed '{key}'")))
+    };
+    let reading = displayed(ask)?;
+    let observed = required("reading")?;
+    let compartment = ResourceId::mint(1);
+    let sensor = if required("sameCompartment")? { compartment } else { ResourceId::mint(2) };
+    let trace = SensorTrace::new(
+        "Sim cooler",
+        sensor,
+        required("calibrated")?,
+        observed.then_some(reading),
+        observed.then_some(DcInstant::from_micros(elapsed - age)),
+        HOUR,
+    );
+    let environment = Environment::Refrigerated {
+        compartment_id: compartment,
+        setpoint_f: ExactRational::from_int(38),
+        trace,
+    };
+    let intake = DcInstant::from_micros(0);
+    let occupancy = HoldingOccupancy {
+        origin: HoldingOrigin::ProvisionalIntake,
+        intake_at: intake,
+        occupied_since: intake,
+        compartment,
+        vehicle: None,
+    };
+    let status = evaluate_occupied_holding_clock(
+        &environment,
+        occupancy,
+        DcInstant::from_micros(elapsed),
+        DEFAULT_HOLDING_LIMIT_HOURS,
+        None,
+    )
+    .map_err(fault)?;
+    let breached = matches!(status, HoldingClockStatus::Breached { .. });
+    let (reason, exposure) = match status {
+        HoldingClockStatus::DischargedByRefrigeration { read_at } => ("cold", read_at.as_micros()),
+        HoldingClockStatus::Running { reason, elapsed_micros, .. }
+        | HoldingClockStatus::Breached { reason, elapsed_micros, .. } => {
+            let name = match reason {
+                ClockRunningReason::PreservationAfterDeadline => "cold",
+                ClockRunningReason::ReadingAboveBound => "warm",
+                ClockRunningReason::ReadingStraddledBound => "straddles",
+                ClockRunningReason::ReadingStale => "stale",
+                ClockRunningReason::SensorCompartmentMismatch => "mismatch",
+                ClockRunningReason::SensorUncalibrated => "uncalibrated",
+                ClockRunningReason::SetpointWithoutReading => "setpoint",
+                ClockRunningReason::ReadingOutsideOccupancy => "outside",
+                ClockRunningReason::AmbientStorage => return Err(Fault("unexpected ambient storage".to_owned())),
+            };
+            (name, elapsed_micros)
+        }
+        HoldingClockStatus::DischargedByEmbalming { .. } => {
+            return Err(Fault("unexpected preservation in cooler exercise".to_owned()));
+        }
+    };
+    // Only the drawing uses floating point. All evidence and decisions above are exact.
+    let interval = reading.to_exact_scale(TempScale::Fahrenheit).map_err(fault)?.interval;
+    let degrees = |v: ExactRational| float(v.num() as f64 / v.den() as f64);
+    Ok(object([
+        ("stops", Answer::Bool(reason == "cold")),
+        ("reason", string(reason)),
+        ("breached", Answer::Bool(breached)),
+        ("exposureMicros", int(exposure)),
+        ("limitHours", int(DEFAULT_HOLDING_LIMIT_HOURS)),
+        ("boundF", int(DEFAULT_REFRIGERATION_BOUND_F)),
+        ("loF", degrees(interval.lo())),
+        ("hiF", degrees(interval.hi())),
     ]))
 }
 
