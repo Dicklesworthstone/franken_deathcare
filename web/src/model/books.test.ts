@@ -6,6 +6,7 @@ import type { Run } from "../client/wasi";
 import { need, repoRoot, verbs, type Row } from "../data";
 import { esc } from "../figures/lib";
 import { entry, starts } from "../figures/terminal";
+import { view as commandView } from "../figures/verbs";
 import { company, night } from "../kernel";
 
 const registry = (name: string) => Bun.TOML.parse(readFileSync(join(repoRoot, "registries", `${name}.toml`), "utf8")) as Row;
@@ -43,6 +44,51 @@ describe("the books", () => {
       expect([command, [0, 4].includes(r.code)]).toEqual([command, true]);
       if (command.startsWith("replay")) expect(r.out).toContain(night.output);
     }
+  }, 60_000);
+  test("the directory offers working practice reads and keeps registry usage separate", () => {
+    const c = company();
+    const rows = registry("verbs").verb as Row[];
+    const ledger = () => data(c.fdcare(["ledger", "verify", "--json"]));
+    const before = ledger();
+    const offered = new Map<string, string>();
+    for (const { name, summary, example } of verbs.filter((v) => v.active)) {
+      const html = commandView([name, summary, example]);
+      expect(html).toContain(esc(example));
+      expect(html).not.toContain("data-run");
+      if (!html.includes("data-draft")) continue;
+      expect(html).toContain(`data-draft="${name}" disabled`);
+      const row = need(rows.find((r) => r.name === name), name);
+      expect(["read", "explain"]).toContain(row.kind);
+      expect(row.worlds).toContain("sim");
+      const sample = need(html.match(/aria-label="Practice example"><code>.*?<\/span>fdcare ([^<]+)<\/code>/)?.[1], name);
+      expect(sample === name || sample.startsWith(name + " "), sample).toBe(true);
+      expect(sample).not.toMatch(/&|--world/);
+      offered.set(name, sample);
+    }
+    const run = (name: string) => {
+      const sample = need(offered.get(name), name);
+      const r = c.fdcare(sample.replace("$CERT", c.night.cert).split(" "));
+      expect(r.code, sample).toBe(0);
+      expect(r.out.trim().length, sample).toBeGreaterThan(0);
+      return r.out;
+    };
+    expect(run("clock explain")).toContain("US-TX-WAITING-2026-SYNTH");
+    expect(run("case show")).toContain("C-1-1003");
+    expect(run("units dialect show")).toContain("1.02");
+    expect(run("cert show")).toContain(c.night.cert);
+    expect(run("replay")).toContain(c.night.output);
+    for (const name of offered.keys()) run(name);
+    expect(ledger()).toEqual(before);
+
+    const full = run("ops capacity show");
+    expect(c.move("release-1001").ok).toBe(true);
+    const after = ledger();
+    expect(run("ops capacity show")).not.toEqual(full);
+    expect(run("replay")).toContain(c.night.output);
+    expect(ledger()).toEqual(after);
+    c.restart();
+    expect(run("ops capacity show")).toEqual(full);
+    expect(ledger()).toEqual(before);
   }, 60_000);
   test("next and triage buttons keep the page the CLI selected, even after a move", () => {
     const c = company();

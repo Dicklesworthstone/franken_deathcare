@@ -1,7 +1,8 @@
 /** The project's own command line, compiled for the browser and pointed at the reader's practice company. */
 import type { Run } from "../client/wasi";
 import { fdcare, night, onChange } from "./_practice";
-import { $, $$, esc, fmt, took } from "./lib";
+import { $, $$, esc, fmt, onFind, took, wanted } from "./lib";
+import { practiceExamples } from "./verbs";
 
 /** `$CERT` stands for the certificate of the reader's own night. */
 export const starts: [command: string, does: string][] = [
@@ -322,14 +323,17 @@ export default function mount(root: HTMLElement) {
   const screen = $(root, "[data-screen]");
   const form = $<HTMLFormElement>(root, "form");
   const input = $<HTMLInputElement>(form, "input");
+  const submit = $<HTMLButtonElement>(form, "button");
+  const notice = $(root, "[data-draft-notice]");
   const buttons = $$<HTMLButtonElement>(root, ".term-starts [data-run]");
   const past: string[] = [];
   let at = 0;
-  let busy = false;
+  let draft = "";
   async function run(line: string) {
     const command = line.trim().replace(/^fdcare\s+/, "");
-    if (!command || busy) return;
-    busy = true;
+    if (!command || submit.disabled) return;
+    submit.disabled = true;
+    notice.hidden = true;
     root.classList.add("busy");
     past.push(command);
     at = past.length;
@@ -348,7 +352,7 @@ export default function mount(root: HTMLElement) {
       message.textContent = error instanceof Error ? error.message : String(error);
       $(spot, ".term-wait").replaceWith(message);
     } finally {
-      busy = false;
+      submit.disabled = false;
       root.classList.remove("busy");
       const last = screen.lastElementChild as HTMLElement;
       screen.scrollTo({ top: last.offsetTop - screen.offsetTop - 8, behavior: "instant" });
@@ -362,11 +366,31 @@ export default function mount(root: HTMLElement) {
     event.preventDefault();
     void run(input.value);
   });
+  input.addEventListener("input", () => {
+    notice.hidden = true;
+    at = past.length;
+  });
   input.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
+    notice.hidden = true;
+    if (at === past.length) draft = input.value;
     at = Math.min(past.length, Math.max(0, at + (event.key === "ArrowUp" ? -1 : 1)));
-    input.value = past[at] ?? "";
+    input.value = past[at] ?? draft;
+  });
+  input.disabled = submit.disabled = false;
+  onFind("terminal", (name) => {
+    wanted.delete("terminal");
+    const sample = practiceExamples.get(name);
+    if (!sample) return;
+    // Opening a directory example must never submit or replace a draft.
+    notice.hidden = !input.value || input.value === sample;
+    if (!input.value) {
+      at = past.length;
+      input.value = sample;
+      input.setSelectionRange(0, 0);
+    }
+    input.focus({ preventScroll: true });
   });
   // A move on the shift board changes what these commands see.
   onChange(() => root.classList.add("moved"));

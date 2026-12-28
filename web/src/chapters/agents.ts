@@ -121,7 +121,7 @@ export const render = (urls: { refusals: string; verbs: string }) =>
       className: "bare",
       body: `<div class="terminal"><div class="term-starts" role="group" aria-label="Commands for this Sim ledger">${starts
         .map(([command, does], i) => `<button type="button" data-run="${escape(command)}" aria-pressed="${i === 0}"><b>${does}</b><code>${escape(command.replace(" $CERT", ""))}</code></button>`)
-        .join("")}</div><div class="term-window"><p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>fdcare, in this tab</span></p><div class="term-screen" data-screen tabindex="0" role="log" aria-label="Sim terminal history, including past states">${entry({ command: FIRST_COMMAND, run: firstRun })}</div><form class="term-form"><label><span aria-hidden="true">$ fdcare</span><span class="sr">A command for fdcare</span><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="why 126"></label><button type="submit" class="btn go sm">Run</button></form></div></div>`,
+        .join("")}</div><div class="term-window"><p class="term-bar" aria-hidden="true"><i></i><i></i><i></i><span>fdcare, in this tab</span></p><div class="term-screen" data-screen tabindex="0" role="log" aria-label="Sim terminal history, including past states">${entry({ command: FIRST_COMMAND, run: firstRun })}</div><div><p class="term-bar" data-draft-notice role="status" hidden><span>Your draft is still here. Clear it to open another example.</span></p><form class="term-form"><label><span aria-hidden="true">$ fdcare</span><span class="sr">A command for fdcare</span><input type="text" disabled autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="why 126"></label><button type="submit" class="btn go sm" disabled>Run</button></form></div></div></div>`,
     }),
   }) +
   section({
@@ -143,7 +143,7 @@ export const render = (urls: { refusals: string; verbs: string }) =>
   section({
     id: "commands",
     title: `${verbsActive} commands *in the registry*.`,
-    kicker: "This directory lists active registry entries and their examples. A command can still refuse in this build or world. Selecting an entry only shows its description.",
+    kicker: "Pick an entry to see how it works. For practice reads, open the example in the terminal, edit it if you like, then choose Run. Other entries may need a different build or world.",
     body: figure({
       name: "verbs",
       todo: "Pick a command",

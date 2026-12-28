@@ -471,6 +471,68 @@ try {
   assert.match(await hit.innerText(), /Precomputed study/);
   await page.keyboard.press("Escape");
 
+  // Open a practice example from a cold chapter. Picking it must not
+  // fetch the CLI, run a command or replace a line the reader is editing.
+  const cliPath = await page.getAttribute('meta[name="wasm-fdcare"]', "content");
+  assert(cliPath?.startsWith("/assets/fdcare-"));
+  const cliUrl = base + cliPath;
+  {
+    await page.setViewportSize({ width: 375, height: 810 });
+    const before = denied;
+    blockedCompany = cliUrl;
+    await page.goto(base + "/agents/#commands", { waitUntil: "domcontentloaded" });
+    const directory = page.locator("#fig-verbs[data-ready]");
+    const draft = directory.getByRole("button", { name: "Open in terminal" });
+    await draft.press("Enter");
+    await terminal.locator("form input:enabled").waitFor();
+    assert.equal(await prompt.evaluate((input) => input === document.activeElement), true);
+    assert.match(await prompt.inputValue(), /^clock explain US-TX-WAITING-2026-SYNTH --from /);
+    await prompt.fill("why 340");
+    await directory.locator('[data-pick="case show"]').click();
+    await draft.click();
+    assert.equal(await prompt.inputValue(), "why 340");
+    assert.equal(await terminal.locator("[data-draft-notice]").isVisible(), true);
+    await prompt.fill("");
+    await draft.click();
+    assert.equal(await prompt.inputValue(), "case show C-1-1003");
+    assert.equal(await replies.count(), 1);
+    assert.equal(denied, before);
+    blockedCompany = "";
+    const download = Promise.withResolvers<void>();
+    held = { url: cliUrl, until: download.promise };
+    try {
+      await Promise.all([
+        page.context().waitForEvent("request", (r) => r.url() === cliUrl),
+        submit.click(),
+      ]);
+      assert.equal(await submit.isDisabled(), true);
+      assert.equal(await replies.count(), 2);
+    } finally {
+      held = undefined;
+      download.resolve();
+    }
+    await replies.nth(1).locator(".term-meta").waitFor();
+    await checkHolds(replies.nth(1));
+    await prompt.fill("why 235");
+    await prompt.press("ArrowUp");
+    assert.equal(await prompt.inputValue(), "case show C-1-1003");
+    await prompt.press("ArrowDown");
+    assert.equal(await prompt.inputValue(), "why 235");
+    await page.setViewportSize({ width: 1320, height: 900 });
+    await page.locator("[data-find]").first().click();
+    await page.locator(".finder input").fill("cert show");
+    await page.locator('.finder a[data-figure="verbs"][data-id="cert show"]').click();
+    assert.equal(await prompt.inputValue(), "why 235");
+    await prompt.fill("");
+    await draft.click();
+    assert.equal(await prompt.inputValue(), "cert show $CERT");
+    await prompt.fill("replay $CERT");
+    const replayed = await readReply(submit, 0);
+    assert.match(await replayed.locator("pre").innerText(), /^match /);
+    assert.equal(await replies.count(), 3);
+    console.log("Practice examples stayed drafts until Run, with the reader’s history and certificate");
+  }
+
   // Fail only the practice company's download. The preview must stay readable
   // and inert until a real retry repopulates both views from one worker.
   const companyPath = await page.getAttribute('meta[name="wasm-company"]', "content");
@@ -518,9 +580,6 @@ try {
   await bays(3);
   // The CLI loads on the first check. Change a byte while that check is
   // in flight. Even a transient green result for the old bytes is wrong.
-  const cliPath = await page.getAttribute('meta[name="wasm-fdcare"]', "content");
-  assert(cliPath?.startsWith("/assets/fdcare-"));
-  const cliUrl = base + cliPath;
   const deadlines = shift.locator("[data-deadlines]");
   const times = shift.locator("#shift-times");
   const clockRows = async (expected: string[][]) => {

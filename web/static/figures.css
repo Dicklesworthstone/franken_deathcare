@@ -1531,6 +1531,23 @@ mark {
   color: var(--soft);
   font-size: 0.95rem;
 }
+.command pre.term-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.command details,
+.command pre + p {
+  margin-top: 0.65rem;
+  color: var(--soft);
+  font-size: 0.9rem;
+}
+.command summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.command summary:hover {
+  color: var(--c);
+}
 pre.term-line {
   margin-top: 0.75rem;
   padding: 0.65rem 0.95rem;
