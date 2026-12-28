@@ -52,7 +52,16 @@ fn cli_check_pool_read_prep_negatives_and_strict_fail_closed() {
     assert!(stdout.contains("\"performed_by\":null"), "{stdout}");
     assert!(stdout.contains("\"human_signoff_required\":true"), "{stdout}");
 
-    let log_path = root.join("target/test-logs/pool-read.jsonl");
+    let report = xtask::e2e::parse_json(stdout.trim()).expect("audit JSON");
+    let log_path = PathBuf::from(
+        report.as_object().expect("report")["log_path"]
+            .as_str()
+            .expect("log path"),
+    );
+    let logs = root.join("target/test-logs");
+    assert!(logs.join("pool-read.jsonl").is_file());
+    assert_eq!(log_path.parent(), Some(logs.as_path()));
+    assert!(log_path.file_name().unwrap().to_str().unwrap().starts_with("pool-read."));
     assert!(log_path.is_file(), "expected log at {}", log_path.display());
     let log_text = fs::read_to_string(&log_path).expect("read pool-read.jsonl");
     assert!(log_text.contains("\"record\":\"row\""), "{log_text}");
@@ -60,10 +69,7 @@ fn cli_check_pool_read_prep_negatives_and_strict_fail_closed() {
     assert!(log_text.contains("\"record\":\"negative\""), "{log_text}");
 
     // Strict mode on the blank template MUST fail closed with exit 8 (526).
-    let strict_log = std::env::temp_dir().join(format!(
-        "fdcare_pool_read_strict_check_{}.jsonl",
-        std::process::id()
-    ));
+    let strict_log = log_path.with_extension("strict.jsonl");
     let strict = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args([
             "check-pool-read",
@@ -75,8 +81,11 @@ fn cli_check_pool_read_prep_negatives_and_strict_fail_closed() {
         .current_dir(&root)
         .output()
         .expect("run strict xtask check-pool-read");
-    let _ = fs::remove_file(&strict_log);
     assert_eq!(strict.status.code(), Some(8));
     let strict_err = String::from_utf8_lossy(&strict.stderr);
     assert!(strict_err.contains("FDCARE-REF-526"), "{strict_err}");
+    assert!(strict_err.contains(strict_log.to_str().unwrap()), "{strict_err}");
+    let refusal = fs::read_to_string(&strict_log).expect("strict log");
+    assert!(refusal.contains("FDCARE-REF-526"), "{refusal}");
+    assert_eq!(fs::read_to_string(&log_path).unwrap(), log_text);
 }

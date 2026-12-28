@@ -1276,20 +1276,7 @@ pub fn run_negative_suite(repo_root: &Path) -> Vec<PoolNegativeResult> {
         .collect()
 }
 
-fn resolve_path(repo_root: &Path, raw: &str) -> PathBuf {
-    let p = PathBuf::from(raw);
-    if p.is_absolute() { p } else { repo_root.join(p) }
-}
-
-fn write_log_file(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create log directory '{}': {e}", parent.display()))?;
-    }
-    fs::write(path, content).map_err(|e| format!("cannot write log '{}': {e}", path.display()))
-}
-
-const USAGE: &str = "Usage: xtask check-pool-read [--file <path>] [--cas <dir>] [--log <path>] [--prep-check] [--run-negatives] [--negative <case>] [--json]\n";
+const USAGE: &str = "Usage: xtask check-pool-read [--file <path>] [--cas <dir>] [--log <new-path>] [--prep-check] [--run-negatives] [--json]\n       xtask check-pool-read --negative <case> [--json]\n";
 
 /// CLI entrypoint for `xtask check-pool-read`.
 #[must_use]
@@ -1297,115 +1284,44 @@ pub fn execute_check_pool_read_subcommand(
     args: &[String],
     repo_root: &Path,
 ) -> (i32, String, String) {
-    let mut record = repo_root.join(DEFAULT_TEMPLATE_REL);
-    let mut cas: Option<PathBuf> = None;
-    let mut log_path = repo_root.join(DEFAULT_LOG_REL);
-    let mut prep_check = false;
-    let mut run_negatives = false;
-    let mut single_negative: Option<String> = None;
-    let mut json_mode = false;
+    use crate::audit_cli::{Audit, Request};
 
-    let mut idx = 0;
-    while idx < args.len() {
-        match args[idx].as_str() {
-            "--help" | "-h" => return (0, USAGE.to_owned(), String::new()),
-            "--file" => {
-                let Some(v) = args.get(idx + 1).filter(|s| !s.is_empty()) else {
-                    return (
-                        2,
-                        String::new(),
-                        format!("FDCARE-REF-346: --file requires a non-empty path\n{USAGE}"),
-                    );
-                };
-                record = resolve_path(repo_root, v);
-                idx += 2;
-            }
-            "--cas" => {
-                let Some(v) = args.get(idx + 1).filter(|s| !s.is_empty()) else {
-                    return (
-                        2,
-                        String::new(),
-                        format!("FDCARE-REF-346: --cas requires a non-empty directory\n{USAGE}"),
-                    );
-                };
-                cas = Some(resolve_path(repo_root, v));
-                idx += 2;
-            }
-            "--log" => {
-                let Some(v) = args.get(idx + 1).filter(|s| !s.is_empty()) else {
-                    return (
-                        2,
-                        String::new(),
-                        format!("FDCARE-REF-346: --log requires a non-empty path\n{USAGE}"),
-                    );
-                };
-                log_path = resolve_path(repo_root, v);
-                idx += 2;
-            }
-            "--prep-check" => {
-                prep_check = true;
-                idx += 1;
-            }
-            "--run-negatives" => {
-                run_negatives = true;
-                idx += 1;
-            }
-            "--negative" => {
-                let Some(v) = args.get(idx + 1).filter(|s| !s.is_empty()) else {
-                    return (
-                        2,
-                        String::new(),
-                        format!("FDCARE-REF-346: --negative requires a case name\n{USAGE}"),
-                    );
-                };
-                single_negative = Some(v.clone());
-                idx += 2;
-            }
-            "--json" => {
-                json_mode = true;
-                idx += 1;
-            }
-            other => {
+    let check = match Audit::Pool.parse(args, repo_root) {
+        Err(e) => return (2, String::new(), format!("FDCARE-REF-346: {e}\n{USAGE}")),
+        Ok(Request::Help) => return (0, USAGE.to_owned(), String::new()),
+        Ok(Request::Check(check)) => check,
+        Ok(Request::Negative(case)) => {
+            if !POOL_NEGATIVE_CASES.contains(&case) {
                 return (
                     2,
                     String::new(),
-                    format!("FDCARE-REF-346: unknown option '{other}'\n{USAGE}"),
+                    format!(
+                        "FDCARE-REF-346: unknown --negative case '{case}' (known: {})\n{USAGE}",
+                        POOL_NEGATIVE_CASES.join(", ")
+                    ),
                 );
             }
-        }
-    }
-
-    if let Some(case) = single_negative {
-        if !POOL_NEGATIVE_CASES.contains(&case.as_str()) {
-            return (
-                2,
-                String::new(),
-                format!(
-                    "FDCARE-REF-346: unknown --negative case '{case}' (known: {})\n{USAGE}",
-                    POOL_NEGATIVE_CASES.join(", ")
-                ),
+            let res = run_negative_case(repo_root, case);
+            let line = format!(
+                "{{\"case\":\"{}\",\"expected_refusal\":\"{}\",\"expected_exit\":{},\"observed_refusal\":{},\"observed_exit\":{},\"ok\":{},\"detail\":\"{}\"}}\n",
+                json_escape(res.case),
+                res.expected_refusal,
+                res.expected_exit,
+                res.observed_refusal
+                    .as_deref()
+                    .map_or_else(|| "null".to_owned(), |r| format!("\"{}\"", json_escape(r))),
+                res.observed_exit,
+                res.ok,
+                json_escape(&res.detail),
             );
+            return (if res.ok { 0 } else { 8 }, line, String::new());
         }
-        let res = run_negative_case(repo_root, &case);
-        let line = format!(
-            "{{\"case\":\"{}\",\"expected_refusal\":\"{}\",\"expected_exit\":{},\"observed_refusal\":{},\"observed_exit\":{},\"ok\":{},\"detail\":\"{}\"}}\n",
-            json_escape(res.case),
-            res.expected_refusal,
-            res.expected_exit,
-            res.observed_refusal
-                .as_deref()
-                .map_or_else(|| "null".to_owned(), |r| format!("\"{}\"", json_escape(r))),
-            res.observed_exit,
-            res.ok,
-            json_escape(&res.detail),
-        );
-        return (if res.ok { 0 } else { 8 }, line, String::new());
-    }
+    };
 
-    let report = validate_pool_read(&record, cas.as_deref(), prep_check);
+    let report = validate_pool_read(&check.input, check.cas.as_deref(), check.prep_check);
     let mut log_body = report.to_jsonl();
 
-    let negatives = if run_negatives {
+    let negatives = if check.run_negatives {
         let suite = run_negative_suite(repo_root);
         for n in &suite {
             log_body.push_str(&format!(
@@ -1425,9 +1341,10 @@ pub fn execute_check_pool_read_subcommand(
         Vec::new()
     };
 
-    if let Err(e) = write_log_file(&log_path, &log_body) {
-        return (8, String::new(), format!("FDCARE-REF-526: {e}\n"));
-    }
+    let log_path = match check.write_log(repo_root, DEFAULT_LOG_REL, &log_body) {
+        Ok(path) => path,
+        Err(e) => return (8, String::new(), format!("FDCARE-REF-526: {e}\n")),
+    };
 
     let all_neg_ok = negatives.iter().all(|n| n.ok);
     let exit_code = if report.ok && all_neg_ok {
@@ -1438,7 +1355,7 @@ pub fn execute_check_pool_read_subcommand(
         8
     };
 
-    if json_mode {
+    if check.json {
         let first_refusal = report
             .findings
             .first()
@@ -1507,6 +1424,7 @@ pub fn execute_check_pool_read_subcommand(
                 n.detail
             ));
         }
+        stderr.push_str(&format!("log: {}\n", log_path.display()));
         (exit_code, String::new(), stderr)
     }
 }

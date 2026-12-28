@@ -9,6 +9,7 @@ pub mod airlock_artifact;
 pub mod anchor;
 pub mod asks;
 pub mod atlas;
+mod audit_cli;
 pub mod cdc_editions;
 pub mod cli_reads;
 pub mod crossings;

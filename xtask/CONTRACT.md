@@ -1009,6 +1009,13 @@ measurement reports. These tests select/build the real ingest binary through the
 - `check-day1-manifest`, `check-pool-read`, and `sealer-redteam-prep` prepare and validate inputs for human `[H]`
   beads (`BD-003`, `BD-017`, `BD-053`); they never perform WONDER exports, legal readings, or independent human
   red-team sign-off, and strict closing modes refuse agent self-signoff (`FDCARE-REF-526`, exit `8`).
+  In the first two commands, `--negative <case>` runs a single control and accepts only
+  `--json` alongside it. Use `--run-negatives` to run the whole suite with a record check.
+  Mixed modes, repeated options and missing values refuse with `FDCARE-REF-346` (exit `2`).
+  Each audit creates a new log. The first default log keeps its usual name and later runs
+  use distinct siblings. Read `log_path` in JSON or the path in the text result. An explicit
+  `--log` must name a fresh file outside the inputs. An occupied name refuses with
+  `FDCARE-REF-526` (exit `8`) and leaves the earlier bytes intact.
 
 ## Stack Rows and Lifts
 
