@@ -255,18 +255,18 @@ mod tests {
             .to_path_buf()
     }
 
-    struct TempLogDir(PathBuf);
+    pub(super) struct TempLogDir(PathBuf);
 
     impl TempLogDir {
-        fn new(label: &str) -> Self {
+        pub(super) fn new(label: &str) -> Self {
             let n = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
             let pid = std::process::id();
             let dir = std::env::temp_dir().join(format!("fdcare_e2e_unit_{label}_{pid}_{n}"));
-            fs::create_dir_all(&dir).expect("create temp log dir");
+            fs::create_dir(&dir).expect("create exclusive temp log dir");
             Self(dir)
         }
 
-        fn path(&self) -> &Path {
+        pub(super) fn path(&self) -> &Path {
             &self.0
         }
     }
@@ -585,6 +585,103 @@ mod tests {
             first_line.len() < 2048,
             "raw >4 KiB payload must not be inlined in JSONL record (got {} bytes)",
             first_line.len()
+        );
+    }
+
+    #[test]
+    fn cas_concurrent_writers_publish_one_reusable_object() {
+        let tmp = TempLogDir::new("cas-writers");
+        let bytes = vec![b'x'; CAS_INLINE_THRESHOLD_BYTES * 2];
+        let ready = std::sync::Barrier::new(4);
+        let writes = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        ready.wait();
+                        store_cas_object(tmp.path(), &bytes).expect("publish payload")
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().expect("writer"))
+                .collect::<Vec<_>>()
+        });
+        let (reference, path) = store_cas_object(tmp.path(), &bytes).expect("reuse payload");
+        assert!(writes.iter().all(|(r, p)| r == &reference && p == &path));
+        assert_eq!(
+            verify_cas_object(tmp.path(), &reference).expect("verify"),
+            bytes
+        );
+        let shard = path.parent().expect("CAS shard");
+        assert_eq!(fs::read_dir(shard).expect("read shard").count(), 1);
+    }
+
+    #[test]
+    fn cas_refuses_invalid_references_and_preserves_damaged_objects() {
+        use std::io::Write;
+
+        let source = TempLogDir::new("cas-source");
+        let bytes = vec![b'x'; CAS_INLINE_THRESHOLD_BYTES + 1];
+        let (reference, path) = store_cas_object(source.path(), &bytes).expect("write source");
+        let rel = path.strip_prefix(source.path()).expect("under test log");
+        let damaged = TempLogDir::new("cas-damaged");
+        for invalid in [
+            "cas:other:unknown".to_owned(),
+            format!("{CAS_BLAKE3_PREFIX}../outside"),
+            format!("{CAS_BLAKE3_PREFIX}{}", "A".repeat(64)),
+            format!("{CAS_BLAKE3_PREFIX}{}", "0".repeat(63)),
+        ] {
+            assert!(matches!(
+                verify_cas_object(damaged.path(), &invalid),
+                Err(LogError::SchemaViolation { .. })
+            ));
+        }
+        assert!(verify_cas_object(damaged.path(), &reference).is_err());
+        assert!(!damaged.path().join("cas").exists());
+        let wrong_path = damaged.path().join(rel);
+        let wrong = vec![b'y'; bytes.len()];
+        fs::create_dir_all(wrong_path.parent().expect("shard")).expect("create shard");
+        fs::File::create_new(&wrong_path)
+            .and_then(|mut f| f.write_all(&wrong))
+            .expect("plant different bytes of equal length");
+        assert!(verify_cas_object(damaged.path(), &reference).is_err());
+        assert!(store_cas_object(damaged.path(), &bytes).is_err());
+        assert_eq!(fs::read(&wrong_path).expect("original damage"), wrong);
+
+        let directory = TempLogDir::new("cas-directory");
+        fs::create_dir_all(directory.path().join(rel)).expect("directory at object path");
+        assert!(verify_cas_object(directory.path(), &reference).is_err());
+        assert!(store_cas_object(directory.path(), &bytes).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cas_rejects_linked_payloads_and_shards_even_with_matching_bytes() {
+        use std::os::unix::fs::symlink;
+
+        let source = TempLogDir::new("cas-link-source");
+        let bytes = vec![b'z'; CAS_INLINE_THRESHOLD_BYTES + 1];
+        let (reference, path) = store_cas_object(source.path(), &bytes).expect("write source");
+        let rel = path.strip_prefix(source.path()).expect("under source");
+        for component in rel.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
+            let tmp = TempLogDir::new("cas-link");
+            let link = tmp.path().join(component);
+            fs::create_dir_all(link.parent().expect("parent")).expect("create parent");
+            symlink(source.path().join(component), &link).expect("plant link");
+            assert!(
+                verify_cas_object(tmp.path(), &reference).is_err(),
+                "{component:?}"
+            );
+            assert!(
+                store_cas_object(tmp.path(), &bytes).is_err(),
+                "{component:?}"
+            );
+            assert!(link.is_symlink());
+        }
+        assert_eq!(
+            verify_cas_object(source.path(), &reference).expect("source"),
+            bytes
         );
     }
 

@@ -645,8 +645,11 @@
   - `xtask e2e --replay <name>` resolves one registered script (also `e2e:<name>`) before opening its log.
     An unknown name returns 346 and the registered names. Optional `--world` and `--seed` must match the recorded
     run. Before creating a sandbox, replay checks the digest, canonical replay command, test, world, seed,
-    ordered step names and argv, step results, totals and failed assertions. Inconsistent logs return 526
-    (exit 8). The usual Sim, argv and golden checks still apply.
+    ordered step names and argv, step results, totals and failed assertions. Each distinct `cas:blake3:`
+    reference must resolve to a regular file under the log directory with the recorded digest. Replay verifies
+    these objects before any step can regenerate them. An ordinary run also verifies existing objects before
+    reuse. Inconsistent logs and missing or damaged CAS evidence return 526 (exit 8). Sandbox-relative
+    evidence paths are checked in the fresh Sim world. The usual argv and golden checks still apply.
   - When the new run has a different timing-zeroed digest, replay reports both digests and writes the new
     result to `<name>.replay-<new-digest>.jsonl`. A retry still compares against the original `<name>.jsonl`.
   - A failed run also prints, for each failed step, its name, the first assertion it missed and the end of its

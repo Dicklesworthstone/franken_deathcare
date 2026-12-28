@@ -2,7 +2,7 @@
 //! assertion evaluation, `--all` index writer, `--replay` runner, and `e2e-probe` helper
 //! (`fdc-program-upi.1.2`, plan §41.1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
@@ -19,7 +19,7 @@ use crate::e2e::log::{
     AssertionResult, CAS_INLINE_THRESHOLD_BYTES, E2E_LOG_SCHEMA_VERSION, FailedAssertionRef,
     IndexRecord, JsonValue, LogError, StepRecord, StepResult, SummaryRecord, compute_log_digest,
     now_rfc3339_utc, parse_json, parse_test_log, render_test_log, store_cas_object,
-    zero_timing_fields,
+    verify_cas_object, zero_timing_fields,
 };
 use crate::e2e::script::{
     Script, ScriptViolation, UnknownScriptError, contains_pii_text, find_script,
@@ -278,6 +278,23 @@ pub fn replay_named(
     })?;
     let (steps, summary) = parse_test_log(&raw)?;
     check_replay(&script, &steps, &summary, opts)?;
+
+    // Persisted payloads belong to the original run. Check them before a fresh
+    // step could silently recreate a missing object. Relative sandbox paths
+    // are ephemeral and their evidence assertions run again with each step.
+    let mut checked = BTreeSet::new();
+    for step in &steps {
+        for path in &step.evidence_paths {
+            if path.starts_with("cas:") && checked.insert(path) {
+                verify_cas_object(&log_dir, path).map_err(|e| {
+                    HarnessError::Replay(format!(
+                        "{}: cannot verify CAS evidence for {}: {e}",
+                        script.name, step.step
+                    ))
+                })?;
+            }
+        }
+    }
 
     let mut replay_opts = opts.clone();
     replay_opts.world_id_override = Some(summary.world_id);

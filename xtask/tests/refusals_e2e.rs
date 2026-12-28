@@ -25,9 +25,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdcare_core::registry::{Milestone, load_refusal_families, load_refusals, parse_toml};
 use xtask::e2e::{
-    StepResult, parse_json, parse_test_log, registered_script_names, zero_timing_fields,
+    CAS_BLAKE3_PREFIX, CAS_INLINE_THRESHOLD_BYTES, StepRecord, StepResult, parse_json,
+    parse_test_log, registered_script_names, store_cas_object, verify_cas_object,
+    zero_timing_fields,
 };
-use xtask::refusals::{PLANTED_CASES, WHY_GOLDEN_30_CODES, resolve_or_build_fdcare_bin};
+use xtask::refusals::{
+    PLANTED_CASES, WHY_GOLDEN_30_CODES, fdcare_command, resolve_or_build_fdcare_bin,
+};
 use xtask::workspace::close_reason_lint;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -58,7 +62,7 @@ impl TempDir {
             "fdcare-refusals-e2e-{tag}-{}-{seq}",
             std::process::id()
         ));
-        fs::create_dir_all(&path).expect("create temp dir");
+        fs::create_dir(&path).expect("create exclusive temp dir");
         Self { path }
     }
 
@@ -127,6 +131,72 @@ fn real_xtask_check_refusals_passes_and_all_ten_planted_negatives_fail() {
     }
 }
 
+fn assert_replay_requires_saved_docs(
+    source: &Path,
+    log: &str,
+    steps: &[StepRecord],
+    binary: &Path,
+) {
+    use std::io::Write;
+
+    let reference = steps
+        .iter()
+        .find(|step| step.step == "robot-docs-exit-codes")
+        .and_then(|step| {
+            step.evidence_paths
+                .iter()
+                .find(|p| p.starts_with(CAS_BLAKE3_PREFIX))
+        })
+        .expect("the actual exit-code document spills to CAS");
+    let mut changed = verify_cas_object(source, reference).expect("read saved document");
+    assert!(changed.len() > CAS_INLINE_THRESHOLD_BYTES);
+    changed[0] ^= 1;
+    let hex = reference.strip_prefix(CAS_BLAKE3_PREFIX).expect("digest");
+    for damage in [false, true] {
+        let tmp = TempDir::new("why-incomplete");
+        let path = tmp.path().join("why.jsonl");
+        fs::File::create_new(&path)
+            .and_then(|mut f| f.write_all(log.as_bytes()))
+            .expect("copy log");
+        for other in steps.iter().flat_map(|step| &step.evidence_paths) {
+            if other.starts_with(CAS_BLAKE3_PREFIX) && other != reference {
+                let bytes = verify_cas_object(source, other).expect("other payload");
+                let (copy, _) = store_cas_object(tmp.path(), &bytes).expect("copy payload");
+                assert_eq!(&copy, other);
+            }
+        }
+        let file = tmp.path().join("cas/blake3").join(&hex[..2]).join(hex);
+        if damage {
+            fs::create_dir_all(file.parent().expect("shard")).expect("create shard");
+            fs::File::create_new(&file)
+                .and_then(|mut f| f.write_all(&changed))
+                .expect("plant changed bytes in isolated copy");
+        }
+        let (code, out, err) = run_xtask(
+            &[
+                "e2e",
+                "--replay",
+                "why",
+                "--log-dir",
+                &tmp.path().to_string_lossy(),
+            ],
+            Some(binary),
+        );
+        assert_eq!(code, 8, "{out} {err}");
+        assert!(
+            err.contains("cannot verify CAS evidence for robot-docs-exit-codes"),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(path).expect("original log"), log);
+        if damage {
+            assert!(err.contains("digest mismatch"), "{err}");
+            assert_eq!(fs::read(file).expect("unchanged damage"), changed);
+        } else {
+            assert!(!file.exists(), "a missing original must stay missing");
+        }
+    }
+}
+
 #[test]
 fn real_e2e_why_30_code_golden_and_deterministic_replay_and_gate_record() {
     let root = repo_root();
@@ -159,7 +229,7 @@ fn real_e2e_why_30_code_golden_and_deterministic_replay_and_gate_record() {
         .collect();
 
     for code in WHY_GOLDEN_30_CODES {
-        let out = Command::new(&fdcare_bin)
+        let out = fdcare_command(&fdcare_bin)
             .args(["why", &code.to_string(), "--json"])
             .output()
             .expect("run fdcare why");
@@ -233,6 +303,7 @@ fn real_e2e_why_30_code_golden_and_deterministic_replay_and_gate_record() {
     assert_eq!(summary_1.failed, 0);
     assert_eq!(steps_1.len(), 40);
     assert!(steps_1.iter().all(|s| s.result == StepResult::Pass));
+    assert_replay_requires_saved_docs(tmp.path(), &raw_log_1, &steps_1, &fdcare_bin);
 
     // Replay parity: timing-zeroed logs must be byte-identical.
     let (rep_code, rep_out, rep_err) = run_xtask(

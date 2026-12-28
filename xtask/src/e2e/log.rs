@@ -13,7 +13,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdcare_core::ids::Digest32;
@@ -806,32 +808,79 @@ pub fn render_test_log(steps: &[StepRecord], summary: &SummaryRecord) -> String 
     out
 }
 
+fn cas_io(path: &Path, error: io::Error) -> LogError {
+    LogError::Io {
+        path: path.display().to_string(),
+        message: error.to_string(),
+    }
+}
+
+// Only the log directory is caller-selected. Keep the shard and object underneath
+// it, including when checking a saved run whose directories already exist.
+fn cas_path(log_dir: &Path, hex: &str, create: bool) -> Result<PathBuf, LogError> {
+    if !is_hex64(hex) {
+        return Err(LogError::SchemaViolation {
+            field: "cas_ref".to_owned(),
+            message: "expected a 64-character lowercase hex digest".to_owned(),
+        });
+    }
+    if create {
+        fs::create_dir_all(log_dir).map_err(|e| cas_io(log_dir, e))?;
+    }
+    let mut path = log_dir.to_path_buf();
+    for part in ["cas", "blake3", &hex[..2]] {
+        path.push(part);
+        if create
+            && let Err(e) = fs::create_dir(&path)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(cas_io(&path, e));
+        }
+        let metadata = fs::symlink_metadata(&path).map_err(|e| cas_io(&path, e))?;
+        if !metadata.is_dir() {
+            return Err(LogError::SchemaViolation {
+                field: "cas_ref".to_owned(),
+                message: format!("expected a CAS directory at {}", path.display()),
+            });
+        }
+    }
+    Ok(path.join(hex))
+}
+
 /// Store a raw payload (> 4 KiB) in the harness CAS under `<log_dir>/cas/blake3/<aa>/<hex64>`.
 ///
 /// Writes atomically via a unique sibling temp file and rename. Returns `(cas_ref, full_path)`
 /// where `cas_ref` is `"cas:blake3:<hex64>"`.
 pub fn store_cas_object(log_dir: &Path, bytes: &[u8]) -> Result<(String, PathBuf), LogError> {
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
     let hex = Digest32::blake3(bytes).to_hex();
-    let shard = &hex[..2];
-    let dir = log_dir.join("cas").join("blake3").join(shard);
-    fs::create_dir_all(&dir).map_err(|e| LogError::Io {
-        path: dir.display().to_string(),
-        message: e.to_string(),
-    })?;
-    let final_path = dir.join(&hex);
-    if !final_path.exists() {
-        let pid = std::process::id();
-        let tmp_path = dir.join(format!(".{hex}.{pid}.tmp"));
-        fs::write(&tmp_path, bytes).map_err(|e| LogError::Io {
-            path: tmp_path.display().to_string(),
-            message: e.to_string(),
-        })?;
-        fs::rename(&tmp_path, &final_path).map_err(|e| LogError::Io {
-            path: final_path.display().to_string(),
-            message: e.to_string(),
-        })?;
+    let final_path = cas_path(log_dir, &hex, true)?;
+    let reference = format!("{CAS_BLAKE3_PREFIX}{hex}");
+    match fs::symlink_metadata(&final_path) {
+        Ok(_) => {
+            verify_cas_object(log_dir, &reference)?;
+            return Ok((reference, final_path));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(cas_io(&final_path, e)),
     }
-    Ok((format!("{CAS_BLAKE3_PREFIX}{hex}"), final_path))
+
+    // Equal payloads can be emitted concurrently by workers in the same process.
+    let pid = std::process::id();
+    let tmp_path = loop {
+        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = final_path.with_file_name(format!(".{hex}.{pid}.{seq}.tmp"));
+        match fs::File::create_new(&tmp) {
+            Ok(mut file) => {
+                file.write_all(bytes).map_err(|e| cas_io(&tmp, e))?;
+                break tmp;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(cas_io(&tmp, e)),
+        }
+    };
+    fs::rename(&tmp_path, &final_path).map_err(|e| cas_io(&final_path, e))?;
+    Ok((reference, final_path))
 }
 
 /// Resolve and verify a `"cas:blake3:<hex64>"` reference stored under `<log_dir>/cas/blake3/`.
@@ -842,17 +891,15 @@ pub fn verify_cas_object(log_dir: &Path, cas_ref: &str) -> Result<Vec<u8>, LogEr
             field: "cas_ref".to_owned(),
             message: format!("expected '{CAS_BLAKE3_PREFIX}<64hex>', got '{cas_ref}'"),
         })?;
-    if !is_hex64(hex) {
+    let path = cas_path(log_dir, hex, false)?;
+    let metadata = fs::symlink_metadata(&path).map_err(|e| cas_io(&path, e))?;
+    if !metadata.is_file() {
         return Err(LogError::SchemaViolation {
             field: "cas_ref".to_owned(),
-            message: format!("invalid 64-char lowercase hex digest in '{cas_ref}'"),
+            message: format!("expected a regular CAS file at {}", path.display()),
         });
     }
-    let path = log_dir.join("cas").join("blake3").join(&hex[..2]).join(hex);
-    let bytes = fs::read(&path).map_err(|e| LogError::Io {
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })?;
+    let bytes = fs::read(&path).map_err(|e| cas_io(&path, e))?;
     let actual = Digest32::blake3(&bytes).to_hex();
     if actual != hex {
         return Err(LogError::SchemaViolation {
