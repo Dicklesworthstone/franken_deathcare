@@ -215,11 +215,9 @@ fn new_trace_lines(dir: &Path, read: &mut BTreeMap<PathBuf, usize>) -> Vec<Strin
 pub fn run_all(repo_root: &Path, opts: &RunOptions) -> Result<AllRunOutcome, HarnessError> {
     let scripts = registered_scripts();
     let log_dir = opts.resolved_log_dir(repo_root);
-    fs::create_dir_all(&log_dir).map_err(|e| HarnessError::Io {
-        path: log_dir.display().to_string(),
-        message: e.to_string(),
-    })?;
 
+    // Leave directory creation to the first validated run (or the index
+    // writer for an empty registry). A rejected batch must leave no output.
     let mut entries = Vec::with_capacity(scripts.len());
     let mut outcomes = Vec::with_capacity(scripts.len());
     let mut exit_code = 0;
@@ -424,6 +422,10 @@ fn execute_script(
         .unwrap_or_else(|| script.world_id.clone());
     let seed = opts.seed_override.unwrap_or(script.seed);
     validate_world_id(&world_id)?;
+    // A valid Sim label can still be inadmissible as an argv token. Check
+    // the exact command we will record with the same guard used on replay.
+    let replay_command = replay_command(script, &world_id, seed);
+    validate_argv(&replay_command)?;
 
     let log_dir = opts.resolved_log_dir(repo_root);
     fs::create_dir_all(&log_dir).map_err(|e| HarnessError::Io {
@@ -550,7 +552,6 @@ fn execute_script(
 
     let (passed, failed, failed_assertions) = results(&step_records);
     let log_digest = compute_log_digest(&step_records).to_hex();
-    let replay_command = replay_command(script, &world_id, seed);
 
     let summary = SummaryRecord {
         schema_version: E2E_LOG_SCHEMA_VERSION,
@@ -1146,6 +1147,46 @@ struct SealedWorldSandbox {
     canary_token: String,
 }
 
+// Only the child changes directory. Resolve paths sent across that boundary
+// in the caller, keeping the original path spelling in the public log.
+fn caller_path(path: &Path) -> Result<PathBuf, HarnessError> {
+    std::path::absolute(path).map_err(|e| HarnessError::Io {
+        path: path.display().to_string(),
+        message: e.to_string(),
+    })
+}
+
+// A previous process with the same PID can leave a directory or a partial
+// write behind. Only a successful exclusive create grants ownership.
+fn claim_fresh<T>(
+    mut name: impl FnMut(u64) -> PathBuf,
+    create: impl Fn(&Path) -> std::io::Result<T>,
+) -> Result<(PathBuf, T), HarnessError> {
+    loop {
+        let path = name(SANDBOX_COUNTER.fetch_add(1, Ordering::Relaxed));
+        match create(&path) {
+            Ok(item) => return Ok((path, item)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(HarnessError::Io {
+                    path: path.display().to_string(),
+                    message: e.to_string(),
+                });
+            }
+        }
+    }
+}
+
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path)
+}
+
 impl SealedWorldSandbox {
     fn create(
         log_dir: &Path,
@@ -1153,7 +1194,6 @@ impl SealedWorldSandbox {
         world_id: &str,
         seed: u64,
     ) -> Result<Self, HarnessError> {
-        let seq = SANDBOX_COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
         let safe_name: String = script_name
             .chars()
@@ -1165,17 +1205,28 @@ impl SealedWorldSandbox {
                 }
             })
             .collect();
-        let root = log_dir
-            .join(".sandbox")
-            .join(format!("{safe_name}-{world_id}-{seed}-{pid}-{seq}"));
+        let parent = caller_path(log_dir)?.join(".sandbox");
+        if let Err(e) = fs::create_dir(&parent)
+            && (e.kind() != std::io::ErrorKind::AlreadyExists
+                || !fs::symlink_metadata(&parent).is_ok_and(|m| m.is_dir()))
+        {
+            return Err(HarnessError::Io {
+                path: parent.display().to_string(),
+                message: format!("expected a sandbox directory without redirection: {e}"),
+            });
+        }
+        let (root, ()) = claim_fresh(
+            |seq| parent.join(format!("{safe_name}-{world_id}-{seed}-{pid}-{seq}")),
+            private_dir,
+        )?;
         let public_dir = root.join("public");
         let sealed_dir = root.join("sealed_truth");
 
-        fs::create_dir_all(&public_dir).map_err(|e| HarnessError::Io {
+        fs::create_dir(&public_dir).map_err(|e| HarnessError::Io {
             path: public_dir.display().to_string(),
             message: e.to_string(),
         })?;
-        fs::create_dir_all(&sealed_dir).map_err(|e| HarnessError::Io {
+        fs::create_dir(&sealed_dir).map_err(|e| HarnessError::Io {
             path: sealed_dir.display().to_string(),
             message: e.to_string(),
         })?;
@@ -2673,13 +2724,16 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), HarnessError> {
         })?;
     }
     let pid = std::process::id();
-    let seq = SANDBOX_COUNTER.fetch_add(1, Ordering::Relaxed);
     let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("log");
-    let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
-    fs::write(&tmp_path, bytes).map_err(|e| HarnessError::Io {
+    let (tmp_path, mut file) = claim_fresh(
+        |seq| path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp")),
+        |p| fs::File::create_new(p),
+    )?;
+    file.write_all(bytes).map_err(|e| HarnessError::Io {
         path: tmp_path.display().to_string(),
         message: e.to_string(),
     })?;
+    drop(file);
     fs::rename(&tmp_path, path).map_err(|e| HarnessError::Io {
         path: path.display().to_string(),
         message: e.to_string(),
@@ -2725,6 +2779,73 @@ fn public_dir_contains_token(public_dir: &Path, token: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod harness_binary {
+    use super::*;
+    use crate::e2e::tests::TempLogDir;
+
+    #[test]
+    fn every_registered_default_can_issue_its_own_replay_command() {
+        let scripts = registered_scripts();
+        assert!(!scripts.is_empty());
+        for script in &scripts {
+            validate_world_id(&script.world_id).expect("registered Sim world");
+            let command = replay_command(script, &script.world_id, script.seed);
+            assert!(validate_argv(&command).is_ok(), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn fresh_scratch_preserves_abandoned_worlds_and_partial_logs() {
+        let tmp = TempLogDir::new("interrupted");
+        let root = tmp.path();
+        let old = root.join("previous");
+        let fresh = root.join("next");
+        let stale = root.join(".script.jsonl.1.0.tmp");
+        let new = root.join(".script.jsonl.1.1.tmp");
+        fs::create_dir_all(old.join("public")).expect("old public directory");
+        fs::create_dir(old.join("sealed_truth")).expect("old sealed directory");
+        let public = old.join("public/sealer_scores.json");
+        let sealed = old.join("sealed_truth/truth.sealed");
+        let abandoned = [&public, &sealed, &stale];
+        for path in abandoned {
+            fs::write(path, b"interrupted").expect("earlier run");
+        }
+
+        // Feed occupied names first, independently of concurrent test counters.
+        let mut dirs = [&old, &fresh].into_iter();
+        let (claimed, ()) = claim_fresh(
+            |_| dirs.next().expect("directory candidates").clone(),
+            private_dir,
+        )
+        .expect("claim fresh directory");
+        assert_eq!(claimed, fresh);
+        assert!(
+            fs::read_dir(&claimed)
+                .expect("public state")
+                .next()
+                .is_none()
+        );
+        let mut files = [&stale, &new].into_iter();
+        let (claimed, mut file) = claim_fresh(
+            |_| files.next().expect("file candidates").clone(),
+            |path| fs::File::create_new(path),
+        )
+        .expect("claim fresh log");
+        assert_eq!(claimed, new);
+        file.write_all(b"current").expect("write new bytes");
+        assert_eq!(fs::read(&new).expect("new bytes"), b"current");
+        for path in abandoned {
+            assert_eq!(
+                fs::read(path).expect("earlier run preserved"),
+                b"interrupted"
+            );
+        }
+        let bad = root.join("missing/run");
+        assert!(claim_fresh(|_| bad.clone(), private_dir).is_err());
+    }
 }
 
 #[cfg(test)]

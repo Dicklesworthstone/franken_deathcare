@@ -642,6 +642,9 @@
     step JSONL lines), `replay_command` (argv-only `["xtask", "e2e", "<name>", "--world", "<world_id>", "--seed", "<seed>"]`).
   - `index` record (`record: "index"`, written to `target/test-logs/INDEX.jsonl` by `xtask e2e --all`):
     `schema_version` (`1`), `name`, `test`, `world_id`, `seed`, `steps`, `passed`, `failed`, `log_path`, `log_digest`.
+  - A run selects one script, `--all` or `--replay <name>`. Conflicting or repeated selections,
+    missing option values and repeated `--world`, `--seed` or `--log-dir` arguments exit 2 before
+    any script runs or opens a log. Use `./` for a relative log path beginning with a dash.
   - `xtask e2e --replay <name>` resolves one registered script (also `e2e:<name>`) before opening its log.
     An unknown name returns 346 and the registered names. Optional `--world` and `--seed` must match the recorded
     run. Before creating a sandbox, replay checks the digest, canonical replay command, test, world, seed,
@@ -710,6 +713,12 @@
   `FDCARE-REF-325`, PII refused with `FDCARE-REF-212`); sealed truth never read by tests (asks sealer for scores only;
   direct read or canary leak fails with `FDCARE-REF-601`); payloads `> 4 KiB` stored in CAS and logged by digest only;
   fail-closed step evaluation collects all remaining steps, prints the log path, and exits nonzero.
+  The harness checks the exact replay command before creating the workspace for a run.
+  A Sim label that would fail the sealed-truth argv guard gets the same refusal (601, exit 7)
+  before a named run or batch writes a log or replaces earlier evidence.
+  Inside the selected log directory, `.sandbox` must be a directory and cannot be a symlink.
+  Each run claims a new workspace and temporary log file exclusively. Reusing a process ID
+  leaves earlier workspaces and unfinished writes untouched.
 - **Generated plan regions (GATE-DOCSCHEMA-01, `docschema`):** every `<!-- DOCSCHEMA:BEGIN/END <id> -->` region in
   `planning/plan_parts/*.md` and in the assembled plan equals its regeneration from the source `docschema::REGIONS`
   names (struct items verbatim, `[[array]]` registry rows as a table, an item's doctest with hidden lines dropped);

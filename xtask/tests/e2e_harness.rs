@@ -39,13 +39,26 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(label: &str) -> Self {
-        let seq = IT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "fdcare_e2e_it_{label}_{}_{seq}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).expect("create temp dir");
-        Self(dir)
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        for _ in 0..128 {
+            let seq = IT_SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "fdcare_e2e_it_{label}_{}_{seq}",
+                std::process::id()
+            ));
+            match builder.create(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create {}: {e}", dir.display()),
+            }
+        }
+        panic!("no unused test directory for {label}");
     }
 
     fn path(&self) -> &Path {
@@ -243,6 +256,149 @@ fn run_e2e(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("run xtask e2e")
 }
 
+// Cargo selects the checkout through CARGO_MANIFEST_DIR. The caller is free
+// to start in a different directory and pass a path relative to that caller.
+fn from_caller(dir: &Path) -> Command {
+    let mut cmd = Command::new(xtask_bin());
+    cmd.current_dir(dir)
+        .env_clear()
+        .env("CARGO_MANIFEST_DIR", repo_root().join("xtask"))
+        .env("FDCARE_E2E_NET_DENIED", "1");
+    cmd
+}
+
+#[test]
+fn fresh_scratch_refuses_a_redirected_or_occupied_sandbox_before_logging() {
+    let tmp = TempDir::new("scratch-parent");
+    let check = |dir: &Path| {
+        let out = run_e2e(dir, &["harness-selftest"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(5), "{err}");
+        assert!(err.contains(".sandbox"), "{err}");
+        assert!(!dir.join("harness-selftest.jsonl").exists());
+    };
+    let file = tmp.path().join(".sandbox");
+    fs::write(&file, b"occupied").expect("occupied sandbox name");
+    check(tmp.path());
+    assert_eq!(fs::read(file).expect("original file"), b"occupied");
+
+    #[cfg(unix)]
+    {
+        let logs = tmp.path().join("logs");
+        let other = tmp.path().join("other");
+        fs::create_dir(&logs).expect("log directory");
+        fs::create_dir(&other).expect("separate empty directory");
+        std::os::unix::fs::symlink(&other, logs.join(".sandbox")).expect("redirect");
+        check(&logs);
+        assert!(
+            fs::read_dir(other)
+                .expect("unchanged directory")
+                .next()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn fresh_scratch_concurrent_selftests_leave_one_complete_replayable_log() {
+    let tmp = TempDir::new("parallel-logs");
+    let logs = tmp.path().join("logs");
+    #[cfg(unix)]
+    {
+        let real = tmp.path().join("real");
+        fs::create_dir(&real).expect("actual log directory");
+        std::os::unix::fs::symlink(&real, &logs).expect("caller-selected log directory");
+    }
+    let check = |args: &[&str]| {
+        let out = run_e2e(&logs, args);
+        assert!(out.status.success(), "{out:?}");
+        let bytes = fs::read_to_string(logs.join("harness-selftest.jsonl")).expect("complete log");
+        assert_eq!(
+            zero_timing_fields(&bytes).expect("normalized log"),
+            include_str!("goldens/harness_selftest.jsonl")
+        );
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| check(&["harness-selftest"]));
+        }
+    });
+    check(&["--replay", "harness-selftest"]);
+    assert!(
+        fs::read_dir(logs.join(".sandbox"))
+            .expect("sandbox parent")
+            .next()
+            .is_none()
+    );
+    assert_eq!(fs::read_dir(&logs).expect("logs").count(), 2);
+}
+
+#[test]
+fn cli_e2e_rejects_ambiguous_requests_before_touching_logs() {
+    let tmp = TempDir::new("arguments");
+    let saved = tmp.path().join("saved");
+    let unused = tmp.path().join("unused");
+    let name = "harness-selftest";
+    let original = run_e2e(&saved, &[name]);
+    assert!(original.status.success(), "{original:?}");
+    let log = saved.join("harness-selftest.jsonl");
+    let before = fs::read(&log).expect("original evidence");
+    let reject = |args: &[&str], dir: &Path| {
+        let output = from_caller(tmp.path())
+            .env("PATH", tmp.path())
+            .args(["e2e", "--log-dir"])
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("parse e2e request");
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        assert!(!output.stderr.is_empty(), "{args:?}");
+        assert!(!unused.exists(), "{args:?} created a log directory");
+        assert!(!tmp.path().join("other").exists());
+        assert_eq!(fs::read(&log).expect("preserved log"), before);
+    };
+    for args in [
+        &[name, "--all"][..],
+        &["--all", name],
+        &["--all", "--all"],
+        &["--all", "--replay", name],
+        &["--replay", "--all"],
+        &["--replay", name, name],
+        &[name, "--world", "--all"],
+        &[name, "--seed", "--world", "sim-x"],
+        &[name, "--log-dir", "other"],
+        &[name, "--seed", "43", "--seed", "42"],
+        &["--world", "sim-day", name, "--world", "sim-selftest-001"],
+    ] {
+        reject(args, &unused);
+    }
+    for args in [
+        &["--replay", name, "--seed", "43", "--seed", "42"][..],
+        &[
+            "--world",
+            "sim-day",
+            "--replay",
+            name,
+            "--world",
+            "sim-selftest-001",
+        ],
+        &["--replay", name, "--log-dir", "other"],
+    ] {
+        reject(args, &saved);
+    }
+    for missing in ["", "--all", "--replay", "--world", "--seed", "--log-dir"] {
+        let out = from_caller(tmp.path())
+            .args(["e2e", name, "--log-dir", missing])
+            .output()
+            .expect("reject missing log directory");
+        assert_eq!(out.status.code(), Some(2), "{missing:?}: {out:?}");
+    }
+    assert_eq!(fs::read_dir(tmp.path()).expect("caller folder").count(), 1);
+    let replay = run_e2e(&saved, &["--seed", "42", "--replay", name]);
+    assert!(replay.status.success(), "{replay:?}");
+}
+
 #[test]
 fn cli_e2e_replay_rejects_a_misfiled_run_and_inconsistent_summaries() {
     let source = TempDir::new("replay-source");
@@ -315,6 +471,49 @@ fn cli_e2e_replay_rejects_a_misfiled_run_and_inconsistent_summaries() {
     );
     assert!(alias.status.success());
     assert!(String::from_utf8_lossy(&alias.stdout).contains(&summary.log_digest));
+}
+
+#[test]
+fn cli_e2e_replay_rejects_unusable_worlds_before_the_original_run() {
+    let tmp = TempDir::new("replay-preflight");
+    let logs = tmp.path().join("saved");
+    let unused = tmp.path().join("unused");
+    let seed = u64::MAX.to_string();
+    for world in ["sim-night", "sim-night.ordinary"] {
+        let run = run_e2e(&logs, &["registries", "--world", world, "--seed", &seed]);
+        assert!(run.status.success(), "{run:?}");
+        let path = logs.join("registries.jsonl");
+        let original = fs::read_to_string(&path).expect("original registry log");
+        let (_, summary) = parse_test_log(&original).expect("original registry summary");
+        assert_eq!(summary.world_id, world);
+        assert_eq!(summary.seed, u64::MAX);
+
+        for rejected in ["sim-night.sealed", "sim-sealed_truth-label"] {
+            for (mode, dest) in [
+                ("registries", &unused),
+                ("registries", &logs),
+                ("--all", &unused),
+            ] {
+                let out = from_caller(tmp.path())
+                    .env("PATH", tmp.path())
+                    .args(["e2e", mode, "--world", rejected, "--log-dir"])
+                    .arg(dest)
+                    .output()
+                    .expect("preflight");
+                assert_eq!(out.status.code(), Some(7), "{out:?}");
+                assert!(String::from_utf8_lossy(&out.stderr).contains("FDCARE-REF-601"));
+                assert!(!unused.exists());
+                assert_eq!(fs::read_to_string(&path).expect("preserved log"), original);
+            }
+        }
+        let replay = run_e2e(&logs, &["--replay", "registries"]);
+        assert!(replay.status.success(), "{replay:?}");
+        let rerun = fs::read_to_string(&path).expect("replayed registry log");
+        assert_eq!(
+            zero_timing_fields(&rerun).expect("normalized replay"),
+            zero_timing_fields(&original).expect("normalized original")
+        );
+    }
 }
 
 #[test]

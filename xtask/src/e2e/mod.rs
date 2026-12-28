@@ -61,40 +61,51 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
         return 0;
     }
 
+    enum Mode<'a> {
+        Named(&'a str),
+        Replay(&'a str),
+        All,
+    }
+    let mut mode = None;
     let mut opts = RunOptions::standard();
-    let mut mode_all = false;
-    let mut replay_target: Option<String> = None;
-    let mut script_name: Option<String> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--all" => {
-                mode_all = true;
-                i += 1;
-            }
+    let mut words = args.iter().map(String::as_str);
+    while let Some(arg) = words.next() {
+        let mut value = || {
+            words
+                .next()
+                .filter(|s| !s.is_empty() && !s.starts_with('-'))
+        };
+        let selection = match arg {
+            "--all" => Mode::All,
             "--replay" => {
-                if replay_target.is_some() {
-                    eprintln!("xtask e2e accepts one --replay target");
-                    return 2;
-                }
-                let Some(name) = args.get(i + 1) else {
+                let Some(name) = value() else {
                     eprintln!("xtask e2e --replay requires a script name");
                     return 2;
                 };
-                replay_target = Some(name.clone());
-                i += 2;
+                Mode::Replay(name)
+            }
+            "--world" if opts.world_id_override.is_some() => {
+                eprintln!("xtask e2e accepts only one --world");
+                return 2;
+            }
+            "--seed" if opts.seed_override.is_some() => {
+                eprintln!("xtask e2e accepts only one --seed");
+                return 2;
+            }
+            "--log-dir" if opts.log_dir.is_some() => {
+                eprintln!("xtask e2e accepts only one --log-dir");
+                return 2;
             }
             "--world" => {
-                let Some(world) = args.get(i + 1) else {
+                let Some(world) = value() else {
                     eprintln!("xtask e2e --world requires a synthetic Sim world_id");
                     return 2;
                 };
-                opts.world_id_override = Some(world.clone());
-                i += 2;
+                opts.world_id_override = Some(world.to_owned());
+                continue;
             }
             "--seed" => {
-                let Some(seed_str) = args.get(i + 1) else {
+                let Some(seed_str) = value() else {
                     eprintln!("xtask e2e --seed requires an unsigned 64-bit integer");
                     return 2;
                 };
@@ -103,37 +114,30 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
                     return 2;
                 };
                 opts.seed_override = Some(seed);
-                i += 2;
+                continue;
             }
             "--log-dir" => {
-                let Some(dir) = args.get(i + 1) else {
+                let Some(dir) = value() else {
                     eprintln!("xtask e2e --log-dir requires a directory path");
                     return 2;
                 };
                 opts.log_dir = Some(PathBuf::from(dir));
-                i += 2;
+                continue;
             }
             flag if flag.starts_with('-') => {
                 eprintln!("unknown `xtask e2e` flag '{flag}'");
                 print_e2e_usage();
                 return 2;
             }
-            positional => {
-                if script_name.is_some() {
-                    eprintln!("unexpected extra positional argument '{positional}'");
-                    return 2;
-                }
-                script_name = Some(positional.to_owned());
-                i += 1;
-            }
+            name => Mode::Named(name),
+        };
+        if mode.replace(selection).is_some() {
+            eprintln!("xtask e2e requires exactly one script, --all, or --replay <name>");
+            return 2;
         }
     }
 
-    if replay_target.is_some() && (mode_all || script_name.is_some()) {
-        eprintln!("xtask e2e --replay takes one name and cannot be combined with another run");
-        return 2;
-    }
-    if mode_all {
+    if let Some(Mode::All) = mode {
         return match run_all(repo_root, &opts) {
             Ok(all) => {
                 for outcome in &all.outcomes {
@@ -167,8 +171,8 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
         };
     }
 
-    if let Some(target) = replay_target {
-        return match replay_named(repo_root, &target, &opts) {
+    if let Some(Mode::Replay(target)) = mode {
+        return match replay_named(repo_root, target, &opts) {
             Ok(rep) => {
                 if rep.matched && rep.outcome.effective_exit_code == 0 {
                     println!(
@@ -199,12 +203,12 @@ pub fn run_e2e_cli(args: &[String], repo_root: &Path) -> i32 {
         };
     }
 
-    let Some(name) = script_name else {
+    let Some(Mode::Named(name)) = mode else {
         print_e2e_usage();
         return 2;
     };
 
-    match run_named(repo_root, &name, &opts) {
+    match run_named(repo_root, name, &opts) {
         Ok(outcome) => {
             if outcome.effective_exit_code == 0 {
                 println!(
