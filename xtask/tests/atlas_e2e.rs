@@ -17,19 +17,27 @@ fn passes_and_replays(name: &str) {
     let steps = find_script(name).expect("registered").steps.len();
     let opts = RunOptions::default();
     let first = run_named(&root, name, &opts).unwrap_or_else(|e| panic!("e2e:{name} failed: {e}"));
+    // The JSONL records the exit and digest. Only the runner has the filtered fixture error.
     assert_eq!(
         (first.summary.failed, first.summary.passed),
         (0, steps),
-        "e2e:{name} (log: {}): {:?}",
+        "e2e:{name} missed {} assertions (log {})\n{:.2048}",
+        first.summary.failed_assertions.len(),
         first.log_path,
-        first.summary.failed_assertions
+        first.failure_message.as_deref().unwrap_or_default()
     );
     let replay = replay_named(&root, name, &opts)
         .unwrap_or_else(|e| panic!("e2e:{name} replay failed: {e}"));
     assert!(
         replay.matched,
-        "e2e:{name} replay differs (log: {})",
-        first.log_path
+        "e2e:{name} replay differs (original {}, replay {})\n{:.2048}",
+        first.log_path,
+        replay.outcome.log_path,
+        replay
+            .outcome
+            .failure_message
+            .as_deref()
+            .unwrap_or_default()
     );
     assert_eq!(first.summary.log_digest, replay.replayed_digest);
 }

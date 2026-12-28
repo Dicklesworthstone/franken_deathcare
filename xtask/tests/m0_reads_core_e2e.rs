@@ -39,10 +39,13 @@ fn e2e_m0_reads_core_runs_through_shared_harness_and_replays_byte_identically() 
     let first = run_named(&root, "m0-reads-core", &opts)
         .unwrap_or_else(|e| panic!("e2e:m0-reads-core run failed: {e}"));
     let log_path = first.log_path.clone();
+    // Keep the first fixture error visible even when later reads fail on missing inputs.
     assert_eq!(
-        first.summary.failed, 0,
-        "e2e:m0-reads-core had failed steps (log: {log_path}): {:?}",
-        first.summary.failed_assertions
+        first.summary.failed,
+        0,
+        "e2e:m0-reads-core missed {} assertions (log {log_path})\n{:.2048}",
+        first.summary.failed_assertions.len(),
+        first.failure_message.as_deref().unwrap_or_default()
     );
     assert_eq!(
         first.summary.passed, steps,
@@ -90,7 +93,13 @@ fn e2e_m0_reads_core_runs_through_shared_harness_and_replays_byte_identically() 
         .unwrap_or_else(|e| panic!("e2e:m0-reads-core replay failed (log: {log_path}): {e}"));
     assert!(
         replay.matched,
-        "e2e:m0-reads-core replay was not byte-identical (log: {log_path})"
+        "e2e:m0-reads-core replay differs (original {log_path}, replay {})\n{:.2048}",
+        replay.outcome.log_path,
+        replay
+            .outcome
+            .failure_message
+            .as_deref()
+            .unwrap_or_default()
     );
     assert_eq!(
         first.summary.log_digest, replay.replayed_digest,
