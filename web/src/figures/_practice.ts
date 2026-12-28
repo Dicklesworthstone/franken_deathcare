@@ -91,6 +91,15 @@ export async function restart() {
   changed();
 }
 export const peek = () => night().then(() => call<Bytes>("peek"));
-export const flip = (at: number) => call<Bytes>("flip", String(at));
-export const mend = () => call<Bytes>("mend");
+/** Editing bytes in the auditor invalidates a read without adding a move. */
+export const onByteEdit = (refresh: () => void) => addEventListener("practice-bytes", refresh);
+function edit(op: "flip" | "mend", ...args: string[]) {
+  // The worker processes messages in order. Invalidate earlier replies
+  // immediately and queue the new board read behind this edit.
+  const bytes = call<Bytes>(op, ...args);
+  dispatchEvent(new Event("practice-bytes"));
+  return bytes;
+}
+export const flip = (at: number) => edit("flip", String(at));
+export const mend = () => edit("mend");
 export const fdcare = (args: string[]) => call<Run>("fdcare", ...args);

@@ -1,7 +1,7 @@
 /** Six in the morning at the practice company: who is where, what the reader can try, and what the engine says back. */
 import { latestAccepted, SIX_AM, type Entry, type Night } from "../client/practice";
-import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, type Move, type Person } from "../model/shift";
-import { move, moves, restart, watchNight } from "./_practice";
+import { BAYS, cellName, clock, explain, happened, minute, moves as options, NIGHT, people, shiftDeadlines, type Move, type Person } from "../model/shift";
+import { fdcare, move, moves, onByteEdit, restart, watchNight } from "./_practice";
 import { $, embedded, esc, fmt, reveal, showTook, took } from "./lib";
 
 /** What the registry calls each refusal. */
@@ -38,6 +38,17 @@ function board(all: Person[], now: number, soldTwice: boolean) {
   }).join("")}</div></div>
 <div class="ward warm"><p>Receiving<b>no refrigeration</b></p><div class="queue">${out.map(card).join("") || '<span class="free">Empty</span>'}</div></div>${left.length ? `<div class="ward gone"><p>Released<b>custody handed over</b></p><div class="queue">${left.map(card).join("")}</div></div>` : ""}
 <div class="assets"><div class="${soldTwice ? "no" : ""}"><span>Grave 214</span><b>Sold once</b></div><div><span>Cemetery care fund</span><b>$412,000 <small>principal</small></b></div><div><span>Prepaid funeral</span><b>$9,000 <small>in trust</small></b></div></div></div>`;
+}
+
+function clockList(rows: ReturnType<typeof shiftDeadlines>) {
+  if (!rows) return "Deadlines unavailable. Check the practice ledger in the auditor.";
+  if (!rows.length) return "The case board lists no running clocks.";
+  return `<ul>${rows.map(({ id, label, minutes }) => {
+    const m = Math.abs(minutes);
+    const span = [m >= 60 && `${Math.floor(m / 60)} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(" ");
+    const time = minutes ? `${span} ${minutes < 0 ? "overdue" : "left"}` : "Due now";
+    return `<li${minutes < 0 ? ' class="past"' : ""}><span><b>${id}</b> ${label}</span><strong>${time}</strong></li>`;
+  }).join("")}</ul>`;
 }
 
 const short = (digest: string) => `${digest.slice(0, 8)}…${digest.slice(-6)}`;
@@ -90,7 +101,8 @@ export function view(n: Pick<Night, "entries">, done: Entry[] | undefined, codes
   const reading = stored && chosen === stored.id && !last;
   const selected = reading ? index : entries.length - 1;
   const answer = reading ? receipt(stored, index + 1) : verdict(options.find((m) => m.id === chosen), last, codes, entries.length);
-  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(now)}</b>${day}</p>${board(people(entries), now, last?.id === "resell-grave")}</div>
+  return `<div class="shift"><div class="shift-board"><p class="shift-at"><b>${clock(now)}</b>${day}</p>${board(people(entries), now, last?.id === "resell-grave")}
+<div class="shift-clocks"><button type="button" class="btn sm" data-deadlines aria-expanded="false" aria-controls="shift-times"${done ? "" : " disabled"}>Check deadlines</button><div id="shift-times" aria-live="polite"></div></div></div>
 <div class="shift-moves" role="group" aria-label="Moves">${about
     .map(
       (a) =>
@@ -119,20 +131,57 @@ export default function mount(root: HTMLElement) {
   let last: (Entry & { ms: number }) | undefined;
   let busy = false;
   const reset = $<HTMLButtonElement>(root, "[data-restart]");
+  let company: Night | undefined;
+  let open = false;
+  let revision = 0;
+  let clocks = "";
+  const paintClocks = () => {
+    const button = $(out, "[data-deadlines]");
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "Hide deadlines" : "Check deadlines";
+    $(out, "#shift-times").innerHTML = open ? clocks : "";
+  };
+  // Only an explicit request loads the CLI. Once open, keep the list on
+  // the same ledger as the board, including changes made in the auditor.
+  const refreshClocks = async () => {
+    const started = ++revision;
+    if (!open || !company) {
+      clocks = "";
+      paintClocks();
+      return;
+    }
+    clocks = "Reading deadlines from the case board…";
+    paintClocks();
+    try {
+      const result = await fdcare(["case", "board", "--focus", "clocks", "--json"]);
+      if (started !== revision) return;
+      clocks = clockList(shiftDeadlines(result, company, moves));
+    } catch {
+      if (started !== revision) return;
+      clocks = "The command line didn’t load. Close and reopen the deadlines to retry.";
+    }
+    paintClocks();
+  };
+  onByteEdit(refreshClocks);
   const draw = () => {
     const focus = document.activeElement?.closest<HTMLElement>("[data-move]")?.dataset.move;
     // On a phone the moves swipe sideways, and a redraw shouldn't send them back to the start.
     const along = out.querySelector(".shift-moves")?.scrollLeft ?? 0;
     out.innerHTML = view({ entries }, ready ? moves : undefined, codes, chosen, last);
+    paintClocks();
     $(out, ".shift-moves").scrollLeft = along;
     if (focus) root.querySelector<HTMLElement>(`[data-move="${focus}"]`)?.focus({ preventScroll: true });
   };
   watchNight((n) => {
+    if (n !== company) open = false;
+    clocks = "";
+    company = n;
     ready = !!n;
     entries = n?.entries ?? preview;
     if (!moves.length) chosen = last = undefined;
     reset.disabled = busy;
     draw();
+    void refreshClocks();
     if (n) showTook(status, n.ms);
     else {
       status.textContent = "";
@@ -141,6 +190,11 @@ export default function mount(root: HTMLElement) {
   });
   out.addEventListener("click", async (event) => {
     const target = event.target as Element;
+    if (target.closest("[data-deadlines]") && ready) {
+      open = !open;
+      await refreshClocks();
+      return;
+    }
     const at = target.closest<HTMLElement>("[data-link]")?.dataset.link;
     if (at) {
       const all = [...entries, ...moves.filter((e) => e.ok)];

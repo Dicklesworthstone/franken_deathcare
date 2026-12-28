@@ -120,6 +120,8 @@ test("the shift and auditor render a read-only preview until the tab opens a rea
   disabled("data-move", 11);
   disabled("data-at", 128);
   disabled("data-check", 3);
+  expect(html).toContain('data-deadlines aria-expanded="false" aria-controls="shift-times" disabled');
+  expect(html).toContain('id="shift-times" aria-live="polite"></div>');
   expect(html).toContain("Scripted preview");
   expect(html).toContain("data-restart disabled");
   expect(html).not.toContain("Your shift starts now.");

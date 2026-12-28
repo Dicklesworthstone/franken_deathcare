@@ -2,7 +2,8 @@
  * Words and staging for the practice company's night. The events themselves, their digests and every
  * refusal come from the engine (web/wasm/fdcare/src/company.rs).
  */
-import type { Entry } from "../client/practice";
+import { latestAccepted, shiftCut, SIX_AM, type Entry, type Night } from "../client/practice";
+import type { Run } from "../client/wasi";
 
 /** Six in the evening, Central time, 1 December 2026. */
 export const SIX_PM = 1_796_169_600;
@@ -136,6 +137,50 @@ export function people(entries: Entry[], until = Infinity): Person[] {
     else if (what === "mismatch") p.identityReview = true;
   }
   return [...all.values()];
+}
+
+/** All deadlines from a single case board read, including the second clock
+ * on a pending handoff. The first clock on a case row alone misses it. */
+export function shiftDeadlines(run: Run, original: Night, changes: Entry[]) {
+  if (run.code !== 0) return;
+  try {
+    const { verb, status, exit, refusal, world, anchor, data, deadlines, page } = JSON.parse(run.out);
+    const now = changes.reduce(latestAccepted, original.entries.reduce(latestAccepted, SIX_AM)) * 1000;
+    const board = data.board;
+    if (verb !== "case board" || status !== "ok" || exit !== 0 || refusal !== null ||
+        world.kind !== "sim" || world.instance !== "W-night" || world.tenant !== "operator-night" ||
+        anchor.freshness !== "current" || Date.parse(anchor.as_of) !== now || !shiftCut(original, changes, anchor) ||
+        board.focus !== "clocks" || board.site_filter !== null || page !== null ||
+        !Array.isArray(board.cases) || board.matching !== String(board.cases.length) || !Array.isArray(deadlines)) return;
+
+    const rows: { id: string; label: string; minutes: number }[] = [];
+    const seen = new Set<string>();
+    for (const row of board.cases) {
+      if (typeof row.case !== "string" || !/^C-1-\d+$/.test(row.case) || seen.has(row.case)) return;
+      seen.add(row.case);
+      // A holding estimate names the case. The countersignature names
+      // the unit on the handoff. Never infer one identity from the other.
+      const next = row.next_clock;
+      const clocks = deadlines.filter((d) => d.subject === row.case || d.subject === next.subject);
+      if (!clocks.length || String(clocks.length) !== row.running_clocks ||
+          !clocks.some((d) => d.subject === next.subject && d.kind === next.kind &&
+            d.state === next.state && d.due === next.due && next.past_due === (Date.parse(d.due) < now))) return;
+      for (const d of clocks) {
+        const minutes = (Date.parse(d.due) - now) / 60_000;
+        if (!Number.isSafeInteger(minutes) || seen.has(d.kind + "/" + d.subject)) return;
+        seen.add(d.kind + "/" + d.subject);
+        const holding = d.kind === "HoldingClock" && d.subject === row.case && d.state === "Estimated";
+        const transfer = d.kind === "CustodyCountersignature" && /^U-\d+$/.test(d.subject) &&
+          d.state === (minutes < 0 ? "Breached" : "Known");
+        if (!holding && !transfer) return;
+        rows.push({ id: row.case.slice(4), label: holding ? "Holding estimate" : "Countersignature", minutes });
+      }
+    }
+    if (rows.length !== deadlines.length || board.past_due_clocks !== String(rows.filter((r) => r.minutes < 0).length)) return;
+    return rows.sort((a, b) => a.minutes - b.minutes);
+  } catch {
+    return;
+  }
 }
 
 /* ---------- The town ---------- */

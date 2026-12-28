@@ -1,5 +1,5 @@
 /** Tamper with the ledger's own bytes, then let the project's command line find it. */
-import { ROW, type Bytes, type Entry, type Night } from "../client/practice";
+import { ROW, shiftCut, type Bytes, type Entry, type Night } from "../client/practice";
 import type { Run } from "../client/wasi";
 import { fdcare, flip, mend, moves, night, peek, watchNight } from "./_practice";
 import { cellName } from "../model/shift";
@@ -20,45 +20,21 @@ export function dump(b: Bytes, ready = true) {
   return `<div class="hex" role="grid" aria-label="Bytes ${b.from} to ${b.from + b.bytes.length - 1} of the custody ledger">${rows.join("")}</div>`;
 }
 
-/** Every accepted event adds one record to its ledger and one to the operation journal. */
 function verifiedCells(out: string, original: Night, changes: Entry[]) {
-  if (!original.entries.length || original.entries.length * 2 !== original.records ||
-      original.entries.some((e) => !e.ok)) return;
-  const counts = new Map<string, number>();
-  const count = (e: Entry) => {
-    counts.set(e.cell, (counts.get(e.cell) ?? 0) + 1);
-    counts.set("CELL-OPJ", (counts.get("CELL-OPJ") ?? 0) + 1);
-  };
-  original.entries.forEach(count);
-  const heads = { ...original.heads };
-  if (Object.keys(heads).length !== counts.size) return;
-  for (const [cell, n] of counts) if (heads[cell]?.seq !== String(n - 1)) return;
-
-  // Two different decisions can leave every count the same. Follow the
-  // writer's journal in order and keep each affected cell's actual head.
-  for (const e of changes) {
-    if (!e.ok) continue;
-    const receipt = e.commit;
-    if (!receipt?.previousJournal || receipt.previousJournal !== heads["CELL-OPJ"]?.digest ||
-        receipt.cell?.seq !== String(counts.get(e.cell)) || receipt.journal?.seq !== String(counts.get("CELL-OPJ"))) return;
-    heads[e.cell] = receipt.cell;
-    heads["CELL-OPJ"] = receipt.journal;
-    count(e);
-  }
   try {
     const { verb, status, exit, world, data, anchor, refusal } = JSON.parse(out);
+    const cut = shiftCut(original, changes, anchor);
+    if (!cut) return;
+    const { heads, counts } = cut;
     if (verb !== "ledger verify" || status !== "ok" || exit !== 0 || refusal !== null || world.kind !== "sim" ||
         world.instance !== "W-night" || world.tenant !== "operator-night" || data.verified !== true ||
-        !Array.isArray(data.cells) || data.cells.length !== counts.size ||
-        !Array.isArray(anchor.heads) || anchor.heads.length !== counts.size) return;
+        !Array.isArray(data.cells) || data.cells.length !== counts.size) return;
     const rows: [string, number][] = [];
     for (const row of data.cells) {
       const n = counts.get(row.cell);
       if (!n || row.record_count !== String(n) || row.head_seq !== String(n - 1) ||
           row.head_digest !== heads[row.cell]?.digest ||
-          row.uncommitted_tail_bytes !== "0" || typeof row.head_digest !== "string" || !/^[0-9a-f]{64}$/.test(row.head_digest) ||
-          !anchor.heads.some((h: { cell: string; seq: number; digest: string }) =>
-            h.cell === row.cell && h.seq === n - 1 && h.digest === row.head_digest)) return;
+          row.uncommitted_tail_bytes !== "0" || typeof row.head_digest !== "string" || !/^[0-9a-f]{64}$/.test(row.head_digest)) return;
       rows.push([row.cell, n]);
       counts.delete(row.cell);
     }

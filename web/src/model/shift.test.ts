@@ -5,7 +5,7 @@ import { refusal } from "../data";
 import { view } from "../figures/shift";
 import { company, night } from "../kernel";
 import { moment } from "../scene/night";
-import { explain, happened, minute, moves, NIGHT, people, trips } from "./shift";
+import { explain, happened, minute, moves, NIGHT, people, shiftDeadlines, trips } from "./shift";
 
 // Each step runs the whole engine, and other work may be sharing the processor.
 setDefaultTimeout(60_000);
@@ -164,6 +164,82 @@ describe("moves", () => {
     expect(screen()).not.toContain("One signature of two");
     c.restart();
     expect(view(c.night, [], {})).not.toContain("25 h 40 min");
+  });
+  test("the case board separates holding estimates from transfer deadlines on this shift", () => {
+    const c = company();
+    const history: ReturnType<typeof c.move>[] = [];
+    const read = () => c.fdcare(["case", "board", "--focus", "clocks", "--json"]);
+    const rows = () => shiftDeadlines(read(), c.night, history);
+    const verify = () => c.fdcare(["ledger", "verify", "--json"]).out;
+    const initial = [
+      { id: "1005", label: "Countersignature", minutes: 15 },
+      { id: "1004", label: "Holding estimate", minutes: 1145 },
+      { id: "1005", label: "Holding estimate", minutes: 1400 },
+    ];
+    const start = verify();
+    const before = read();
+    expect(rows()).toEqual(initial);
+    expect(verify()).toBe(start);
+    history.push(c.move("late-1004"));
+    expect(history[0]?.code).toBe(122);
+    expect(rows()).toEqual(initial);
+    history.push(c.move("release-1001"));
+    expect(rows()).toEqual(initial);
+    // Same read time, but the signed history and the released history
+    // each have a different 74th record.
+    const other = company();
+    const signed = other.move("countersign-1005");
+    expect(signed.ok).toBe(true);
+    expect(shiftDeadlines(read(), other.night, [signed])).toBeUndefined();
+    expect(shiftDeadlines(before, c.night, history)).toBeUndefined();
+    history.push(c.move("cool-1004"));
+    expect(rows()).toEqual(initial.filter((row) => row.id === "1005"));
+    history.push(c.move("late-1004"));
+    const late = [
+      { id: "1005", label: "Countersignature", minutes: -1485 },
+      { id: "1005", label: "Holding estimate", minutes: -100 },
+    ];
+    expect(rows()).toEqual(late);
+    const old = read();
+    history.push(c.move("countersign-1005"));
+    expect(rows()).toEqual(late.slice(1));
+    expect(shiftDeadlines(old, c.night, history)).toBeUndefined();
+    const intact = verify();
+    c.flip(c.peek().from);
+    expect(read().code).toBe(8);
+    expect(rows()).toBeUndefined();
+    c.mend();
+    expect(rows()).toEqual(late.slice(1));
+    expect(verify()).toBe(intact);
+    c.restart();
+    expect(shiftDeadlines(read(), c.night, [])).toEqual(initial);
+    expect(verify()).toBe(start);
+  });
+  test("a partial, contradictory or unbound clock reply cannot replace the current board", () => {
+    const c = company();
+    const run = c.fdcare(["case", "board", "--focus", "clocks", "--json"]);
+    expect(run.code).toBe(0);
+    const frame = JSON.parse(run.out);
+    const { anchor, data: { board }, deadlines } = frame;
+    const bad = [
+      { verb: "case show" }, { status: "degraded" }, { exit: 8 }, { refusal: {} },
+      { world: { ...frame.world, tenant: "other" } }, { page: {} },
+      { anchor: { ...anchor, heads: anchor.heads.slice(1) } },
+      { anchor: { ...anchor, as_of: "2026-12-03T13:00:00Z" } },
+      { data: { board: { ...board, focus: "custody" } } },
+      { data: { board: { ...board, past_due_clocks: "1" } } },
+      { deadlines: deadlines.slice(0, 2) },
+      { deadlines: [deadlines[0], deadlines[1], deadlines[1]] },
+      { deadlines: [deadlines[0], deadlines[1], { ...deadlines[2], state: "Known" }] },
+      { deadlines: [deadlines[0], deadlines[1], { ...deadlines[2], due: "unknown" }] },
+    ];
+    for (const patch of bad) {
+      const out = JSON.stringify({ ...frame, ...patch });
+      expect(shiftDeadlines({ ...run, out }, c.night, [])).toBeUndefined();
+    }
+    expect(shiftDeadlines({ ...run, out: run.out.slice(0, 90) }, c.night, [])).toBeUndefined();
+    expect(shiftDeadlines({ ...run, code: 8 }, c.night, [])).toBeUndefined();
+    expect(shiftDeadlines(run, c.night, [])).toHaveLength(3);
   });
   test("refusal 120 distinguishes a backdated location from a repeated release", () => {
     const c = company();

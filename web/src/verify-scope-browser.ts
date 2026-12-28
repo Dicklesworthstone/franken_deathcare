@@ -488,6 +488,7 @@ try {
     assert(denied > 0);
     console.log("Practice company requests blocked", denied);
     assert.equal(await shift.locator("[data-move]:disabled").count(), 11);
+    assert.equal(await shift.locator("[data-deadlines]:disabled").count(), 1);
     assert.equal(await audit.locator("[data-at]:disabled").count(), 128);
     assert.equal(await audit.locator("[data-check]:disabled").count(), 3);
     assert.equal(await shift.locator("[data-restart]:enabled").count(), 1);
@@ -520,23 +521,65 @@ try {
   const cliPath = await page.getAttribute('meta[name="wasm-fdcare"]', "content");
   assert(cliPath?.startsWith("/assets/fdcare-"));
   const cliUrl = base + cliPath;
+  const deadlines = shift.locator("[data-deadlines]");
+  const times = shift.locator("#shift-times");
+  const clockRows = async (expected: string[][]) => {
+    await times.locator("li").first().waitFor();
+    assert.deepEqual(await times.locator("li").evaluateAll((rows) => rows.map((row) =>
+      [row.querySelector("span")?.textContent, row.querySelector("strong")?.textContent])), expected);
+    assert.equal(await times.locator("li.past").count(), expected.filter(([, left]) => left?.endsWith("overdue")).length);
+    assert.equal(await times.evaluate((box) => box.scrollWidth === box.clientWidth), true);
+  };
+  const initialClocks = [
+    ["1005 Countersignature", "15 min left"],
+    ["1004 Holding estimate", "19 h 5 min left"],
+    ["1005 Holding estimate", "23 h 20 min left"],
+  ];
+  const missed = [
+    ["1005 Countersignature", "24 h 45 min overdue"],
+    ["1005 Holding estimate", "1 h 40 min overdue"],
+  ];
+  // No CLI is needed to start the shift. A failed on-demand read can
+  // be retried and must not create a move or show the preview as live.
+  const beforeClocks = await accepted();
+  blockedCompany = cliUrl;
+  try {
+    const before = denied;
+    await deadlines.click();
+    await times.filter({ hasText: "command line didn’t load" }).waitFor();
+    assert(denied > before);
+    assert.equal(await times.locator("li").count(), 0);
+    await deadlines.click();
+    assert.equal(await deadlines.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await accepted(), beforeClocks);
+  } finally {
+    blockedCompany = "";
+  }
   const cli = Promise.withResolvers<void>();
   held = { url: cliUrl, until: cli.promise };
   const out = audit.locator("[data-out]");
   const watcher = await out.evaluateHandle((el) => {
     let clean = false;
+    let oldClocks = false;
     const observer = new MutationObserver((events) => {
-      for (const e of events) for (const added of e.addedNodes)
+      for (const e of events) for (const added of e.addedNodes) {
         if (added instanceof Element && added.matches(".finding.yes")) clean = true;
+        if (added instanceof Element && added.matches("ul")) oldClocks = true;
+      }
     });
     observer.observe(el, { childList: true });
-    return () => { observer.disconnect(); return clean; };
+    observer.observe(document.getElementById("shift-times")!, { childList: true });
+    return () => { observer.disconnect(); return { clean, oldClocks }; };
   });
   try {
     await Promise.all([
       page.context().waitForEvent("request", (r) => r.url() === cliUrl),
       audit.locator("[data-check=verify]").click(),
     ]);
+    // Both reads precede the edit in the worker. The old board must
+    // never flash on screen, even for a single message before the flip.
+    await deadlines.click();
+    await times.filter({ hasText: "Reading deadlines" }).waitFor();
     await audit.locator("[data-at]").first().click();
     await out.filter({ hasText: "Reading the custody ledger" }).waitFor();
   } finally {
@@ -544,8 +587,10 @@ try {
     cli.resolve();
   }
   await audit.locator("[data-check=mend]:enabled").waitFor();
-  assert.equal(await watcher.evaluate((sawClean) => sawClean()), false);
+  await times.filter({ hasText: "Deadlines unavailable" }).waitFor();
+  assert.deepEqual(await watcher.evaluate((seen) => seen()), { clean: false, oldClocks: false });
   await watcher.dispose();
+  await deadlines.click();
   await check("verify", false);
   assert.equal(await audit.locator(".v-head").innerText(), "Caught.");
   await audit.locator("[data-check=mend]").click();
@@ -559,6 +604,9 @@ try {
   console.log("Printed case link recovered after company download failure");
   const originalLink = await shift.locator("[data-link-out]").innerText();
   const shiftClock = shift.locator(".shift-at");
+  await deadlines.click();
+  await clockRows(initialClocks);
+  assert.deepEqual(await accepted(), beforeClocks);
   const custodyBoard = async () => {
     await prompt.fill("case board");
     return (await readReply(terminal.locator("form button"), 0)).locator("pre").innerText();
@@ -568,6 +616,7 @@ try {
     return list.getByRole("button", { name: "fdcare case show C-1-1005", exact: true }).first();
   };
   await move("late-1004", "Refusal 122");
+  await clockRows(initialClocks);
   assert.equal(await shiftClock.locator("b").innerText(), "6:00 am");
   assert.match(await custodyBoard(), /2026-12-02T12:00:00Z[\s\S]*CustodyCountersignature .*\(Known\)/);
   await move("cool-1004", "Refusal 123");
@@ -577,12 +626,14 @@ try {
   assert.equal(await auditCount(), 74);
   const releasedHeads = await heads();
   await move("cool-1004", "1004 is in the cooler.");
+  await clockRows([initialClocks[0]!, initialClocks[2]!]);
   assert.equal(await storedDigest(), morning);
   await check("verify", true);
   assert.equal(await auditCount(), 76);
   await revisit("cool-1004", 38, "6:00 am", morning);
   const initialHandoff = await handoff();
   await move("late-1004", "1004 can wait now.");
+  await clockRows(missed);
   const tomorrow = await storedDigest();
   assert.notEqual(tomorrow, morning);
   assert.equal(await shiftClock.locator("b").innerText(), "7:00 am");
@@ -606,6 +657,8 @@ try {
   assert.equal(await auditCount(), 78);
   await page.setViewportSize({ width: 375, height: 950 });
   await revisit("late-1004", 39, "7:00 am the next day", tomorrow);
+  await clockRows(missed);
+  assert(await deadlines.evaluate((b) => b.getBoundingClientRect().height >= 44));
   assert(await outside.evaluate((card) => {
     const row = card.parentElement;
     return row && card.clientWidth >= row.clientWidth - 2 && card.scrollWidth === card.clientWidth;
@@ -615,15 +668,19 @@ try {
   // Reading history cannot make a damaged ledger look verified.
   await audit.locator("[data-at]").first().click();
   await audit.locator("[data-check=mend]:enabled").waitFor();
+  await times.filter({ hasText: "Deadlines unavailable" }).waitFor();
+  assert.equal(await times.locator("li").count(), 0);
   await check("verify", false);
   await shift.locator("[data-receipt]").click();
   assert.equal(await shift.locator(".verdict.receipt code").getAttribute("title"), tomorrow);
   assert.equal(await audit.locator(".finding.no .v-head").innerText(), "Caught.");
   await audit.locator("[data-check=mend]").click();
   await audit.locator(".finding.idle").waitFor();
+  await clockRows(missed);
   await check("verify", true);
   assert.equal(await auditCount(), 78);
   await move("countersign-1005", "Custody moves in Sim.");
+  await clockRows(missed.slice(1));
   assert.equal(await shiftClock.locator("b").innerText(), "7:00 am");
   assert.match(await shift.locator(".verdict").innerText(), /6 am on Dec 2 the night attendant/);
   assert.match(await outside.innerText(), /Out of the cooler 25 h 40 min/);
@@ -636,11 +693,16 @@ try {
   await shift.locator("[data-restart]").click();
   await shift.locator(".verdict.idle").waitFor();
   assert.equal(await shiftClock.locator("b").innerText(), "6:00 am");
+  assert.equal(await deadlines.getAttribute("aria-expanded"), "false");
+  assert.equal(await times.textContent(), "");
+  await deadlines.click();
+  await clockRows(initialClocks);
   assert.match(await custodyBoard(), /2026-12-02T12:00:00Z[\s\S]*CustodyCountersignature .*\(Known\)/);
   await check("verify", true);
   assert.equal(await auditCount(), 72);
   console.log("The shift and terminal agree at the next-day cut, after the scripted signature and on restart");
   await move("countersign-1005", "Custody moves in Sim.");
+  await clockRows(initialClocks.slice(1));
   await bays(3);
   await check("verify", true);
   assert.equal(await auditCount(), 74);

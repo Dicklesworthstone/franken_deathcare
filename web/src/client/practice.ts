@@ -45,6 +45,42 @@ const HOME = "/co";
 export const SIX_AM = 1_796_212_800;
 /** Scripts have fixed event times. Only an accepted event can advance the reader's clock. */
 export const latestAccepted = (now: number, entry: Entry) => entry.ok ? Math.max(now, entry.at) : now;
+
+/** Match a reader's full ledger cut to the writer. Every accepted event adds
+ * one record to its ledger and one to the operation journal. */
+export function shiftCut(original: Night, changes: Entry[], anchor: { heads: { cell: string; seq: number; digest: string }[] }) {
+  if (!original.entries.length || original.entries.length * 2 !== original.records ||
+      original.entries.some((e) => !e.ok)) return;
+  const counts = new Map<string, number>();
+  const count = (e: Entry) => {
+    counts.set(e.cell, (counts.get(e.cell) ?? 0) + 1);
+    counts.set("CELL-OPJ", (counts.get("CELL-OPJ") ?? 0) + 1);
+  };
+  original.entries.forEach(count);
+  const heads = { ...original.heads };
+  if (Object.keys(heads).length !== counts.size) return;
+  for (const [cell, n] of counts) if (heads[cell]?.seq !== String(n - 1)) return;
+
+  // Two different decisions can leave every count the same. Follow the
+  // writer's journal in order and keep each affected cell's actual head.
+  for (const e of changes) {
+    if (!e.ok) continue;
+    const receipt = e.commit;
+    if (!receipt?.previousJournal || receipt.previousJournal !== heads["CELL-OPJ"]?.digest ||
+        receipt.cell?.seq !== String(counts.get(e.cell)) || receipt.journal?.seq !== String(counts.get("CELL-OPJ"))) return;
+    heads[e.cell] = receipt.cell;
+    heads["CELL-OPJ"] = receipt.journal;
+    count(e);
+  }
+  if (!Array.isArray(anchor.heads) || anchor.heads.length !== counts.size) return;
+  for (const [cell, n] of counts) {
+    const digest = heads[cell]?.digest;
+    if (!digest || !/^[0-9a-f]{64}$/.test(digest) ||
+        !anchor.heads.some((h) => h.cell === cell && h.seq === n - 1 && h.digest === digest)) return;
+  }
+  return { heads, counts };
+}
+
 const ENV = {
   FDCARE_WORLD: "sim:W-night",
   FDCARE_WORLD_CATALOG: `${HOME}/catalog.toml`,
